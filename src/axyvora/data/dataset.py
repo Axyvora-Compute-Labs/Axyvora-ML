@@ -266,6 +266,47 @@ def _collate_columns(cols: Any) -> Any:
     return default_collate(cols)
 
 
+class _Fetcher:
+    """Picklable batch loader shipped to worker processes."""
+
+    def __init__(self, dataset: Any, collate_fn: Optional[Callable], transform: Optional[Callable]) -> None:
+        self.dataset, self.collate_fn, self.transform = dataset, collate_fn, transform
+
+    def __call__(self, indices: list[int]) -> Any:
+        ds = self.dataset
+        if self.collate_fn is None and hasattr(ds, "__getitems__"):
+            batch = _collate_columns(ds.__getitems__(indices))
+        else:
+            batch = (self.collate_fn or default_collate)([ds[i] for i in indices])
+        return self.transform(batch) if self.transform is not None else batch
+
+
+class _IterBatcher:
+    """Picklable "iterate + batch" function for iterable datasets in worker processes."""
+
+    def __init__(self, dataset: Any, batch_size: Optional[int], collate_fn: Optional[Callable],
+                 drop_last: bool, transform: Optional[Callable]) -> None:
+        self.dataset, self.batch_size, self.collate_fn = dataset, batch_size, collate_fn
+        self.drop_last, self.transform = drop_last, transform
+
+    def __call__(self) -> Iterator[Any]:
+        collate = self.collate_fn or default_collate
+        buf = []
+        for sample in self.dataset:
+            if not self.batch_size:
+                yield sample
+                continue
+            buf.append(sample)
+            if len(buf) == self.batch_size:
+                yield self._out(collate(buf))
+                buf = []
+        if buf and self.batch_size and not self.drop_last:
+            yield self._out(collate(buf))
+
+    def _out(self, batch: Any) -> Any:
+        return self.transform(batch) if self.transform is not None else batch
+
+
 class DataLoader:
     """Iterate over a dataset in (shuffled) mini-batches.
 
@@ -273,16 +314,39 @@ class DataLoader:
         dataset: map-style or iterable dataset.
         batch_size: samples per batch (``None`` disables batching).
         shuffle: reshuffle every epoch (uses the global seed, or ``seed``).
-        num_workers: number of background threads prefetching batches.
+        num_workers: number of background workers prefetching batches.
         collate_fn: custom batch assembly function.
         drop_last: drop the final incomplete batch.
         prefetch_factor: batches kept in flight per worker.
+        worker_type: ``"thread"`` (default; best when loading is NumPy-bound) or
+            ``"process"`` (separate processes; best for Python-heavy decoding and
+            augmentation — the dataset, collate and transform must be picklable).
+        worker_init_fn: called with the worker id at the start of each worker process.
+        multiprocessing_context: ``"spawn"``, ``"fork"`` or ``"forkserver"`` (platform default if None).
+        timeout: seconds to wait for a batch from process workers before raising.
+        persistent_workers: keep process workers alive between epochs (starting a process
+            costs ~0.5 s, which dominates short epochs); call :meth:`close` (or rely on
+            garbage collection) to stop them.
+
+    Process workers get distinct seeds (``seed`` or the global RNG, plus the worker id)
+    and :func:`axyvora.data.get_worker_info`; iterable datasets use it to read
+    disjoint shards. Batches come back in the same order as with ``num_workers=0``
+    (map-style), or round-robin across workers (iterable). Errors raised in a worker
+    are re-raised as :class:`~axyvora.data.workers.WorkerError` with its traceback.
     """
 
     def __init__(self, dataset: Any, batch_size: Optional[int] = 1, shuffle: bool = False,
                  sampler: Optional[Sampler] = None, batch_sampler: Optional[Sampler] = None, num_workers: int = 0,
                  collate_fn: Optional[Callable] = None, drop_last: bool = False, prefetch_factor: int = 2,
-                 seed: Optional[int] = None, transform: Optional[Callable] = None) -> None:
+                 seed: Optional[int] = None, transform: Optional[Callable] = None, worker_type: str = "thread",
+                 worker_init_fn: Optional[Callable] = None, multiprocessing_context: Optional[str] = None,
+                 timeout: Optional[float] = None, persistent_workers: bool = False) -> None:
+        if worker_type not in ("thread", "process"):
+            raise ValueError("worker_type must be 'thread' or 'process'")
+        self.worker_type, self.worker_init_fn = worker_type, worker_init_fn
+        self.multiprocessing_context, self.timeout, self.seed = multiprocessing_context, timeout, seed
+        self.persistent_workers = persistent_workers
+        self._pool: Any = None
         self.dataset = dataset
         self.batch_size, self.drop_last = batch_size, drop_last
         self.num_workers, self.prefetch_factor = num_workers, prefetch_factor
@@ -311,30 +375,25 @@ class DataLoader:
         return len(self.batch_sampler)
 
     def _fetch(self, indices: list[int]) -> Any:
-        ds = self.dataset
-        if self.collate_fn is None and hasattr(ds, "__getitems__"):
-            batch = _collate_columns(ds.__getitems__(indices))
-        else:
-            samples = [ds[i] for i in indices]
-            batch = (self.collate_fn or default_collate)(samples)
-        return self.transform(batch) if self.transform is not None else batch
+        return _Fetcher(self.dataset, self.collate_fn, self.transform)(indices)
+
+    def _worker_seed(self) -> int:
+        base = self.seed if self.seed is not None else int(RNG.generator.integers(0, 2 ** 31 - 1))
+        self._epoch = getattr(self, "_epoch", -1) + 1
+        return int(base) * 1000 + self._epoch * 97
 
     def _iter_iterable(self) -> Iterator[Any]:
-        collate = self.collate_fn or default_collate
-        buf = []
-        for sample in self.dataset:
-            if not self.batch_size:
-                yield sample
-                continue
-            buf.append(sample)
-            if len(buf) == self.batch_size:
-                yield collate(buf)
-                buf = []
-        if buf and not self.drop_last:
-            yield collate(buf)
+        yield from _IterBatcher(self.dataset, self.batch_size, self.collate_fn, self.drop_last, self.transform)()
 
     def __iter__(self) -> Iterator[Any]:
         if self._iterable:
+            if self.num_workers > 0 and self.worker_type == "process":
+                from .workers import process_iterable
+
+                make = _IterBatcher(self.dataset, self.batch_size, self.collate_fn, self.drop_last, self.transform)
+                yield from process_iterable(make, self.dataset, self.num_workers, self._worker_seed(),
+                                            self.worker_init_fn, self.multiprocessing_context, self.timeout)
+                return
             yield from self._iter_iterable()
             return
         if self.batch_sampler is None:
@@ -346,7 +405,34 @@ class DataLoader:
             for idx in batches:
                 yield self._fetch(idx)
             return
+        if self.worker_type == "process" and self.persistent_workers:
+            from .workers import WorkerPool
+
+            if self._pool is None:
+                self._pool = WorkerPool(_Fetcher(self.dataset, self.collate_fn, self.transform), self.num_workers,
+                                        self._worker_seed(), self.worker_init_fn, self.multiprocessing_context)
+            yield from self._pool.run(batches, self.prefetch_factor, self.timeout)
+            return
+        if self.worker_type == "process":
+            from .workers import process_batches
+
+            yield from process_batches(_Fetcher(self.dataset, self.collate_fn, self.transform), batches,
+                                       self.num_workers, self.prefetch_factor, self._worker_seed(),
+                                       self.worker_init_fn, self.multiprocessing_context, self.timeout)
+            return
         yield from self._threaded(batches)
+
+    def close(self) -> None:
+        """Stop persistent worker processes (no-op otherwise)."""
+        if self._pool is not None:
+            self._pool.close()
+            self._pool = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 - interpreter shutdown
+            pass
 
     def _threaded(self, batches: Iterator[list[int]]) -> Iterator[Any]:
         """Background threads fetch batches in order; NumPy releases the GIL in most kernels."""

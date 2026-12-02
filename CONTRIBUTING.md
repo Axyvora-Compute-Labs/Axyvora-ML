@@ -16,6 +16,7 @@ git clone https://github.com/vishwas1234567/Axyvora-ML.git
 cd Axyvora-ML
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
+pip install -e ".[onnx]"      # optional: run the ONNX tests against onnx.checker and ONNX Runtime
 pre-commit install            # optional: run ruff automatically on commit
 ```
 

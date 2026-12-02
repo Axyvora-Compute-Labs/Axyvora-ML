@@ -25,8 +25,8 @@ from .dataset import Dataset
 
 __all__ = [
     "make_moons", "make_circles", "make_blobs", "make_spirals", "make_classification", "make_regression",
-    "make_friedman1", "make_sine_waves", "make_digits", "make_addition_task", "MNIST", "FashionMNIST",
-    "default_data_home",
+    "make_friedman1", "make_sine_waves", "make_digits", "make_addition_task", "MNIST", "FashionMNIST", "CIFAR10",
+    "IMDB", "default_data_home",
 ]
 
 
@@ -276,6 +276,9 @@ def _download(url: str, path: str, md5: str) -> None:
         got = _md5(tmp)
         if got != md5:
             raise RuntimeError(f"checksum mismatch for {url}: expected {md5}, got {got}")
+        from ..serialization import FILE_MODE
+
+        os.chmod(tmp, FILE_MODE)
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
@@ -365,3 +368,144 @@ class FashionMNIST(MNIST):
     }
     classes = ["T-shirt/top", "Trouser", "Pullover", "Dress", "Coat", "Sandal", "Shirt", "Sneaker", "Bag",
                "Ankle boot"]
+
+
+def _fetch_archive(root: str, urls: list[str], filename: str, md5: str, download: bool) -> str:
+    """Path of a verified archive in ``root`` (downloaded from the first working mirror if needed)."""
+    path = os.path.join(root, filename)
+    if os.path.exists(path) and _md5(path) == md5:
+        return path
+    if not download:
+        raise FileNotFoundError(f"{path} not found; pass download=True")
+    last: Optional[Exception] = None
+    for url in urls:
+        try:
+            _download(url, path, md5)
+            return path
+        except Exception as e:  # noqa: BLE001 - try the next mirror
+            last = e
+    raise RuntimeError(f"could not download {filename}: {last}")
+
+
+class CIFAR10(Dataset):
+    """CIFAR-10: 50k training / 10k test colour images (32x32) in 10 classes.
+
+    Uses the *binary* distribution (no pickled Python objects are ever loaded).
+    Images are returned as float32 ``(3, 32, 32)`` arrays in ``[0, 1]`` (``transform``
+    is applied after scaling); the archive is downloaded once into ``root`` and
+    verified with its MD5 checksum.
+    """
+
+    urls = ["https://www.cs.toronto.edu/~kriz/cifar-10-binary.tar.gz"]
+    archive = "cifar-10-binary.tar.gz"
+    md5 = "c32a1d4ab5d03f1284b67883e8d87530"
+    classes = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"]
+    _train = [f"cifar-10-batches-bin/data_batch_{i}.bin" for i in range(1, 6)]
+    _test = ["cifar-10-batches-bin/test_batch.bin"]
+
+    def __init__(self, root: Optional[str] = None, train: bool = True, download: bool = True,
+                 transform: Optional[Callable] = None) -> None:
+        import tarfile
+
+        self.root = os.path.join(root or default_data_home(), "CIFAR10")
+        self.train, self.transform = train, transform
+        members = self._train if train else self._test
+        cache = os.path.join(self.root, "train.npz" if train else "test.npz")
+        if not os.path.exists(cache):
+            path = _fetch_archive(self.root, self.urls, self.archive, self.md5, download)
+            chunks = []
+            with tarfile.open(path, "r:gz") as tf:
+                for name in members:  # read by exact name: nothing else in the archive is touched
+                    f = tf.extractfile(name)
+                    if f is None:
+                        raise RuntimeError(f"{self.archive} has no member {name}")
+                    chunks.append(np.frombuffer(f.read(), dtype=np.uint8).reshape(-1, 3073))
+            raw = np.concatenate(chunks)
+            np.savez(cache, images=raw[:, 1:].reshape(-1, 3, 32, 32), labels=raw[:, 0].astype(np.int64))
+        with np.load(cache, allow_pickle=False) as z:
+            self.images, self.labels = z["images"], z["labels"]
+
+    def __len__(self) -> int:
+        return len(self.labels)
+
+    def _prep(self, imgs: np.ndarray) -> np.ndarray:
+        out = imgs.astype(np.float32) / 255.0
+        return self.transform(out) if self.transform is not None else out
+
+    def __getitem__(self, i: int) -> tuple[np.ndarray, int]:
+        return self._prep(self.images[i]), int(self.labels[i])
+
+    def __getitems__(self, idx: Any) -> tuple[np.ndarray, np.ndarray]:
+        idx = np.asarray(idx)
+        return self._prep(self.images[idx]), self.labels[idx]
+
+    def arrays(self) -> tuple[np.ndarray, np.ndarray]:
+        """All images ``(N, 3, 32, 32)`` float32 in [0, 1] and labels ``(N,)``."""
+        return self.images.astype(np.float32) / 255.0, self.labels
+
+
+class IMDB(Dataset):
+    """IMDB movie reviews for binary sentiment classification (25k train / 25k test).
+
+    Items are ``(text, label)`` with label 1 = positive; pass ``tokenizer`` (anything
+    with ``encode(str) -> list[int]``) to get token ids instead of text, and
+    ``max_length`` to truncate them. On first use the reviews are extracted from the
+    MD5-verified archive into a compact ``.jsonl`` cache (in a fixed, sorted order).
+    """
+
+    urls = ["https://ai.stanford.edu/~amaas/data/sentiment/aclImdb_v1.tar.gz"]
+    archive = "aclImdb_v1.tar.gz"
+    md5 = "7c2ac02c03563afcf9b574c7e56c153a"
+
+    def __init__(self, root: Optional[str] = None, train: bool = True, download: bool = True,
+                 tokenizer: Any = None, max_length: Optional[int] = None) -> None:
+        import json
+
+        self.root = os.path.join(root or default_data_home(), "IMDB")
+        self.train, self.tokenizer, self.max_length = train, tokenizer, max_length
+        split = "train" if train else "test"
+        cache = os.path.join(self.root, f"{split}.jsonl")
+        if not os.path.exists(cache):
+            self._build_cache(_fetch_archive(self.root, self.urls, self.archive, self.md5, download))
+        self.texts, labels = [], []
+        with open(cache, encoding="utf-8") as f:
+            for line in f:
+                rec = json.loads(line)
+                self.texts.append(rec["text"])
+                labels.append(rec["label"])
+        self.labels = np.asarray(labels, dtype=np.int64)
+
+    def _build_cache(self, archive: str) -> None:
+        import json
+        import re
+        import tarfile
+
+        pattern = re.compile(r"^aclImdb/(train|test)/(pos|neg)/\d+_\d+\.txt$")
+        found: dict[str, list] = {"train": [], "test": []}
+        with tarfile.open(archive, "r:gz") as tf:
+            for member in tf:
+                m = pattern.match(member.name)
+                if m is None or not member.isfile():
+                    continue
+                text = tf.extractfile(member).read().decode("utf-8")  # type: ignore[union-attr]
+                found[m.group(1)].append((member.name, text, int(m.group(2) == "pos")))
+        for split, items in found.items():
+            if not items:
+                raise RuntimeError(f"{self.archive} contains no {split} reviews")
+            tmp = os.path.join(self.root, f"{split}.jsonl.part")
+            with open(tmp, "w", encoding="utf-8") as f:
+                for _, text, label in sorted(items):
+                    f.write(json.dumps({"text": text, "label": label}) + "\n")
+            os.replace(tmp, os.path.join(self.root, f"{split}.jsonl"))
+
+    def __len__(self) -> int:
+        return len(self.labels)
+
+    def __getitem__(self, i: int) -> tuple[Any, int]:
+        text = self.texts[i]
+        if self.tokenizer is None:
+            return text, int(self.labels[i])
+        ids = self.tokenizer.encode(text)
+        if self.max_length is not None:
+            ids = ids[: self.max_length]
+        return np.asarray(ids, dtype=np.int64), int(self.labels[i])

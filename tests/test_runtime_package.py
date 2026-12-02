@@ -1,0 +1,115 @@
+"""The runtime-only wheel (tools/build_runtime.py): builds, contains no training code, and runs and
+serves a model exported by the full package without it."""
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import zipfile
+
+import numpy as np
+import pytest
+
+import axyvora as ax
+import axyvora.nn as nn
+from axyvora.quantization import quantize
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+pytestmark = pytest.mark.skipif(importlib.util.find_spec("build") is None,
+                                reason="needs the `build` package (pip install build) to build the wheel")
+
+
+@pytest.fixture(scope="module")
+def runtime_wheel(tmp_path_factory):
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    try:
+        import build_runtime
+    finally:
+        sys.path.pop(0)
+    return build_runtime.build(str(tmp_path_factory.mktemp("dist")))
+
+
+def _run_isolated(site_dir, code):
+    """Run ``code`` with only the extracted wheel and NumPy importable (no editable axyvora, no site hooks)."""
+    numpy_parent = os.path.dirname(os.path.dirname(np.__file__))
+    prelude = f"import sys; sys.path[:0] = [{site_dir!r}, {numpy_parent!r}]\n"
+    return subprocess.run([sys.executable, "-S", "-c", prelude + code], capture_output=True, text=True, timeout=120)
+
+
+def test_wheel_contents(runtime_wheel):
+    names = zipfile.ZipFile(runtime_wheel).namelist()
+    assert "axyvora/deploy.py" in names and "axyvora/ops/quant.py" in names and "axyvora/serving/server.py" in names
+    assert "axyvora/_flavor.py" in names and "axyvora/onnx/export.py" in names
+    assert "axyvora/viewer/__init__.py" in names and "axyvora/viewer/_template.py" in names
+    for absent in ("axyvora/nn/", "axyvora/optim/", "axyvora/data/", "axyvora/train.py", "axyvora/llm/",
+                   "axyvora/quantization.py", "axyvora/onnx/importer.py"):
+        assert not any(n.startswith(absent) for n in names), absent
+    meta = next(n for n in names if n.endswith("METADATA"))
+    text = zipfile.ZipFile(runtime_wheel).read(meta).decode()
+    assert "Name: axyvora-runtime" in text and "Requires-Dist: numpy" in text
+    deps = [ln for ln in text.splitlines() if ln.startswith("Requires-Dist:") and "extra ==" not in ln]
+    assert len(deps) == 1, deps
+    ep = next(n for n in names if n.endswith("entry_points.txt"))
+    assert "axyvora = axyvora.cli:main" in zipfile.ZipFile(runtime_wheel).read(ep).decode()
+
+
+def test_runtime_runs_and_serves_exported_model(runtime_wheel, tmp_path):
+    site_dir = tmp_path / "site"
+    zipfile.ZipFile(runtime_wheel).extractall(site_dir)
+    ax.manual_seed(0)
+    model = nn.Sequential(nn.Conv2d(1, 4, 3, padding=1), nn.BatchNorm2d(4), nn.GELU(), nn.Flatten(),
+                          nn.Linear(4 * 6 * 6, 16), nn.LayerNorm(16), nn.ReLU(), nn.Linear(16, 3)).eval()
+    qmodel = quantize(model, dtype="int8")
+    x = np.random.default_rng(0).standard_normal((2, 1, 6, 6)).astype(np.float32)
+    path = str(tmp_path / "m.axm")
+    ax.export(qmodel, ax.tensor(x[:1]), dynamic_batch=True).save(path)
+    with ax.no_grad():
+        expected = qmodel(ax.tensor(x)).numpy()
+    np.save(tmp_path / "x.npy", x)
+
+    code = f"""
+import json, numpy as np, axyvora as ax
+assert ax.FLAVOR == "runtime"
+x = np.load({str(tmp_path / 'x.npy')!r})
+sess = ax.load_model({path!r}, optimize=True)
+y = sess.run(x)
+y = y[0] if isinstance(y, (list, tuple)) else y
+from axyvora.serving import ModelServer, ModelClient
+with ModelServer({{"m": {path!r}}}, port=0) as srv:
+    served = ModelClient(srv.url).predict("m", x[:1])["output"]
+from axyvora.cli import main
+main(["inspect", {path!r}])
+from axyvora import onnx
+onnx_bytes = onnx.export({path!r})
+n_onnx = len(onnx_bytes)
+from axyvora.viewer import load_graph, to_html
+g = load_graph({path!r}, profile=2)
+html = to_html(g) + to_html(load_graph(onnx_bytes, name="m.onnx"))
+viewer = [len(g.nodes), sum("profile_ms" in n for n in g.nodes), html.count("axv-data")]
+errs = []
+for mod in ("axyvora.nn", "axyvora.optim", "axyvora.onnx.importer"):
+    try:
+        __import__(mod)
+    except ModuleNotFoundError as e:
+        errs.append(str(e))
+try:
+    ax.Linear
+except ModuleNotFoundError as e:
+    errs.append(str(e))
+import sys
+print("RESULT" + json.dumps({{"y": np.asarray(y).tolist(), "served": np.asarray(served).tolist(), "n_onnx": n_onnx,
+       "viewer": viewer, "errs": errs,
+       "file": ax.__file__, "loaded": sorted(m for m in sys.modules if m.startswith("axyvora."))}}))
+"""
+    proc = _run_isolated(str(site_dir), code)
+    assert proc.returncode == 0, proc.stderr[-3000:]
+    res = json.loads(proc.stdout.split("RESULT", 1)[1])
+    assert res["file"].startswith(str(site_dir))
+    np.testing.assert_allclose(np.array(res["y"]), expected, rtol=1e-4, atol=1e-5)
+    np.testing.assert_allclose(np.array(res["served"]), expected[:1], rtol=1e-4, atol=1e-5)
+    assert res["n_onnx"] > 0 and "Int8Linear" in proc.stdout
+    n_nodes, n_profiled, n_pages = res["viewer"]
+    assert n_nodes > 0 and n_profiled == n_nodes and n_pages >= 2
+    assert len(res["errs"]) == 4 and all("axyvora-runtime" in e and "axyvora-ml" in e for e in res["errs"])
+    assert not any(m.split(".")[1] in ("nn", "optim", "data", "train") for m in res["loaded"])

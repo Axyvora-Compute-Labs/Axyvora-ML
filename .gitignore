@@ -29,3 +29,6 @@ site/
 *.safetensors
 benchmarks/results*.json
 !benchmarks/results_reference.json
+
+# Sample models written by tools/export_sample_models.py (regenerate locally)
+exported_models/

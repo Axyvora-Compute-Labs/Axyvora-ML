@@ -18,6 +18,7 @@ src/axyvora/
   data/              datasets, DataLoader, transforms, tokenizers
   jit/               tracer, graph IR, executor, jit
   deploy.py          export, .axm format, InferenceSession
+  onnx/              ONNX export (graph lowering), import (OnnxModel), built-in protobuf codec
   quantization.py serving/ cli.py train.py metrics.py serialization.py ml/ utils/
 ```
 
@@ -101,3 +102,20 @@ with different sizes, and serialises everything into `.axm`.
 3. Add tests to `tests/test_autograd_ops.py`: `gradcheck` and, if the op is twice differentiable,
    `gradgradcheck`. If PyTorch has the same op, add a parity test to `tests/test_torch_parity.py`.
 4. If the op uses randomness, add its name to `RANDOM_OPS` in `jit/tracer.py` so it is never constant-folded.
+
+## ONNX export and import
+
+`axyvora/onnx` is a layer on top of the exported graph, not a second tracer:
+
+* **Export** (`onnx/export.py`) starts from the same optimised `ExportedProgram` that `.axm` files contain.
+  It first replays the graph once on probe inputs (`ExportedProgram.example_dims` gives realistic sizes) to
+  learn every value's dtype and rank, then lowers each node with a per-op translator. Translators insert
+  `Cast`s wherever NumPy would promote types, and turn symbolic sizes (`Sym`) into run-time `Shape`
+  arithmetic. New lowerings are added with `register_op`.
+* **Import** (`onnx/importer.py`) builds an `OnnxModel` (an `nn.Module`) whose forward pass evaluates ONNX
+  nodes with Axyvora primitives. Nodes whose inputs are all static (constants and values derived from
+  shapes) run eagerly in NumPy *outside* the tracer, so shape arithmetic reaches primitives as plain integer
+  attributes. That is what lets `ax.export` re-trace an imported model with several sizes and recover dynamic
+  dimensions symbolically — `load_session` is literally `InferenceSession(ax.export(OnnxModel(...)))`.
+* **Serialisation** (`onnx/_proto.py`) is a schema-driven protobuf wire-format codec covering the ONNX
+  messages Axyvora reads and writes, so neither direction needs the `onnx` or `protobuf` packages.

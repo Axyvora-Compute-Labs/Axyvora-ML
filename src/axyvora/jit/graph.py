@@ -279,18 +279,46 @@ class Executor:
             self.plan.append((fn.forward, tuple(n.inputs), n.attrs, n.output, tuple(free), has_sym(n.attrs)))
         self.has_random = any(n.op in RANDOM_OPS for n in graph.nodes)
 
-    def run(self, inputs: Sequence[Any], constants: dict[int, Any], dims: Optional[dict[str, int]] = None) -> list:
+    def run(self, inputs: Sequence[Any], constants: dict[int, Any], dims: Optional[dict[str, int]] = None,
+            profile: Optional[list] = None) -> list:
+        """Execute the plan. With ``profile`` (a list of ``len(plan)`` floats), add each node's seconds to it."""
         env: list[Any] = [None] * self.n_values
         for v, a in zip(self.graph.inputs, inputs):
             env[v] = a
         for v, a in constants.items():
             env[v] = a
         ndarray = np.ndarray
+        if profile is not None:
+            return self._run_profiled(env, dims, profile)
         for fwd, ins, attrs, out, free, sym in self.plan:
             if sym:
                 attrs = resolve(attrs, dims or {})
             r = fwd(NULL_CTX, *[env[i] for i in ins], **attrs)
             if type(r) is not ndarray:
+                r = r if hasattr(r, "__cuda_array_interface__") else np.asarray(r)
+            env[out] = r
+            for f in free:
+                env[f] = None
+        return [env[o] for o in self.graph.outputs]
+
+
+    def _run_profiled(self, env: list, dims: Optional[dict[str, int]], profile: list) -> list:
+        import time
+
+        sync = None
+        for k, (fwd, ins, attrs, out, free, sym) in enumerate(self.plan):
+            if sym:
+                attrs = resolve(attrs, dims or {})
+            t0 = time.perf_counter()
+            r = fwd(NULL_CTX, *[env[i] for i in ins], **attrs)
+            if hasattr(r, "__cuda_array_interface__"):  # pragma: no cover - GPU: wait for the kernel
+                if sync is None:
+                    from .. import backend as _b
+
+                    sync = _b._cupy.cuda.get_current_stream().synchronize
+                sync()
+            profile[k] += time.perf_counter() - t0
+            if type(r) is not np.ndarray:
                 r = r if hasattr(r, "__cuda_array_interface__") else np.asarray(r)
             env[out] = r
             for f in free:

@@ -13,7 +13,8 @@ import subprocess
 import sys
 import time
 
-SLOW = {"04_transformer_arithmetic.py", "05_char_lstm_textgen.py", "08_time_series_forecasting.py"}
+SLOW = {"04_transformer_arithmetic.py", "05_char_lstm_textgen.py", "08_time_series_forecasting.py",
+        "18_llm_generation.py"}
 
 
 def main() -> int:

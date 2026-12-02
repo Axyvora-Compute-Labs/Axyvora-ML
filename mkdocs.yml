@@ -24,11 +24,19 @@ nav:
   - Guides:
       - Tensors & autograd: tensors-and-autograd.md
       - Function transforms: function-transforms.md
+      - Distributions, ODEs & vmap: scientific-and-probabilistic.md
+      - Explainability & privacy: explainability-and-privacy.md
+      - Distributed training & recommenders: distributed-and-recommenders.md
       - Neural networks: neural-networks.md
       - Training: training.md
+      - Data pipelines & MLOps: data-and-mlops.md
       - Deployment: deployment.md
+      - ONNX interoperability: onnx.md
+      - Model graph viewer: viewer.md
+      - LLM inference & fine-tuning: llm.md
       - Classical ML: classical-ml.md
   - Performance: performance.md
+  - Compiler, profiling & GPU: compiler-and-gpu.md
   - Architecture: architecture.md
   - Coming from PyTorch / JAX: coming-from-pytorch.md
   - Roadmap: roadmap.md

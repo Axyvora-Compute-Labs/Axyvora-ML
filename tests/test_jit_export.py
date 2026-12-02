@@ -273,3 +273,13 @@ def test_jit_cache_is_lru_bounded():
     for n in range(1, 7):
         f(ax.ones(n))
     assert f.cache_size == 3
+
+
+def test_export_keeps_zero_dim_constants_and_inputs_zero_dim():
+    # regression: folded 0-d constants and 0-d inputs used to come back with shape (1,)
+    prog = ax.export(lambda x, s: (x * s, ax.tensor(2.0) * 3.0, s + 1.0),
+                     (np.ones(2, np.float32), np.asarray(4.0, np.float32)))
+    sess = ax.InferenceSession(prog)
+    y, c, s1 = sess.run(np.ones(2, np.float32), np.asarray(4.0, np.float32))
+    assert y.shape == (2,) and c.shape == () and s1.shape == ()
+    assert float(c) == 6.0 and float(s1) == 5.0

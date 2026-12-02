@@ -17,12 +17,23 @@ errors instead of silently producing wrong graphs:
 
 from __future__ import annotations
 
+import threading
 from typing import Any, Optional
 
 from .._state import STATE
 from .._tensor import Tensor
 
-__all__ = ["Tracer", "TracingError", "ConcretizationError", "Node", "trace_scope"]
+__all__ = ["Tracer", "TracingError", "ConcretizationError", "Node", "trace_scope", "scope_stack"]
+
+_SCOPES = threading.local()
+
+
+def scope_stack() -> list:
+    """This thread's stack of module paths: recorded as ``Node.scope`` (used by ``export``)."""
+    stack = getattr(_SCOPES, "stack", None)
+    if stack is None:
+        stack = _SCOPES.stack = []
+    return stack
 
 RANDOM_OPS = {
     "RandomUniform", "RandomNormal", "RandomNormalLike", "RandomInt", "RandomBernoulliLike", "RandomPermutation",
@@ -38,10 +49,13 @@ class ConcretizationError(TracingError):
 
 
 class Node:
-    __slots__ = ("op", "fn", "inputs", "attrs", "output")
+    """One recorded op. ``scope`` is the dotted path of the module that ran it (``""`` if unknown)."""
 
-    def __init__(self, op: str, fn: Any, inputs: list[int], attrs: dict, output: int) -> None:
+    __slots__ = ("op", "fn", "inputs", "attrs", "output", "scope")
+
+    def __init__(self, op: str, fn: Any, inputs: list[int], attrs: dict, output: int, scope: str = "") -> None:
         self.op, self.fn, self.inputs, self.attrs, self.output = op, fn, inputs, attrs, output
+        self.scope = scope
 
     def __repr__(self) -> str:
         return f"%{self.output} = {self.op}({', '.join('%' + str(i) for i in self.inputs)}; {self.attrs})"
@@ -93,7 +107,8 @@ class Tracer:
         v = self._new(out)
         if fn.op_name in RANDOM_OPS or any(i in self.traced for i in in_ids):
             self.traced.add(v)
-        self.nodes.append(Node(fn.op_name, fn, in_ids, attrs, v))
+        stack = getattr(_SCOPES, "stack", None)
+        self.nodes.append(Node(fn.op_name, fn, in_ids, attrs, v, stack[-1] if stack else ""))
 
     def concretize(self, t: Tensor) -> None:
         if self.is_traced(t):

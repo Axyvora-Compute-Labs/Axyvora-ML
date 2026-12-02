@@ -22,21 +22,13 @@ Quick start::
 from . import (
     autograd,
     backend,
-    data,
     deploy,
     dtypes,
     func,
     linalg,
-    metrics,
-    ml,
-    nn,
-    optim,
-    quantization,
     random,
     serialization,
-    train,
     tree,
-    utils,
 )
 from . import jit as _jit_pkg
 from ._state import enable_grad, inference_mode, is_grad_enabled, no_grad, set_grad_enabled
@@ -72,10 +64,59 @@ from .ops import *  # noqa: F401,F403  (functional tensor API: ax.exp, ax.matmul
 from .random import manual_seed, seed_everything
 from .serialization import load, load_safetensors, save, save_safetensors
 
+_LAZY_SUBPACKAGES = ("nn", "optim", "data", "train", "ml", "metrics", "quantization", "utils", "serving", "onnx",
+                     "llm", "finetune", "amp", "compiler", "gpu", "tracking", "distributions", "ode", "explain",
+                     "privacy", "distributed", "recommender", "viewer")
+_TRAIN_NAMES = ("Trainer", "Callback", "EarlyStopping", "ModelCheckpoint", "CSVLogger", "History", "LambdaCallback",
+                "TerminateOnNaN")
 
-def __getattr__(name: str):  # lazy: the HTTP server is only imported when used
-    if name == "serving":
+
+try:  # the runtime-only wheel (tools/build_runtime.py) ships an `_flavor` module; the full package does not
+    from ._flavor import FLAVOR
+except ImportError:
+    FLAVOR = "full"
+
+#: training / research subpackages left out of the runtime-only package
+RUNTIME_EXCLUDED = ("nn", "optim", "data", "train", "ml", "metrics", "quantization", "utils", "llm", "finetune",
+                    "amp", "tracking", "distributions", "ode", "explain", "privacy", "distributed", "recommender",
+                    "onnx.importer")
+
+
+class _RuntimeOnlyFinder:
+    """In the runtime package, turn imports of omitted training modules into a clear error."""
+
+    @staticmethod
+    def find_spec(fullname, path=None, target=None):
+        if fullname.startswith(__name__ + ".") and fullname[len(__name__) + 1:] in RUNTIME_EXCLUDED:
+            raise ModuleNotFoundError(
+                f"{fullname} is not part of the axyvora-runtime package (inference only: load_model, "
+                "InferenceSession, serving, CLI). Install the full package with `pip install axyvora-ml` "
+                "for training APIs.", name=fullname)
+        return None
+
+
+if FLAVOR == "runtime":
+    import sys as _sys
+
+    _sys.meta_path.insert(0, _RuntimeOnlyFinder())
+
+
+def __getattr__(name: str):  # lazy: the HTTP server and ONNX tools are only imported when used
+    if name in _LAZY_SUBPACKAGES:  # imported on first use (and absent from the runtime-only package)
         import importlib
 
-        return importlib.import_module(".serving", __name__)
+        return importlib.import_module("." + name, __name__)
+    if name == "compile":
+        from .compiler import compile as _compile
+
+        return _compile
+    if name in _TRAIN_NAMES:
+        from . import train as _train
+
+        return getattr(_train, name)
+    if name[:1].isupper():  # nn layers / losses / containers at the top level: ax.Linear, ax.Sequential, ...
+        from . import nn as _nn
+
+        if name in _nn.__all__:
+            return getattr(_nn, name)
     raise AttributeError(f"module 'axyvora' has no attribute {name!r}")
