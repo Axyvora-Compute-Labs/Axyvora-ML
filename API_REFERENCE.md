@@ -16,8 +16,10 @@ Generated from the code by `python tools/gen_api_reference.py` — every public 
 * [`axyvora.optim`](#axyvoraoptim) — Optimizers
 * [`axyvora.optim.lr_scheduler`](#axyvoraoptimlr_scheduler) — Learning-rate schedulers
 * [`axyvora.optim.functional`](#axyvoraoptimfunctional) — Optax-style functional optimizers
+* [`axyvora.optim.swa_utils`](#axyvoraoptimswa_utils) — Weight averaging: EMA, SWA, BatchNorm update
 * [`axyvora.data`](#axyvoradata) — Datasets, loaders, tokenizers
 * [`axyvora.train`](#axyvoratrain) — Trainer and callbacks
+* [`axyvora.tune`](#axyvoratune) — Hyperparameter search: grid, random, TPE, ASHA
 * [`axyvora.deploy`](#axyvoradeploy) — Export to .axm and the inference runtime
 * [`axyvora.onnx`](#axyvoraonnx) — ONNX export and import
 * [`axyvora.llm`](#axyvorallm) — LLM inference: models, KV-cache, generation, Hugging Face checkpoints
@@ -262,6 +264,7 @@ Top level: tensors, creation and math ops, transforms, I/O.
 | `triu` | `triu(x: Any, k: int = 0) -> Tensor` |  |
 | `true_divide` | `true_divide(a: Any, b: Any) -> Tensor` |  |
 | `trunc` | `trunc(x: Any) -> Tensor` |  |
+| `TYPE_CHECKING` | `TYPE_CHECKING` | constant: `False` |
 | `uint8` | `uint8(/, *args, **kwargs)` | Unsigned integer type, compatible with C ``unsigned char``. |
 | `unflatten` | `unflatten(x: Any, dim: int, sizes: Sequence[int]) -> Tensor` |  |
 | `unsqueeze` | `unsqueeze(x: Any, axis: int) -> Tensor` |  |
@@ -333,6 +336,8 @@ Layers, containers and losses.
 | `Module` | `Module() -> None` | Base class for all neural-network modules. |
 | `ModuleDict` | `ModuleDict(modules: Optional[Dict[str, Module]] = None) -> None` | A dict of sub-modules. |
 | `ModuleList` | `ModuleList(modules: Optional[Iterable[Module]] = None) -> None` | A list of sub-modules that are registered (their parameters are visible). |
+| `MoE` | `MoE(d_model: int, d_hidden: int, num_experts: int = 8, top_k: int = 2, activation: str = gelu, gated: bool = F...)` | Sparse Mixture-of-Experts FFN: ``(..., d_model) -> (..., d_model)``. |
+| `moe_aux_loss` | `moe_aux_loss(model: Module) -> Tensor` | Sum of ``aux_loss`` over every :class:`MoE` layer of ``model`` (from the last forward pass). |
 | `MSELoss` | `MSELoss(reduction: str = mean) -> None` | Base class for all neural-network modules. |
 | `MultiheadAttention` | `MultiheadAttention(embed_dim: int, num_heads: int, dropout: float = 0.0, bias: bool = True, kdim: Optional[int] = None, vdim:...)` | Multi-head attention (Vaswani et al., 2017). |
 | `NLLLoss` | `NLLLoss(weight: Optional[Tensor] = None, ignore_index: int = -100, reduction: str = mean) -> None` | Base class for all neural-network modules. |
@@ -581,6 +586,20 @@ Optax-style functional optimizers.
 | `sgd` | `sgd(learning_rate: Schedule, momentum: float = 0.0, nesterov: bool = False) -> GradientTransformation` |  |
 | `warmup_cosine_decay_schedule` | `warmup_cosine_decay_schedule(init_value: float, peak_value: float, warmup_steps: int, decay_steps: int, end_value: float = 0.0) -> Call...)` |  |
 
+## axyvora.optim.swa_utils
+
+Weight averaging: EMA, SWA, BatchNorm update.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `AveragedModel` | `AveragedModel(model: Module, avg_fn: Optional[AvgFn] = None, multi_avg_fn: Optional[Callable] = None, use_buffers: bool ...)` | A copy of ``model`` whose parameters are a running average of ``model``'s. |
+| `get_ema_avg_fn` | `get_ema_avg_fn(decay: float = 0.999) -> AvgFn` | ``avg = decay * avg + (1 - decay) * new`` for one array. |
+| `get_ema_multi_avg_fn` | `get_ema_multi_avg_fn(decay: float = 0.999) -> Callable[[list, list, int], None]` | In-place EMA over lists of arrays (the fast path used by :class:`AveragedModel`). |
+| `get_swa_avg_fn` | `get_swa_avg_fn() -> AvgFn` | Equal-weight running mean: ``avg + (new - avg) / (n + 1)``. |
+| `get_swa_multi_avg_fn` | `get_swa_multi_avg_fn() -> Callable[[list, list, int], None]` |  |
+| `SWALR` | `SWALR(optimizer: Optimizer, swa_lr: Any, anneal_epochs: int = 10, anneal_strategy: str = cos, last_epoch: int = ...)` | Anneal each group's learning rate to ``swa_lr`` over ``anneal_epochs``, then hold it. |
+| `update_bn` | `update_bn(loader: Iterable, model: Module, device: Any = None) -> None` | Recompute BatchNorm running statistics with one pass over ``loader``. |
+
 ## axyvora.data
 
 Datasets, loaders, tokenizers.
@@ -626,6 +645,29 @@ Trainer and callbacks.
 | `ModelCheckpoint` | `ModelCheckpoint(filepath: str, monitor: str = val_loss, mode: str = auto, save_best_only: bool = True, save_optimizer: boo...)` | Save the model (optionally with optimizer state) when ``monitor`` improves. |
 | `TerminateOnNaN` | `TerminateOnNaN(/, *args, **kwargs)` | Override any hook. ``trainer.stop_training = True`` ends training early. |
 | `Trainer` | `Trainer(model: Any, optimizer: Any = None, loss_fn: Optional[Callable] = None, metrics: Optional[Union[Sequence[st...)` | A batteries-included supervised training loop. |
+| `TrainingCheckpoint` | `TrainingCheckpoint(path: str, every_n_epochs: int = 1) -> None` | Save the full training state (``Trainer.save``) every ``every_n_epochs`` for crash recovery. |
+| `WeightAveraging` | `WeightAveraging(mode: str = ema, decay: float = 0.999, start_epoch: int = 0, apply_at_end: bool = True, bn_data: Any = Non...)` | Keep an average of the weights during training: EMA (``mode="ema"``) or SWA (``mode="swa"``). |
+
+## axyvora.tune
+
+Hyperparameter search: grid, random, TPE, ASHA.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `ASHA` | `ASHA(min_steps: int = 1, reduction_factor: int = 3, max_steps: Optional[int] = None) -> None` | Asynchronous successive halving: prune trials not in the top ``1/eta`` at each rung. |
+| `choice` | `choice(values: Sequence[Any]) -> Domain` | One of ``values`` (categorical). |
+| `grid` | `grid(values: Sequence[Any]) -> Domain` | Like :func:`choice`; the grid sampler tries every value. |
+| `GridSampler` | `GridSampler(domains: dict[str, Domain]) -> None` | Every combination of the categorical (``choice`` / ``grid`` / list) parameters, in order. |
+| `loguniform` | `loguniform(low: float, high: float) -> Domain` | Float whose logarithm is uniform in ``[log low, log high]`` (learning rates, weight decay). |
+| `MedianStopping` | `MedianStopping(warmup_steps: int = 0, min_trials: int = 3) -> None` | Prune a trial whose value at a step is worse than the median of other trials at that step. |
+| `randint` | `randint(low: int, high: int) -> Domain` | Integer in ``[low, high)``. |
+| `RandomSampler` | `RandomSampler(/, *args, **kwargs)` |  |
+| `run` | `run(objective: Callable[[Trial], Union[float, dict]], space: dict, num_samples: int = 20, *, mode: str = min, ...)` | Search ``space`` for the parameters that minimise (``mode="min"``) or maximise ``objective``. |
+| `Study` | `Study(domains: dict[str, Domain], mode: str, metric: str, scheduler: Any) -> None` | The results of a search: ``trials``, ``best_trial``, ``best_params``, ``best_value``. |
+| `TPESampler` | `TPESampler(n_startup: int = 10, gamma: float = 0.25, n_candidates: int = 24) -> None` | Tree-structured Parzen Estimator with independent per-parameter densities. |
+| `Trial` | `Trial(number: int, params: dict, study: "Study", seed: Optional[int]) -> None` | One evaluation of the objective: ``trial.params``, ``trial.report(value, step)``. |
+| `TrialPruned` | `TrialPruned(/, *args, **kwargs)` | Raised by :meth:`Trial.report` when the scheduler stops the trial. |
+| `uniform` | `uniform(low: float, high: float) -> Domain` | Float uniformly distributed in ``[low, high]``. |
 
 ## axyvora.deploy
 
@@ -802,7 +844,7 @@ Attributions and adversarial robustness.
 | Name | Signature | Summary |
 |---|---|---|
 | `attribution_heatmap` | `attribution_heatmap(attr: Any, image: Any = None, alpha: float = 0.6) -> np.ndarray` | RGB ``uint8`` heatmap ``(H, W, 3)`` of a 2-D attribution (optionally blended over a grey/RGB image). |
-| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10a3bdd00>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
+| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x109ecde40>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
 | `input_x_gradient` | `input_x_gradient(model: Model, x: Any, target: Any = None) -> Tensor` |  |
 | `integrated_gradients` | `integrated_gradients(model: Model, x: Any, target: Any = None, baseline: Any = None, steps: int = 50, batch_size: int = 512, re...)` | Integrated gradients with the trapezoidal rule over ``steps`` intervals. |
 | `pgd` | `pgd(model: Model, x: Any, y: Any, eps: float, alpha: Optional[float] = None, steps: int = 10, norm: str = linf...)` | Projected gradient descent attack within an ``eps`` ball (``norm="linf"`` or ``"l2"``). |

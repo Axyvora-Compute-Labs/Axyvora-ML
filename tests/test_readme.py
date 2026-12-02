@@ -19,7 +19,7 @@ def tour_blocks():
 def test_readme_tour_runs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     blocks = tour_blocks()
-    assert len(blocks) == 4
+    assert len(blocks) == 5
     ns: dict = {}
     for code in blocks:
         exec(compile(code, README, "exec"), ns)
@@ -29,3 +29,5 @@ def test_readme_tour_runs(tmp_path, monkeypatch):
     np.testing.assert_allclose(ns["onnx_probs"], ns["probs"], rtol=1e-5, atol=1e-6)
     assert len(list(ns["net"].parameters())) > 0
     assert float(ns["loss"].item()) < 0.5
+    study = ns["study"]
+    assert len(study.trials) == 8 and study.best_value < 0.5 and study.pruned  # MoE + TPE + ASHA block

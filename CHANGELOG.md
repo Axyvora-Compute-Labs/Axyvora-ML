@@ -8,6 +8,28 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Mixture of Experts** — `nn.MoE(d_model, d_hidden, num_experts, top_k)`: a linear router with top-k routing
+  (Switch / GShard / Mixtral), renormalised gates, optional SwiGLU experts, and a capacity factor that drops
+  overflow tokens (counted in `moe.dropped`). It adds a Switch load-balancing loss and an ST-MoE router
+  z-loss (`moe.aux_loss`, `nn.moe_aux_loss(model)`). Sparse dispatch is used for training; dense dispatch
+  gives identical results and is used automatically for export, so MoE models export to `.axm` and ONNX.
+- **Hyperparameter search** — `ax.tune.run(objective, space, sampler="tpe"|"random"|"grid",
+  scheduler=tune.ASHA()|tune.MedianStopping())`. Search spaces use `uniform`, `loguniform`, `randint` and
+  `choice`/`grid`. The TPE sampler uses Thompson sampling for categorical parameters. Early stopping works
+  through `trial.report(value, step)`. Searches are seeded and reproducible, failed trials are recorded
+  with their tracebacks, trials can be logged to an experiment tracker, and results export to CSV
+  (`Study.to_csv`). Not part of the runtime-only package.
+- **Weight averaging** — `ax.optim.swa_utils` (`AveragedModel`, `get_ema_multi_avg_fn`, `SWALR`, `update_bn`;
+  same API as `torch.optim.swa_utils`) and the `WeightAveraging("ema"|"swa")` Trainer callback.
+- **Trainer** — `fit(resume_from=path)` and the `TrainingCheckpoint` callback resume an interrupted run
+  exactly. The saved state includes the epoch, the history and the RNG state, so the result equals that of an
+  uninterrupted run. `Trainer.lr_find()` runs the learning-rate range test, restores all state afterwards
+  and suggests a learning rate.
+- **Editor autocompletion** — lazily imported names (`ax.nn`, `ax.tune`, `ax.Linear`, `ax.MoE`, `ax.Trainer`,
+  ...) are visible to static analysers through a `TYPE_CHECKING` import block, and to REPLs and Jupyter
+  through `__dir__`. Verified with Jedi.
+- `docs/research.md`, `tests/test_research_features.py` (32 tests).
+
 - **Model graph viewer** — `axyvora view model.onnx|model.axm` (or `ax.viewer.serve(module, example_inputs=x)`)
   opens a Netron-style interactive graph in the browser. Weights are listed inside their nodes and shapes are
   labelled on the edges. Node, tensor and model panels show attributes, weight statistics, histograms and

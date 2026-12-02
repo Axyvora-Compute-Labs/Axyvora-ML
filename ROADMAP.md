@@ -198,3 +198,15 @@ Order follows the master plan, adjusted only where a dependency forces it.
 * `ax.export` records module scopes, and ONNX export writes `value_info` and module-path node names.
 * Not done: drawing ONNX control-flow subgraphs (`If`/`Loop` bodies are listed as attributes), and
   collapsing nested modules to a chosen depth (the modules view groups by the innermost module).
+
+## 14. Completed: research tools
+
+* `nn.MoE`: top-k routing, balance and z-losses, capacity, sparse and dense (exportable) dispatch.
+* `ax.tune`: grid, random and TPE samplers; ASHA and median early stopping; tracker integration.
+* EMA / SWA (`optim.swa_utils`, the `WeightAveraging` callback), `Trainer.lr_find`, and exact resume
+  (`TrainingCheckpoint`, `fit(resume_from=)`).
+* Editor autocompletion for lazily imported names.
+* Not done:
+  * expert parallelism across processes (MoE experts run in one process);
+  * parallel or distributed trials in `tune` (trials run one after another);
+  * multivariate TPE (parameters are modelled independently).

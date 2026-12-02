@@ -28,6 +28,9 @@ requests are welcome for any of these. The detailed engineering plan, including 
 * Distributed data-parallel training (multi-process, all-reduce over shared memory / sockets).
 * Mixed-precision training and gradient scaling.
 * KV-cache for fast autoregressive transformer generation.
+* ✅ Mixture-of-Experts layers, hyperparameter search (TPE + ASHA), EMA / SWA, exact resume — see
+  [Research tools](research.md).
+* Expert parallelism across processes; parallel `tune` trials.
 
 ## Library
 

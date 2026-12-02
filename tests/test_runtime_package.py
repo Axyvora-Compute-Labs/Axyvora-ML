@@ -43,7 +43,7 @@ def test_wheel_contents(runtime_wheel):
     assert "axyvora/_flavor.py" in names and "axyvora/onnx/export.py" in names
     assert "axyvora/viewer/__init__.py" in names and "axyvora/viewer/_template.py" in names
     for absent in ("axyvora/nn/", "axyvora/optim/", "axyvora/data/", "axyvora/train.py", "axyvora/llm/",
-                   "axyvora/quantization.py", "axyvora/onnx/importer.py"):
+                   "axyvora/quantization.py", "axyvora/onnx/importer.py", "axyvora/tune.py"):
         assert not any(n.startswith(absent) for n in names), absent
     meta = next(n for n in names if n.endswith("METADATA"))
     text = zipfile.ZipFile(runtime_wheel).read(meta).decode()
@@ -88,7 +88,7 @@ g = load_graph({path!r}, profile=2)
 html = to_html(g) + to_html(load_graph(onnx_bytes, name="m.onnx"))
 viewer = [len(g.nodes), sum("profile_ms" in n for n in g.nodes), html.count("axv-data")]
 errs = []
-for mod in ("axyvora.nn", "axyvora.optim", "axyvora.onnx.importer"):
+for mod in ("axyvora.nn", "axyvora.optim", "axyvora.onnx.importer", "axyvora.tune"):
     try:
         __import__(mod)
     except ModuleNotFoundError as e:
@@ -97,6 +97,8 @@ try:
     ax.Linear
 except ModuleNotFoundError as e:
     errs.append(str(e))
+names = dir(ax)
+assert "load_model" in names and "viewer" in names and not set(["Linear", "Trainer", "tune", "nn"]) & set(names)
 import sys
 print("RESULT" + json.dumps({{"y": np.asarray(y).tolist(), "served": np.asarray(served).tolist(), "n_onnx": n_onnx,
        "viewer": viewer, "errs": errs,
@@ -111,5 +113,5 @@ print("RESULT" + json.dumps({{"y": np.asarray(y).tolist(), "served": np.asarray(
     assert res["n_onnx"] > 0 and "Int8Linear" in proc.stdout
     n_nodes, n_profiled, n_pages = res["viewer"]
     assert n_nodes > 0 and n_profiled == n_nodes and n_pages >= 2
-    assert len(res["errs"]) == 4 and all("axyvora-runtime" in e and "axyvora-ml" in e for e in res["errs"])
+    assert len(res["errs"]) == 5 and all("axyvora-runtime" in e and "axyvora-ml" in e for e in res["errs"])
     assert not any(m.split(".")[1] in ("nn", "optim", "data", "train") for m in res["loaded"])

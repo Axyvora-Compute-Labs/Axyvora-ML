@@ -2,80 +2,95 @@
 
 # Axyvora ML
 
-**A NumPy-native deep learning framework with a PyTorch-style API, JAX-style function transforms,
-graph export, ONNX interoperability and a built-in production model server.**
+### Deep learning you can read from end to end.
+
+A complete ML stack in Python and NumPy. It has PyTorch-style modules, JAX-style transforms,
+research tools (Mixture-of-Experts, hyperparameter search, EMA and SWA), and everything needed to
+ship a model: export, int8, ONNX, a model server and a graph viewer.
 
 [![CI](https://github.com/vishwas1234567/Axyvora-ML/actions/workflows/ci.yml/badge.svg)](https://github.com/vishwas1234567/Axyvora-ML/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](LICENSE)
 
-`pip install axyvora-ml` &nbsp;·&nbsp; one required dependency: **NumPy**
+**1** required dependency (NumPy) &nbsp;·&nbsp; **860+** tests &nbsp;·&nbsp; **28** examples that check their own results
+&nbsp;·&nbsp; **157 kB** inference wheel &nbsp;·&nbsp; **102** ONNX ops
+
+[Tour](#a-tour-in-four-minutes) · [Docs](docs/index.md) · [Research tools](docs/research.md) ·
+[Model viewer](docs/viewer.md) · [Examples](#examples) · [Benchmarks](#performance)
 
 </div>
 
-```python
-import axyvora as ax
-import axyvora.nn as nn
-
-model = nn.Sequential(nn.Linear(784, 256), nn.GELU(), nn.Linear(256, 10))   # PyTorch-style modules
-opt = ax.optim.AdamW(model.parameters(), lr=1e-3)
-
-loss = nn.CrossEntropyLoss()(model(x), y)
-loss.backward()
-opt.step()
-
-per_example_grads = ax.vmap(ax.grad(loss_fn), in_axes=(None, 0, 0))(params, xs, ys)  # JAX-style transforms
-ax.export(model, x[:1], "model.axm", dynamic_batch=True)                            # portable graph
-ax.onnx.export(model, x[:1], "model.onnx", dynamic_batch=True)                      # ... or ONNX
-```
-```bash
-axyvora serve model.axm --port 8080     # HTTP server: micro-batching, /metrics, health probes (.onnx works too)
-axyvora serve --repository models/ --grpc-port 8081   # versions, A/B splits, hot reload, KServe v2 REST + gRPC
-```
-
 ---
 
-## Why Axyvora ML?
+```python
+import axyvora as ax
 
-Axyvora ML is a complete, readable, dependency-light ML stack in pure Python + NumPy. It is designed for:
+model = ax.Sequential(ax.Linear(784, 256), ax.GELU(), ax.MoE(256, 512, num_experts=8, top_k=2), ax.Linear(256, 10))
+trainer = ax.Trainer(model, ax.optim.AdamW(model.parameters(), lr=3e-4),
+                     callbacks=[ax.WeightAveraging("ema"), ax.TrainingCheckpoint("run/state.axc")])
+trainer.fit(train, epochs=20, resume_from="run/state.axc")     # resumes exactly where a crash left off
 
-* **Readable internals.** Every operator is a small `forward`/`backward` pair in plain NumPy; the whole
-  autograd engine is under 300 lines. Ideal for learning, research prototypes and teaching.
-* **Lightweight deployment.** Train, export to a single `.axm` file, and serve it from a container that needs
-  nothing but NumPy — no CUDA toolkit, no 2 GB wheels, fast cold starts. Or export to **ONNX** and run the model
-  in ONNX Runtime, TensorRT, OpenVINO or a browser — still without any extra dependency at export time.
-* **Correctness you can verify.** Over 320 tests, including finite-difference checks of first *and second*
-  derivatives for every primitive, and a parity suite that loads PyTorch weights and matches PyTorch outputs,
-  gradients and optimizer trajectories to ~1e-7.
+model.save("model.onnx")                                       # or .axm, then: axyvora serve / axyvora view
+```
 
-What it is **not**: a drop-in replacement for PyTorch/JAX on GPU clusters. It runs on CPU through NumPy/BLAS
-(an experimental CuPy GPU backend exists but is not yet CI-tested). See [Performance](#performance) for honest
-numbers.
+## The idea
 
-## Features
+Most frameworks ask you to trust a large compiled core. Axyvora takes a different trade-off: every
+operator is a short `forward` / `backward` pair written in NumPy, and the autograd engine is about
+300 lines, so you can step through anything in a debugger. Three rules follow from that:
 
-| Area | What you get |
+1. **Nothing hidden.** No C extensions and no code generation that you have to take on trust. If a
+   gradient looks wrong, you can open the file and read the rule that produced it.
+2. **Prove it.** Finite-difference checks of first *and second* derivatives for every primitive.
+   Parity suites against PyTorch, `transformers`, ONNX Runtime and Opacus. Examples fail if they
+   don't learn.
+3. **Small to ship.** Train with the full package, then deploy a single `.axm` file into a
+   container that needs only NumPy. Or export to ONNX and run anywhere ONNX runs.
+
+It is **not** a replacement for PyTorch or JAX on GPU clusters. It runs on CPU through NumPy and
+BLAS. A CuPy GPU backend exists, but its tests run only on CUDA hardware, which CI doesn't have.
+The [numbers below](#performance) show the costs.
+
+## What's inside
+
+### 🔬 Research
+| | |
 |---|---|
-| **Tensors & autograd** | N-d tensors over NumPy, broadcasting, advanced indexing, reverse-mode autodiff with **arbitrary-order derivatives**, hooks, `retain_grad`, version-counter safety for in-place ops, custom `Function`s, `gradcheck` / `gradgradcheck` |
-| **JAX-style transforms** | `grad`, `value_and_grad`, `vjp`, `jvp`, `jacrev`/`jacfwd`, `hessian`, `vmap`, `jit`, `checkpoint`, pytrees, splittable PRNG keys, `functional_call` |
-| **Neural networks** | Linear, Conv1d/2d, ConvTranspose1d/2d (groups, dilation, padding modes), pooling, BatchNorm, LayerNorm, GroupNorm, RMSNorm, Dropout, Embedding, RNN/LSTM/GRU (multi-layer, bidirectional), MultiheadAttention, Transformer encoder/decoder, 20+ activations, 16 losses — **PyTorch-compatible parameter names** |
-| **Optimization** | SGD, Adam, AdamW, Adamax, NAdam, RAdam, RMSprop, Adagrad, Adadelta, Lion, L-BFGS (strong Wolfe); 10 LR schedulers; Optax-style pure functional optimizers |
-| **Training** | `Trainer` with metrics, gradient accumulation & clipping, early stopping, checkpointing, CSV logging; `DataLoader` with shuffling, samplers, threaded prefetch |
-| **Data** | Synthetic datasets (moons, spirals, blobs, digits images, sine series, arithmetic sequences …), MNIST / Fashion-MNIST downloaders with checksum verification, augmentations, char / word / **byte-level BPE** tokenizers |
-| **Production** | Tracing JIT; `export` to `.axm` with **dynamic batch / sequence dimensions**, constant folding & DCE; thread-safe `InferenceSession`; **int8 quantization** (~4× smaller; weight-only, or int8 arithmetic exported to ONNX `MatMulInteger`); runtime-only wheel; HTTP server with dynamic micro-batching, Prometheus metrics, health/readiness probes; CLI; Dockerfile |
-| **Scientific & probabilistic** | `ax.distributions` (9 distributions, reparameterised sampling, KL registry; matches `torch.distributions`), differentiable ODE solvers `ax.ode` (adaptive Dormand–Prince, RK4, adjoint method), **batched `vmap`** (28× faster per-example gradients) |
-| **Explainability & privacy** | saliency, input×gradient, **integrated gradients** (with completeness check), SmoothGrad, heatmaps; **FGSM / PGD** (L∞, L2, targeted) and robustness curves; **DP-SGD** (Poisson sampling, per-example clipping, Gaussian noise) with an **RDP accountant** matching Opacus |
-| **Distributed & recommenders** | multi-process **data parallelism** (ring all-reduce over TCP, `DistributedDataParallel`, `DistributedSampler`, launcher with restarts and root-cause error reporting); **sparse embedding tables** with lazy sparse optimizers, **feature columns**, matrix factorisation, factorisation machines, two-tower retrieval, ranking metrics |
-| **Data & MLOps** | **process-based DataLoader workers** (persistent, ordered, seeded, crash-safe), **sharded / streaming datasets** split across ranks and workers, CIFAR-10 & IMDB loaders, ColorJitter / text transforms; experiment **tracking**, **TensorBoard** event files without TensorFlow, **model registry** with stages (servable as a repository), **drift detection** (KS, PSI, χ², JS) and live **inference monitoring**, evaluation reports |
-| **Compiler & GPU** | `ax.compile`: CSE, **BatchNorm/affine folding**, **LayerNorm/RMSNorm/attention fusion**, element-wise fusion with **CUDA kernel generation**; per-op execution profiles; optimised `InferenceSession`s; CuPy backend with device/memory management, float16 everywhere, bfloat16 precision simulation, hardware-gated CPU/GPU consistency suite |
-| **Serving** | Versioned models with **weighted A/B / canary traffic splits** and sticky routing keys, **hot reload** from a model repository without downtime, **API-key / custom auth** with roles, **KServe v2 / Triton protocol over REST and gRPC** (Triton clients work unchanged), per-version Prometheus metrics, JSON access logs |
-| **LLMs** | GPT-2 / LLaMA / Mistral / Qwen2 from Hugging Face safetensors (logit-exact vs `transformers`), pre-allocated **KV-cache**, grouped-query attention, fused memory-efficient attention, streaming generation with temperature / top-k / top-p / repetition penalty, left-padded batches, byte-level BPE tokenizer |
-| **Fine-tuning** | **LoRA** with multiple named adapters, merge/unmerge, adapter save/load (KB-sized files); freeze/unfreeze by regex; pretrained loading with renaming; **mixed precision** (fp16 + fp32 master weights + dynamic loss scaling) |
-| **ONNX** | Dependency-free **export to ONNX** (opset 17, dynamic dims, intermediate shapes and module-path node names for viewers, int8 via `DequantizeLinear` / `MatMulInteger`, 102 ops) and **import** of ONNX files as trainable `nn.Module`s or `InferenceSession`s; `axyvora serve/convert model.onnx`; verified against ONNX Runtime |
-| **Model viewer** | `axyvora view model.onnx` (or `.axm`, or a live `nn.Module`): a Netron-style interactive graph in the browser. It shows weights inside their nodes and shapes on the edges, and has node, tensor and model panels with weight statistics and histograms, search, and SVG/PNG export. It adds a **modules view**, **compiler-optimised graphs** and **per-op timings**. The page is self-contained and needs NumPy only |
-| **Safe I/O** | Pickle-free checkpoints (`ax.save`/`ax.load`), native **safetensors** reader/writer (incl. bfloat16), atomic writes |
-| **Classical ML** | Linear/Ridge/Lasso/ElasticNet/Logistic regression, k-NN, Gaussian NB, decision trees, random forests, gradient boosting, k-means, DBSCAN, PCA, scalers, encoders, pipelines, CV, grid search |
-| **Tooling** | Op-level profiler (forward + backward), `summary()`, metrics (accuracy … ROC-AUC, R²) |
+| **Autodiff** | Reverse mode to **any order**, so you can take gradients of gradients. Also hooks, `retain_grad`, custom `Function`s, `gradcheck` / `gradgradcheck`, and version counters that catch unsafe in-place edits |
+| **Transforms** | `grad`, `value_and_grad`, `vjp`, `jvp`, `jacrev` / `jacfwd`, `hessian`, **batched `vmap`** (28× faster per-example gradients), `jit`, `checkpoint`, pytrees and splittable PRNG keys |
+| **Mixture of Experts** | `nn.MoE`: top-k routing (Switch, GShard, Mixtral), load-balancing loss, router z-loss, a per-expert token limit, and SwiGLU experts. Each expert processes only its own tokens, and MoE models still export to `.axm` and ONNX |
+| **Hyperparameter search** | `ax.tune`: grid, random and **TPE** search, plus **ASHA** and median stopping to end weak trials early. Seeded, logged to the experiment tracker, and exportable to CSV |
+| **Training science** | **EMA / SWA** (`AveragedModel`, `SWALR`, `update_bn`), the **LR range test** (`trainer.lr_find`), **exact resume** with saved RNG state, gradient accumulation and clipping, and mixed precision |
+| **Scientific ML** | `ax.distributions` (matches `torch.distributions`), differentiable ODE solvers (Dormand–Prince, RK4, adjoint), PINNs |
+| **Trust & safety** | Integrated gradients, SmoothGrad, saliency; FGSM / PGD attacks and robustness curves; **DP-SGD** with an RDP accountant that matches Opacus |
+
+### 🧱 Build
+| | |
+|---|---|
+| **Layers** | Linear, Conv1d/2d, ConvTranspose, pooling, BatchNorm / LayerNorm / GroupNorm / RMSNorm, RNN / LSTM / GRU, MultiheadAttention, Transformer, MoE; 20+ activations and 16 losses. **Parameter names match PyTorch** |
+| **Optimizers** | SGD, Adam(W), Adamax, NAdam, RAdam, RMSprop, Adagrad, Adadelta, Lion, L-BFGS; 10 LR schedulers; Optax-style functional optimizers |
+| **LLMs** | GPT-2, LLaMA, Mistral and Qwen2 from Hugging Face safetensors (logits exactly match `transformers`), KV-cache, grouped-query attention, streaming sampling, **LoRA** with multiple named adapters |
+| **Data** | Process-based loader workers, sharded and streaming datasets, MNIST / CIFAR-10 / IMDB loaders with checksum checks, augmentations, byte-level BPE |
+| **Scale out** | Multi-process data parallelism (ring all-reduce, `DistributedDataParallel`, launcher with restarts); sparse embeddings and recommender models |
+| **Classical ML** | Linear models, trees, forests, gradient boosting, k-means, DBSCAN, PCA, pipelines, cross-validation |
+
+### 🚀 Ship
+| | |
+|---|---|
+| **Export** | `.axm` graphs with dynamic batch and sequence dimensions; constant folding; a thread-safe `InferenceSession` |
+| **Compile** | `ax.compile`: BatchNorm folding, norm and attention fusion, element-wise fusion with CUDA kernel generation, per-op profiles |
+| **Quantize** | int8 weights (about 4× smaller), or full int8 arithmetic exported to ONNX `MatMulInteger` |
+| **ONNX** | Export (opset 17) with no extra packages, and import of any ONNX file as a **trainable** module. Checked against ONNX Runtime |
+| **Serve** | HTTP and gRPC with micro-batching, KServe v2 / Triton protocol, versions with **A/B and canary splits**, hot reload, API keys and roles, Prometheus metrics |
+| **Operate** | Experiment tracking, TensorBoard files written without TensorFlow, a model registry with stages, drift detection (KS, PSI, χ², JS) and live monitoring |
+
+### 🔍 Inspect
+| | |
+|---|---|
+| **Model viewer** | `axyvora view model.onnx`: an interactive graph viewer in the style of Netron. It also has a **modules view**, the **compiled graph** and **per-op timings**, and saves as a single offline HTML file |
+| **Profiling** | Op-level profiler for forward and backward, `summary()`, and execution profiles of compiled graphs |
+| **Editor support** | Autocomplete for the whole lazily loaded API (`ax.` → `MoE`, `Trainer`, `tune`, ...) in VS Code / Pylance, PyCharm, Jedi and Jupyter |
+| **Safe I/O** | Checkpoints with no pickle, a native safetensors reader and writer (including bfloat16), atomic writes |
 
 ## Installation
 
@@ -86,24 +101,23 @@ pip install "axyvora-ml[onnx]"    # + onnx / onnxruntime, to run exported ONNX f
 pip install "axyvora-ml[dev]"     # + pytest, ruff, build
 ```
 
-For inference-only machines, `python tools/build_runtime.py` builds `axyvora-runtime`, a 157 kB wheel
-(NumPy only). It runs and serves exported `.axm` models without the training packages; see
+For inference-only machines, `python tools/build_runtime.py` builds `axyvora-runtime`, a 157 kB wheel that
+needs only NumPy. It runs, serves and views exported models without the training code; see
 [docs/deployment.md](docs/deployment.md#runtime-only-package).
 
-From source:
-
 ```bash
-git clone https://github.com/vishwas1234567/Axyvora-ML.git
-cd Axyvora-ML
-pip install -e ".[dev]"
-pytest
+git clone https://github.com/vishwas1234567/Axyvora-ML.git && cd Axyvora-ML
+pip install -e ".[dev]" && pytest
 ```
 
 Python 3.9 – 3.13, NumPy ≥ 1.23 (tested with 1.23, 1.26 and 2.x).
 
 ## A tour in four minutes
 
-### 1. PyTorch-style training
+Five steps: train, think functionally, search, ship, inspect. Every block below runs as written,
+and a test (`tests/test_readme.py`) checks that.
+
+### 1. Train like PyTorch
 
 ```python
 import axyvora as ax
@@ -120,12 +134,11 @@ trainer = Trainer(model, ax.optim.AdamW(model.parameters(), lr=3e-3), nn.CrossEn
 trainer.fit(loader, epochs=50)
 ```
 
-Shortcuts: every `nn` layer, loss and container is also available at the top level (`ax.Sequential`,
-`ax.Linear`, `ax.ReLU`, ...), as is `ax.Trainer`. `ax.Trainer(model=model, optimizer=opt)` without a loss uses
-cross-entropy for integer targets and MSE otherwise. After the model has been called once, `model.save("model.axm")`
-exports it for `ax.load_model` (`.onnx`, `.safetensors` and `.axs` work too).
+Every `nn` layer, loss and container is also available at the top level (`ax.Sequential`,
+`ax.Linear`, ...), and so is `ax.Trainer`. Without a loss, the Trainer picks cross-entropy for
+integer targets and MSE otherwise.
 
-### 2. JAX-style functional programming
+### 2. Think like JAX
 
 ```python
 import axyvora as ax
@@ -156,7 +169,37 @@ H = ax.hessian(lambda b: loss_fn({**params, "b1": b}, X, Y))(params["b1"])      
 per_example = ax.vmap(ax.grad(loss_fn), in_axes=(None, 0, 0))(params, X[:8], Y[:8])  # per-example grads
 ```
 
-### 3. Export, quantize, serve
+### 3. Search like a research lab
+
+A Mixture-of-Experts network, with TPE choosing the width and learning rate and ASHA stopping weak
+trials early. It runs in about 2 seconds on a laptop.
+
+```python
+from axyvora import tune
+
+def objective(trial):
+    w = trial.params["width"]
+    net = ax.Sequential(ax.Linear(2, w), ax.GELU(), ax.MoE(w, 2 * w, num_experts=4, top_k=2), ax.Linear(w, 3))
+    opt = ax.optim.AdamW(net.parameters(), lr=trial.params["lr"])
+    for step in range(60):
+        step_loss = ax.nn.functional.cross_entropy(net(X), Y) + ax.nn.moe_aux_loss(net)  # + expert balance
+        opt.zero_grad()
+        step_loss.backward()
+        opt.step()
+        if step % 20 == 19:
+            trial.report(step_loss.item(), step)          # ASHA may stop the trial here
+    return step_loss.item()
+
+study = tune.run(objective, {"lr": tune.loguniform(1e-3, 3e-2), "width": [32, 64]},
+                 num_samples=8, scheduler=tune.ASHA(), seed=0, verbose=0)
+print(study.summary())
+```
+
+`trainer.lr_find(data)` suggests a learning rate, `ax.WeightAveraging("ema" | "swa")` averages the
+weights, and `fit(resume_from=...)` continues a crashed run so that it gives the same result as an
+uninterrupted one. See [docs/research.md](docs/research.md).
+
+### 4. Ship it
 
 ```python
 from axyvora.quantization import quantize_dynamic
@@ -174,7 +217,7 @@ curl -s localhost:8080/v1/models/spirals:predict -d '{"inputs": [[0.1, -0.4]]}'
 # {"outputs": {"output": [[...]]}, "model": "spirals", "latency_ms": 0.4}
 ```
 
-### 4. ONNX in and out
+### 5. Open it anywhere
 
 ```python
 ax.onnx.export(qmodel, x[:1], "spirals.onnx", dynamic_batch=True)  # for ONNX Runtime, TensorRT, OpenVINO ...
@@ -183,20 +226,19 @@ net = ax.onnx.load("spirals.onnx")                # any ONNX file -> nn.Module: 
 onnx_probs = ax.load_model("spirals.onnx").run(x[:10])   # ... or an InferenceSession (dynamic batch kept)
 ```
 
-See [docs/onnx.md](docs/onnx.md) for operator coverage and limitations.
-
 ```bash
-axyvora view spirals.onnx            # interactive graph in the browser (Netron-style); -o spirals.html to save
+axyvora view spirals.onnx            # interactive graph in the browser; -o spirals.html for an offline page
 axyvora view spirals.axm --profile   # ... with per-op timings, or --optimize for the compiled graph
 ```
 
-See [docs/viewer.md](docs/viewer.md). `python tools/export_sample_models.py` writes seven ready-made sample
-models (`.onnx` + `.axm`) for trying the viewer or Netron.
+Operator coverage is listed in [docs/onnx.md](docs/onnx.md), and the viewer is described in
+[docs/viewer.md](docs/viewer.md). `python tools/export_sample_models.py` writes seven sample models
+to try in the viewer or in Netron.
 
 ## Examples
 
-Every example is self-contained, needs no downloads, and **asserts that it actually learned** — run them all
-with `python examples/run_all.py`.
+Every example is self-contained, needs no downloads, and **checks that it actually learned**. Run
+them all with `python examples/run_all.py`.
 
 | # | Example | Use case | Result (measured) |
 |---|---|---|---|
@@ -231,9 +273,10 @@ with `python examples/run_all.py`.
 
 ## Performance
 
-Axyvora executes every op with NumPy (and its BLAS). Measured with
-[`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) on a 4-vCPU x86-64 cloud VM, NumPy 2.5 (OpenBLAS),
-PyTorch 2.15 CPU for reference (median step times; lower is better):
+Every op runs through NumPy and its BLAS. These figures come from
+[`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) on a 4-vCPU x86-64 cloud VM with
+NumPy 2.5 (OpenBLAS), with PyTorch 2.15 CPU for comparison. They are median step times; lower is
+better.
 
 | Workload | Axyvora ML | PyTorch (CPU) |
 |---|---|---|
@@ -243,58 +286,66 @@ PyTorch 2.15 CPU for reference (median step times; lower is better):
 | Small functional MLP step (overhead-bound): eager → `ax.jit` | 0.77 → 0.36 ms | — |
 | MLP inference, batch 64 (`InferenceSession`) | 0.39 ms | — |
 
-Rules of thumb: dense layers run within ~2× of PyTorch CPU; convolutions and attention are 3–4× slower;
-`ax.jit` pays off when per-op Python overhead dominates (small tensors, RL, control loops). See
-[docs/performance.md](docs/performance.md) for profiling and tuning tips.
+In practice:
+
+* Dense layers run within about 2× of PyTorch on CPU.
+* Convolutions and attention are 3–4× slower.
+* `ax.jit` helps most when Python overhead per op dominates, as with small tensors, RL and control
+  loops.
+
+More measurements are in [BENCHMARKS.md](BENCHMARKS.md), and tuning advice is in
+[docs/performance.md](docs/performance.md).
 
 ## How it works
 
 ```
- Python API (ax.*, nn, optim, data, train, ml)
+ Python API (ax.*, nn, optim, data, train, tune, ml)
         │
  Tensor ──► Function.apply ──► forward(NumPy arrays)        ◄── every primitive is one class
         │         │
         │         ├─ records a Context node (autograd graph)  ──► engine: reverse topological sweep,
         │         │                                                  backward written in Tensor ops
-        │         └─ notifies an observer  ──► Tracer (jit / export)  ──► Graph IR ──► Executor / .axm
+        │         └─ notifies an observer  ──► Tracer (jit / export)  ──► Graph IR ──► compiler ──► .axm / ONNX
         │                                  └─► Profiler
         ▼
- NumPy (CPU)  ·  CuPy (experimental GPU)
+ NumPy (CPU)  ·  CuPy (GPU, optional)
 ```
 
-Because every backward rule is itself written with differentiable tensor operations, gradients are
-differentiable too (Hessians, PINNs, gradient penalties, meta-learning), and the tracer can capture complete
-training steps — forward, backward and optimizer update — as one replayable graph. Details:
-[docs/architecture.md](docs/architecture.md).
+The backward rules are written with the same differentiable tensor ops as the forward rules. That
+is why gradients can be differentiated again, for Hessians, PINNs, gradient penalties and
+meta-learning. It is also why the tracer can capture a complete training step (forward, backward
+and optimizer update) as one replayable graph. See [docs/architecture.md](docs/architecture.md).
 
 ## Coming from PyTorch or JAX?
 
-Most code ports by renaming `torch` → `ax`. The main differences are listed in
-[docs/coming-from-pytorch.md](docs/coming-from-pytorch.md); the most important ones:
+Most code ports by renaming `torch` to `ax`. The differences that matter most:
 
-* Reductions follow NumPy/JAX: `x.max(axis=1)` returns values only (use `argmax` / `topk` for indices).
-  `dim=` and `keepdim=` are accepted as aliases.
+* Reductions follow NumPy and JAX: `x.max(axis=1)` returns values only; use `argmax` / `topk` for
+  indices. `dim=` and `keepdim=` are accepted as aliases.
 * `x.repeat(n, axis)` is NumPy's repeat; PyTorch's `repeat` is `x.tile(...)`.
-* No in-place autograd on non-leaf tensors; use functional updates `y = x.at[idx].set(v)`.
-* Python floats are weakly typed: `float32_tensor * 2.0` stays `float32`; new tensors default to `float32`.
+* Non-leaf tensors can't be modified in place under autograd. Use functional updates:
+  `y = x.at[idx].set(v)`.
+* Python floats are weakly typed: `float32_tensor * 2.0` stays `float32`. New tensors default to
+  `float32`.
 
-## Project status and roadmap
+The full list is in [docs/coming-from-pytorch.md](docs/coming-from-pytorch.md).
 
-`0.1.0` is the first public release. The API follows PyTorch/NumPy/JAX conventions and is expected to stay stable,
-but may still change before `1.0`. ONNX export/import, LLM inference and LoRA fine-tuning are available on
-`main` (unreleased), as are versioned serving with A/B splits, hot reload, auth and gRPC, and the graph
-compiler and GPU tooling, the data-pipeline / MLOps tooling, distributions, ODE solvers and batched `vmap`, explainability / differential privacy, and distributed
-training / recommender systems. Remaining work (see ROADMAP.md): distributions/ODE/`vmap`, explainability and privacy, distributed
-training and recommenders. See
-[ROADMAP.md](ROADMAP.md) for the engineering plan and [docs/roadmap.md](docs/roadmap.md) — contributions are
-very welcome.
+## Status
+
+`0.1.0` was the first public release. `main` has added ONNX, LLMs and LoRA, versioned serving, the
+graph compiler, MLOps tooling, scientific ML, privacy and explainability, distributed training, the
+model viewer and the research tools above.
+
+The API follows PyTorch, NumPy and JAX conventions and is meant to stay stable, but it may still
+change before `1.0`. Open items, such as a native int8 GEMM, expert parallelism and parallel tuning
+trials, are tracked in [ROADMAP.md](ROADMAP.md) and [docs/roadmap.md](docs/roadmap.md).
 
 ## Contributing
 
-Bug reports, docs and code are all welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Please read our
-[Code of Conduct](CODE_OF_CONDUCT.md) and report security issues privately as described in
+Bug reports, docs and code are all welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Please read the
+[Code of Conduct](CODE_OF_CONDUCT.md), and report security issues privately as described in
 [SECURITY.md](SECURITY.md).
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

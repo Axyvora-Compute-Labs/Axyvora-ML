@@ -30,7 +30,7 @@ SRC = os.path.join(ROOT, "src", "axyvora")
 EXCLUDE = [
     "nn", "optim", "data", "ml", "utils", "llm", "finetune", "tracking", "distributions", "recommender",
     "distributed", "train.py", "metrics.py", "quantization.py", "explain.py", "privacy.py", "amp.py", "ode.py",
-    "onnx/importer.py",
+    "onnx/importer.py", "tune.py",
 ]
 
 

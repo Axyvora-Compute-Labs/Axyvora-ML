@@ -61,6 +61,8 @@ passes are differentiable, how tracing and dynamic shapes work) is in
 | `gpu/` | CUDA device & memory management (CuPy) | backend |
 | `ops/attention.py` | fused blocked attention primitive (GQA, causal offset, fast backward) | core |
 | `quantization.py` | int8 weight quantization | nn |
+| `nn/modules/moe.py`, `optim/swa_utils.py` | Mixture-of-Experts layer; EMA / SWA weight averaging | nn, optim |
+| `tune.py` | hyperparameter search: samplers (grid, random, TPE), schedulers (ASHA, median) | NumPy (tracking optional) |
 | `serving/`, `cli.py` | HTTP + gRPC servers, versions/routing (`registry`), hot reload, auth, KServe v2, client, CLI | deploy (onnx, grpcio lazily) |
 | `viewer/` | model graph viewer: `.axm`/`.onnx` → `ModelGraph`, layered layout, self-contained HTML page, local server | deploy, onnx codec (`onnx` package optional) |
 | `backend.py`, `dtypes.py` | device / array-module selection, dtypes | NumPy (CuPy optional) |

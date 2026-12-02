@@ -47,6 +47,9 @@ Batches are `(inputs..., target)` tuples by default. Override `Trainer.compute_l
 `on_fit_start`, `on_epoch_start`, `on_batch_end`, `on_epoch_end`, `on_fit_end` and can set
 `trainer.stop_training = True`.
 
+Resuming an interrupted run (`fit(resume_from=)`), the learning-rate range test (`lr_find`), EMA / SWA
+weight averaging and hyperparameter search (`ax.tune`) are described in [Research tools](research.md).
+
 ## Data loading
 
 ```python

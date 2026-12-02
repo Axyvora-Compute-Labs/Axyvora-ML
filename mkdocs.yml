@@ -29,6 +29,7 @@ nav:
       - Distributed training & recommenders: distributed-and-recommenders.md
       - Neural networks: neural-networks.md
       - Training: training.md
+      - Research tools (MoE, tuning, EMA/SWA): research.md
       - Data pipelines & MLOps: data-and-mlops.md
       - Deployment: deployment.md
       - ONNX interoperability: onnx.md
