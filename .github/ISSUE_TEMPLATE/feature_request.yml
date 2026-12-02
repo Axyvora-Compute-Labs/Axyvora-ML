@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest an operator, layer, API or tool
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API / behaviour
+      description: Code sketches welcome. Mention the PyTorch / JAX / NumPy equivalent if there is one.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to implement this

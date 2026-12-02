@@ -1,0 +1,540 @@
+"""Export models to portable graph files and run them in production.
+
+``ax.export(model, example_inputs)`` traces a model into a static graph of
+primitive ops, optimises it (identity elimination, constant folding, dead-code
+elimination) and packages it with its weights into a single ``.axm`` file
+(a zip with ``graph.json`` + ``weights.safetensors``).
+
+:class:`InferenceSession` executes such files with nothing but NumPy and the
+Axyvora op kernels: no Python model code, no autograd, thread-safe, with
+liveness-based buffer freeing.
+
+Dynamic dimensions (``dynamic_batch=True`` or ``dynamic_axes``) are inferred by
+re-tracing with different sizes and fitting every shape-dependent attribute as
+an integer polynomial of the named dimensions (e.g. ``batch*seq``).  Models whose
+op *structure* depends on a size (e.g. a Python loop over time steps) cannot be
+made dynamic along that axis; export raises an explanatory error instead.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import io
+import itertools
+import json
+import os
+import tempfile
+import zipfile
+from typing import Any, Optional, Sequence, Union
+
+import numpy as np
+
+from . import dtypes as _dtypes
+from ._tensor import Tensor, _make
+from ._version import __version__
+from .jit.api import trace
+from .jit.graph import (
+    NULL_CTX,
+    Executor,
+    Graph,
+    Sym,
+    decode_attr,
+    decode_tree,
+    encode_attr,
+    encode_tree,
+    has_sym,
+    resolve_function,
+)
+from .jit.tracer import RANDOM_OPS, Node
+from .serialization import load_safetensors_bytes, safetensors_bytes
+from .tree import tree_unflatten
+
+__all__ = ["export", "load_model", "ExportedProgram", "InferenceSession", "TensorSpec", "ExportError"]
+
+FORMAT = "axyvora.axm/1"
+NO_FOLD = {"Dequantize"}
+
+
+class ExportError(RuntimeError):
+    pass
+
+
+class TensorSpec:
+    """Name, dtype and shape (ints, or strings naming dynamic dimensions) of a graph input/output."""
+
+    __slots__ = ("name", "dtype", "shape")
+
+    def __init__(self, name: str, dtype: Any, shape: Sequence[Union[int, str]]) -> None:
+        self.name, self.dtype, self.shape = name, np.dtype(dtype), tuple(shape)
+
+    def to_json(self) -> dict:
+        return {"name": self.name, "dtype": self.dtype.name, "shape": list(self.shape)}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "TensorSpec":
+        return cls(d["name"], d["dtype"], d["shape"])
+
+    def __repr__(self) -> str:
+        dims = ", ".join(str(s) for s in self.shape)
+        return f"{self.name}: {self.dtype.name}[{dims}]"
+
+
+# --------------------------------------------------------------------------- #
+# dynamic-shape inference
+# --------------------------------------------------------------------------- #
+def _resize(arr: np.ndarray, axes: dict[int, str], sizes: dict[str, int]) -> np.ndarray:
+    for axis, name in axes.items():
+        n = sizes[name]
+        arr = np.take(arr, np.arange(n) % arr.shape[axis], axis=axis)
+    return arr
+
+
+def _variants(base: dict[str, int]) -> list[dict[str, int]]:
+    names = sorted(base)
+    out = []
+    for name in names:
+        for delta in (1, 2):
+            v = dict(base)
+            v[name] = base[name] + delta
+            out.append(v)
+    out.append({n: base[n] + 3 for n in names})
+    out.append({n: base[n] + (5 if i % 2 == 0 else 4) for i, n in enumerate(names)})
+    return out
+
+
+def _basis(names: list[str]) -> list[tuple[str, ...]]:
+    mons: list[tuple[str, ...]] = [()] + [(n,) for n in names]
+    mons += [tuple(c) for c in itertools.combinations(names, 2)]
+    if len(names) >= 3:
+        mons.append(tuple(names))
+    return mons
+
+
+def _fit(obs: list[tuple[dict[str, int], int]], names: list[str]) -> Optional[Sym]:
+    basis = _basis(names)
+    a = np.array([[np.prod([d[n] for n in mono]) if mono else 1 for mono in basis] for d, _ in obs], dtype=np.float64)
+    b = np.array([v for _, v in obs], dtype=np.float64)
+    coef = np.linalg.lstsq(a, b, rcond=None)[0]
+    coef = np.round(coef).astype(np.int64)
+    if not np.array_equal(a @ coef, b):
+        return None
+    return Sym((int(c), mono) for c, mono in zip(coef, basis) if c != 0)
+
+
+def _walk_diff(values: list[Any], path: tuple, out: dict) -> None:
+    """Record attribute positions whose values differ between traces."""
+    first = values[0]
+    if all(type(v) is type(first) for v in values) and isinstance(first, (tuple, list)):
+        if any(len(v) != len(first) for v in values):
+            raise ExportError("attribute structure depends on a dynamic dimension")
+        for i in range(len(first)):
+            _walk_diff([v[i] for v in values], path + (i,), out)
+        return
+    if all(type(v) is type(first) for v in values) and isinstance(first, dict):
+        for k in first:
+            _walk_diff([v[k] for v in values], path + (k,), out)
+        return
+    if all(_eq(v, first) for v in values[1:]):
+        return
+    if all(isinstance(v, (int, np.integer)) and not isinstance(v, bool) for v in values):
+        out[path] = [int(v) for v in values]
+        return
+    raise ExportError(f"a non-integer attribute changes with the dynamic dimensions: {values[:3]}")
+
+
+def _eq(a: Any, b: Any) -> bool:
+    try:
+        return bool(a == b)
+    except Exception:  # noqa: BLE001
+        return a is b
+
+
+def _set_path(obj: Any, path: tuple, value: Any) -> Any:
+    if not path:
+        return value
+    key, rest = path[0], path[1:]
+    if isinstance(obj, tuple):
+        lst = list(obj)
+        lst[key] = _set_path(lst[key], rest, value)
+        return tuple(lst)
+    if isinstance(obj, list):
+        obj = list(obj)
+        obj[key] = _set_path(obj[key], rest, value)
+        return obj
+    new = dict(obj)
+    new[key] = _set_path(new[key], rest, value)
+    return new
+
+
+# --------------------------------------------------------------------------- #
+# optimisation helpers
+# --------------------------------------------------------------------------- #
+def _fold_constants(graph: Graph, consts: dict[int, np.ndarray], no_fold: set[str]) -> None:
+    """Pre-compute nodes whose inputs are all constants (in place)."""
+    keep = []
+    for n in graph.nodes:
+        foldable = (n.op not in RANDOM_OPS and n.op not in no_fold and not has_sym(n.attrs)
+                    and all(i in consts for i in n.inputs))
+        if foldable:
+            fn = n.fn if n.fn is not None else resolve_function(n.op)
+            try:
+                val = np.asarray(fn.forward(NULL_CTX, *[consts[i] for i in n.inputs], **n.attrs))
+            except Exception:  # noqa: BLE001 - leave the node in the graph
+                keep.append(n)
+                continue
+            in_bytes = sum(consts[i].nbytes for i in n.inputs)
+            if val.nbytes <= max(4 * in_bytes, 1 << 20):
+                consts[n.output] = np.ascontiguousarray(val)
+                continue
+        keep.append(n)
+    graph.nodes = keep
+    graph.constants = {k: v for k, v in consts.items()}
+
+
+# --------------------------------------------------------------------------- #
+# exported program
+# --------------------------------------------------------------------------- #
+class ExportedProgram:
+    """A self-contained, serialisable inference graph with its weights."""
+
+    def __init__(self, graph: Graph, weights: dict[str, np.ndarray], const_names: dict[int, str],
+                 inputs: list[TensorSpec], outputs: list[TensorSpec], out_tree: Any, metadata: dict) -> None:
+        self.graph, self.weights, self.const_names = graph, weights, const_names
+        self.inputs, self.outputs, self.out_tree, self.metadata = inputs, outputs, out_tree, metadata
+
+    def manifest(self) -> dict:
+        return {
+            "format": FORMAT,
+            "producer": f"axyvora-ml {__version__}",
+            "created": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+            "metadata": self.metadata,
+            "inputs": [s.to_json() for s in self.inputs],
+            "outputs": [s.to_json() for s in self.outputs],
+            "output_tree": encode_tree(self.out_tree),
+            "graph": {
+                "inputs": self.graph.inputs,
+                "outputs": self.graph.outputs,
+                "constants": {str(v): name for v, name in self.const_names.items()},
+                "nodes": [{"op": n.op, "inputs": n.inputs, "attrs": encode_attr(n.attrs), "out": n.output}
+                          for n in self.graph.nodes],
+            },
+        }
+
+    def to_bytes(self) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("graph.json", json.dumps(self.manifest(), indent=1), compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("weights.safetensors", safetensors_bytes(self.weights), compress_type=zipfile.ZIP_STORED)
+        return buf.getvalue()
+
+    def save(self, path: str) -> str:
+        """Write the ``.axm`` file atomically; returns the path."""
+        d = os.path.dirname(os.path.abspath(path))
+        os.makedirs(d, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=d, suffix=".axm.part")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(self.to_bytes())
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        return path
+
+    def session(self, **kwargs: Any) -> "InferenceSession":
+        return InferenceSession(self, **kwargs)
+
+    def num_weights(self) -> int:
+        return int(sum(w.size for w in self.weights.values()))
+
+    def summary(self) -> str:
+        lines = ["ExportedProgram", "  inputs:"]
+        lines += [f"    {s}" for s in self.inputs]
+        lines.append("  outputs:")
+        lines += [f"    {s}" for s in self.outputs]
+        nbytes = sum(w.nbytes for w in self.weights.values())
+        lines.append(f"  weights: {len(self.weights)} tensors, {self.num_weights():,} values, {nbytes / 1e6:.2f} MB")
+        counts = self.graph.op_counts()
+        lines.append(f"  nodes: {len(self.graph.nodes)}  (" + ", ".join(f"{k}x{v}" for k, v in counts.items()) + ")")
+        return "\n".join(lines)
+
+    __repr__ = summary
+
+
+def _as_array(x: Any) -> np.ndarray:
+    if isinstance(x, Tensor):
+        return x.numpy()
+    return np.asarray(x)
+
+
+def export(model: Any, example_inputs: Any, path: Optional[str] = None, *,
+           input_names: Optional[Sequence[str]] = None, output_names: Optional[Sequence[str]] = None,
+           dynamic_batch: bool = False, dynamic_axes: Optional[dict] = None, metadata: Optional[dict] = None,
+           optimize: bool = True) -> ExportedProgram:
+    """Trace ``model`` (a Module or function) into a portable :class:`ExportedProgram`.
+
+    Args:
+        model: ``nn.Module`` (exported in eval mode) or a function of tensors.
+        example_inputs: a tensor/array or tuple of them.
+        path: if given, the ``.axm`` file is written there.
+        dynamic_batch: make axis 0 of every input a dynamic ``"batch"`` dimension.
+        dynamic_axes: ``{input_name_or_index: {axis: "dim_name"}}`` for finer control.
+        metadata: JSON-serialisable dict stored in the file (labels, version, ...).
+    """
+    from .nn.modules.module import Module
+
+    examples = (example_inputs,) if isinstance(example_inputs, (Tensor, np.ndarray)) else tuple(example_inputs)
+    arrays = [_as_array(x) for x in examples]
+    for i, a in enumerate(arrays):
+        if a.dtype == np.float64 and isinstance(examples[i], (list, tuple, float)):
+            arrays[i] = a.astype(_dtypes.get_default_dtype())
+    if input_names is None:
+        input_names = ["input"] if len(arrays) == 1 else [f"input_{i}" for i in range(len(arrays))]
+    input_names = list(input_names)
+    if len(input_names) != len(arrays):
+        raise ValueError("input_names must match the number of example inputs")
+
+    dyn: dict[int, dict[int, str]] = {}
+    if dynamic_batch:
+        for i, a in enumerate(arrays):
+            if a.ndim:
+                dyn[i] = {0: "batch"}
+    for key, axes in (dynamic_axes or {}).items():
+        idx = input_names.index(key) if isinstance(key, str) else int(key)
+        dyn.setdefault(idx, {}).update({int(ax) % max(arrays[idx].ndim, 1): str(n) for ax, n in axes.items()})
+    base_sizes: dict[str, int] = {}
+    for i, axes in dyn.items():
+        for ax, name in axes.items():
+            size = arrays[i].shape[ax]
+            if base_sizes.setdefault(name, size) != size:
+                raise ValueError(f"dynamic dimension {name!r} has inconsistent example sizes")
+
+    is_module = isinstance(model, Module)
+    fn = model
+    names: dict[int, str] = {}
+    if is_module:
+        names = {id(t): n for n, t in itertools.chain(model.named_parameters(), model.named_buffers())}
+        prev_modes = [(m, m.training) for m in model.modules()]
+        model.eval()
+    try:
+        base = trace(fn, *[_make(a) for a in arrays])
+        if base.statics:
+            raise ExportError("exported functions must return tensors only (found non-tensor outputs)")
+        graph = base.graph
+        out_shapes_obs: list[list[tuple[dict, tuple]]] = [[(base_sizes, t.shape)] for t in base.out_tensors]
+        if base_sizes:
+            graph = _make_dynamic(fn, arrays, dyn, base_sizes, base, out_shapes_obs)
+    finally:
+        if is_module:
+            for m, mode in prev_modes:
+                m.__dict__["training"] = mode
+
+    # snapshot constants, name them, optimise
+    consts = {v: np.array(t.data) for v, t in graph.constants.items()}
+    const_src = {v: names.get(id(t)) for v, t in graph.constants.items()}
+    if optimize:
+        graph.eliminate_identities()
+        graph.dead_code_elimination()
+        graph.constants = consts
+        _fold_constants(graph, consts, NO_FOLD)
+        graph.dead_code_elimination()
+    else:
+        graph.constants = consts
+    const_names: dict[int, str] = {}
+    weights: dict[str, np.ndarray] = {}
+    dedupe: dict[tuple, str] = {}
+    for v, arr in graph.constants.items():
+        key = (arr.dtype.str, arr.shape, arr.tobytes()) if arr.size <= 256 else None
+        if key is not None and key in dedupe:
+            const_names[v] = dedupe[key]
+            continue
+        name = const_src.get(v) or f"const_{v}"
+        if name in weights:
+            name = f"{name}_{v}"
+        weights[name] = arr
+        const_names[v] = name
+        if key is not None:
+            dedupe[key] = name
+
+    in_specs = []
+    for i, (a, nm) in enumerate(zip(arrays, input_names)):
+        shape = [dyn.get(i, {}).get(ax, s) for ax, s in enumerate(a.shape)]
+        in_specs.append(TensorSpec(nm, a.dtype, shape))
+    if output_names is None:
+        n_out = len(base.out_tensors)
+        output_names = ["output"] if n_out == 1 else [f"output_{i}" for i in range(n_out)]
+    out_specs = []
+    for nm, t, obs in zip(output_names, base.out_tensors, out_shapes_obs):
+        shape: list[Union[int, str]] = []
+        for ax in range(t.ndim):
+            vals = [s[ax] for _, s in obs]
+            if all(v == vals[0] for v in vals):
+                shape.append(int(vals[0]))
+            else:
+                sym = _fit([(d, s[ax]) for d, s in obs], sorted(base_sizes))
+                shape.append(repr(sym) if sym is not None else "?")
+        out_specs.append(TensorSpec(nm, t.dtype, shape))
+
+    prog = ExportedProgram(graph, weights, const_names, in_specs, out_specs, base.out_def, dict(metadata or {}))
+    if path is not None:
+        prog.save(path)
+    return prog
+
+
+def _make_dynamic(fn: Any, arrays: list[np.ndarray], dyn: dict, base_sizes: dict, base: Any,
+                  out_shapes_obs: list) -> Graph:
+    names = sorted(base_sizes)
+    variants = _variants(base_sizes)
+    traces = []
+    for sizes in variants:
+        inputs = [_resize(a, dyn.get(i, {}), sizes) for i, a in enumerate(arrays)]
+        try:
+            tr = trace(fn, *[_make(a) for a in inputs])
+        except Exception as e:  # noqa: BLE001
+            raise ExportError(f"tracing with dynamic sizes {sizes} failed: {e}") from e
+        traces.append((sizes, tr))
+        for obs, t in zip(out_shapes_obs, tr.out_tensors):
+            obs.append((sizes, t.shape))
+    g0 = base.graph
+    for _sizes, tr in traces:
+        g = tr.graph
+        if len(g.nodes) != len(g0.nodes) or any(a.op != b.op or a.inputs != b.inputs
+                                                for a, b in zip(g0.nodes, g.nodes)):
+            raise ExportError(
+                f"the model's op structure changes when {names} change (e.g. a Python loop over a "
+                "dynamic dimension). Export with static shapes or keep that axis static.")
+        if g.outputs != g0.outputs or set(g.constants) != set(g0.constants):
+            raise ExportError("graph outputs/constants differ between traces with different dynamic sizes")
+        for v, t0 in g0.constants.items():
+            t1 = g.constants[v]
+            if t0 is not t1 and (t0.shape != t1.shape or not np.array_equal(t0.data, t1.data)):
+                raise ExportError(
+                    "a constant tensor depends on a dynamic dimension (e.g. `x / x.shape[0]` or a tensor "
+                    "built from Python data inside forward). Use shape-agnostic ops such as mean().")
+    new_nodes = []
+    for k, n0 in enumerate(g0.nodes):
+        diffs: dict[tuple, list[int]] = {}
+        _walk_diff([n0.attrs] + [tr.graph.nodes[k].attrs for _, tr in traces], (), diffs)
+        attrs = n0.attrs
+        for path, values in diffs.items():
+            obs = [(base_sizes, values[0])] + [(s, v) for (s, _), v in zip(traces, values[1:])]
+            sym = _fit(obs, names)
+            if sym is None:
+                raise ExportError(
+                    f"could not express attribute {path} of op {n0.op} (values {values}) as a polynomial of "
+                    f"the dynamic dimensions {names}")
+            attrs = _set_path(attrs, path, sym)
+        new_nodes.append(Node(n0.op, n0.fn, n0.inputs, attrs, n0.output))
+    return Graph(new_nodes, g0.inputs, g0.outputs, g0.constants)
+
+
+# --------------------------------------------------------------------------- #
+# runtime
+# --------------------------------------------------------------------------- #
+class InferenceSession:
+    """Run an exported model: ``InferenceSession("model.axm").run(x)``.
+
+    Args:
+        source: path to an ``.axm`` file, raw bytes, or an :class:`ExportedProgram`.
+        precompute: fold constant sub-graphs at load time (e.g. de-quantise int8
+            weights once; faster, uses more memory).
+    """
+
+    def __init__(self, source: Union[str, bytes, ExportedProgram], precompute: bool = True) -> None:
+        if isinstance(source, ExportedProgram):
+            manifest = json.loads(json.dumps(source.manifest()))
+            weights = dict(source.weights)
+        else:
+            data = source if isinstance(source, bytes) else open(source, "rb").read()
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                manifest = json.loads(zf.read("graph.json").decode("utf-8"))
+                weights, _ = load_safetensors_bytes(zf.read("weights.safetensors"))
+        if manifest.get("format") != FORMAT:
+            raise ValueError(f"unsupported model format {manifest.get('format')!r}")
+        self.manifest = manifest
+        self.metadata = manifest.get("metadata", {})
+        self.inputs = [TensorSpec.from_json(d) for d in manifest["inputs"]]
+        self.outputs = [TensorSpec.from_json(d) for d in manifest["outputs"]]
+        self.out_tree = decode_tree(manifest["output_tree"])
+        g = manifest["graph"]
+        nodes = [Node(n["op"], resolve_function(n["op"]), list(n["inputs"]), decode_attr(n["attrs"]), int(n["out"]))
+                 for n in g["nodes"]]
+        consts = {int(v): weights[name] for v, name in g["constants"].items()}
+        graph = Graph(nodes, g["inputs"], g["outputs"], consts)
+        if precompute:
+            _fold_constants(graph, dict(consts), set())
+            graph.dead_code_elimination()
+        self.graph = graph
+        self._consts = graph.constants
+        self._executor = Executor(graph)
+
+    @property
+    def input_names(self) -> list[str]:
+        return [s.name for s in self.inputs]
+
+    @property
+    def output_names(self) -> list[str]:
+        return [s.name for s in self.outputs]
+
+    def _prepare(self, values: Sequence[Any]) -> tuple[list[np.ndarray], dict[str, int]]:
+        if len(values) != len(self.inputs):
+            raise ValueError(f"expected {len(self.inputs)} inputs ({self.input_names}), got {len(values)}")
+        arrays, dims = [], {}
+        for spec, v in zip(self.inputs, values):
+            arr = _as_array(v)
+            if arr.dtype != spec.dtype:
+                if arr.dtype.kind not in "biuf":
+                    raise TypeError(f"input {spec.name!r}: expected {spec.dtype.name}, got {arr.dtype}")
+                if spec.dtype.kind in "iu" and arr.dtype.kind == "f" and not np.all(np.mod(arr, 1) == 0):
+                    raise TypeError(
+                        f"input {spec.name!r}: expected integers ({spec.dtype.name}), got fractional values")
+                arr = arr.astype(spec.dtype)
+            if arr.ndim != len(spec.shape):
+                raise ValueError(f"input {spec.name!r}: expected rank {len(spec.shape)} {list(spec.shape)}, "
+                                 f"got shape {list(arr.shape)}")
+            for ax, (want, got) in enumerate(zip(spec.shape, arr.shape)):
+                if isinstance(want, str):
+                    if dims.setdefault(want, got) != got:
+                        raise ValueError(f"dimension {want!r} is {dims[want]} elsewhere but {got} for {spec.name!r}")
+                elif want != got:
+                    raise ValueError(f"input {spec.name!r}: axis {ax} must be {want}, got {got}")
+            arrays.append(np.ascontiguousarray(arr))
+        return arrays, dims
+
+    def run_flat(self, values: Sequence[Any]) -> list[np.ndarray]:
+        """Run with positional inputs; returns the flat list of output arrays."""
+        arrays, dims = self._prepare(values)
+        return self._executor.run(arrays, self._consts, dims)
+
+    def run(self, *args: Any, **kwargs: Any) -> Any:
+        """Run with positional or named inputs; returns outputs in the exported structure."""
+        if kwargs:
+            if args:
+                raise TypeError("pass inputs either positionally or by name, not both")
+            values = [kwargs[n] for n in self.input_names]
+        elif len(args) == 1 and isinstance(args[0], dict):
+            values = [args[0][n] for n in self.input_names]
+        else:
+            values = list(args)
+        return tree_unflatten(self.out_tree, self.run_flat(values))
+
+    __call__ = run
+
+    def run_dict(self, feed: dict[str, Any]) -> dict[str, np.ndarray]:
+        """``{input_name: array} -> {output_name: array}`` (used by the model server)."""
+        outs = self.run_flat([feed[n] for n in self.input_names])
+        return dict(zip(self.output_names, outs))
+
+    @property
+    def dynamic_batch(self) -> bool:
+        return all(s.shape and s.shape[0] == "batch" for s in self.inputs)
+
+    def __repr__(self) -> str:
+        ins = ", ".join(repr(s) for s in self.inputs)
+        outs = ", ".join(repr(s) for s in self.outputs)
+        return f"InferenceSession(inputs=[{ins}], outputs=[{outs}], nodes={len(self.graph.nodes)})"
+
+
+def load_model(path: Union[str, bytes], precompute: bool = True) -> InferenceSession:
+    """Load an ``.axm`` file for inference."""
+    return InferenceSession(path, precompute=precompute)

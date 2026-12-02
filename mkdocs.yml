@@ -1,0 +1,34 @@
+site_name: Axyvora ML
+site_description: A NumPy-native deep learning framework with PyTorch-style modules, JAX-style transforms and built-in serving.
+repo_url: https://github.com/vishwas1234567/Axyvora-ML
+edit_uri: edit/main/docs/
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+  palette:
+    - scheme: default
+      toggle: {icon: material/brightness-7, name: Switch to dark mode}
+    - scheme: slate
+      toggle: {icon: material/brightness-4, name: Switch to light mode}
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Guides:
+      - Tensors & autograd: tensors-and-autograd.md
+      - Function transforms: function-transforms.md
+      - Neural networks: neural-networks.md
+      - Training: training.md
+      - Deployment: deployment.md
+      - Classical ML: classical-ml.md
+  - Performance: performance.md
+  - Architecture: architecture.md
+  - Coming from PyTorch / JAX: coming-from-pytorch.md
+  - Roadmap: roadmap.md

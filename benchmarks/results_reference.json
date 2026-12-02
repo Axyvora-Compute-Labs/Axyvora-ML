@@ -1,0 +1,34 @@
+{
+  "env": {
+    "python": "3.13.18",
+    "numpy": "2.5.5",
+    "axyvora": "0.1.0",
+    "torch": "2.15.0+cu132",
+    "cpu_count": 4,
+    "machine": "x86_64"
+  },
+  "mlp_train_step (128x784 -> 512 -> 256 -> 10, Adam)": {
+    "axyvora": 4.607991500051867,
+    "axyvora_functional": 6.840393999937078,
+    "axyvora_functional_jit": 5.733635999945363,
+    "pytorch": 2.335721999997986
+  },
+  "small_mlp_functional_step (64x8 -> 32 -> 32 -> 3)": {
+    "eager": 0.7668715001045712,
+    "jit": 0.3610635000086404
+  },
+  "cnn_train_step (32x1x28x28, 2 conv + fc, SGD)": {
+    "axyvora": 24.67341400006262,
+    "pytorch": 6.042479999905481
+  },
+  "transformer_layer_train_step (16x64x128, 4 heads)": {
+    "axyvora": 25.727283000151147,
+    "pytorch": 7.7501529999608465
+  },
+  "mlp_inference (ms per call)": {
+    "batch1_eager": 0.09039750000283675,
+    "batch1_session": 0.12254800003574928,
+    "batch64_eager": 0.3896284999882482,
+    "batch64_session": 0.393992499880369
+  }
+}

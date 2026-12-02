@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use Axyvora ML in your research, please cite it using these metadata."
+title: "Axyvora ML: a NumPy-native deep learning framework"
+type: software
+authors:
+  - name: "The Axyvora ML Authors"
+version: 0.1.0
+date-released: 2026-12-02
+license: Apache-2.0
+repository-code: "https://github.com/vishwas1234567/Axyvora-ML"
+keywords:
+  - deep learning
+  - automatic differentiation
+  - machine learning
+  - numpy

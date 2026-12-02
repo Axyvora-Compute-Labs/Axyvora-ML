@@ -1,0 +1,85 @@
+# Getting started
+
+## Install
+
+```bash
+pip install axyvora-ml             # NumPy is the only dependency
+pip install "axyvora-ml[fast]"     # optional: SciPy accelerates the exact erf used by GELU
+```
+
+Check the installation:
+
+```bash
+axyvora info
+```
+
+## Tensors
+
+```python
+import axyvora as ax
+
+a = ax.tensor([[1.0, 2.0], [3.0, 4.0]])     # float32 by default
+b = ax.ones(2, 2)
+c = a @ b + 1                                # operators broadcast like NumPy
+print(c.shape, c.dtype)                      # (2, 2) float32
+print(c.numpy())                             # zero-copy view of the data on CPU
+```
+
+Tensors interoperate with NumPy: `np.asarray(t)` works, `ax.tensor(np_array)` copies, `ax.from_numpy(arr)`
+shares memory, and mixing a NumPy array into a tensor expression yields a tensor.
+
+## Automatic differentiation
+
+```python
+x = ax.tensor([1.0, 2.0, 3.0], requires_grad=True)
+y = (x ** 2).sum()
+y.backward()
+print(x.grad)          # tensor([2., 4., 6.])
+
+with ax.no_grad():     # disable graph recording (inference)
+    z = x * 2
+```
+
+Functional style: `ax.grad(f)(x)` returns the gradient of a scalar function without touching `.grad`.
+
+## Your first model
+
+```python
+import axyvora as ax
+import axyvora.nn as nn
+import axyvora.nn.functional as F
+from axyvora.data import DataLoader, TensorDataset, datasets
+
+x, y = datasets.make_moons(1000, noise=0.1, seed=0)
+loader = DataLoader(TensorDataset(x, y), batch_size=64, shuffle=True)
+
+model = nn.Sequential(nn.Linear(2, 64), nn.ReLU(), nn.Linear(64, 2))
+opt = ax.optim.Adam(model.parameters(), lr=1e-2)
+
+for epoch in range(20):
+    for xb, yb in loader:
+        loss = F.cross_entropy(model(xb), yb)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+
+model.eval()
+with ax.no_grad():
+    acc = (model(ax.tensor(x)).argmax(-1).numpy() == y).mean()
+print(f"accuracy {acc:.3f}")
+```
+
+## Save and load
+
+```python
+ax.save(model.state_dict(), "model.axw")             # safe (no pickle), atomic write
+model.load_state_dict(ax.load("model.axw"))
+
+ax.save_safetensors(model.state_dict(), "model.safetensors")   # Hugging Face compatible
+```
+
+## Next steps
+
+* [Function transforms](function-transforms.md) for JAX-style programming.
+* [Training](training.md) for the `Trainer`, schedulers and data utilities.
+* [Deployment](deployment.md) to export and serve models.

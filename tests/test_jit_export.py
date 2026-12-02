@@ -1,0 +1,275 @@
+"""JIT tracing, graph export, inference runtime and quantization."""
+
+import numpy as np
+import pytest
+
+import axyvora as ax
+import axyvora.nn as nn
+import axyvora.nn.functional as F
+import axyvora.optim.functional as axo
+from axyvora.jit import ConcretizationError, TracingError
+
+
+def test_jit_matches_eager_and_caches():
+    calls = []
+
+    def f(x, y):
+        calls.append(1)
+        return ax.tanh(x @ y) * 2 + x.sum()
+
+    jf = ax.jit(f)
+    x, y = ax.randn(3, 4), ax.randn(4, 2)
+    np.testing.assert_allclose(jf(x, y).numpy(), f(x, y).numpy(), rtol=1e-6)
+    jf(ax.randn(3, 4), ax.randn(4, 2))
+    assert len(calls) == 2  # one trace + one eager reference call
+    jf(ax.randn(5, 4), ax.randn(4, 2))
+    assert jf.cache_size == 2
+
+
+def test_jit_reads_parameters_live():
+    lin = nn.Linear(3, 2)
+    jl = ax.jit(lin)
+    x = ax.randn(4, 3)
+    with ax.no_grad():
+        a = jl(x).numpy()
+        lin.weight.mul_(2.0)
+        b = jl(x).numpy()
+        np.testing.assert_allclose(b, lin(x).numpy(), rtol=1e-6)
+    assert not np.allclose(a, b)
+
+
+def test_jit_falls_back_to_eager_when_grads_needed():
+    lin = nn.Linear(3, 1)
+    jl = ax.jit(lin)
+    with pytest.warns(RuntimeWarning):
+        out = jl(ax.randn(2, 3)).sum()
+    out.backward()
+    assert lin.weight.grad is not None
+
+
+def test_jit_errors_on_data_dependent_control_flow_and_side_effects():
+    def bad(x):
+        return x * 2 if x.sum() > 0 else x
+
+    with pytest.raises(ConcretizationError):
+        ax.jit(bad)(ax.ones(3))
+
+    def mutate(x):
+        y = ax.zeros(3)
+        y[0] = 1.0
+        return x + y
+
+    with pytest.raises(TracingError):
+        ax.jit(mutate)(ax.ones(3))
+
+    def stateful(x):
+        w = ax.ones(3, requires_grad=True)
+        (w * x).sum().backward()
+        return w.grad
+
+    with pytest.raises(TracingError):
+        ax.jit(stateful)(ax.ones(3))
+
+
+def test_jit_respects_train_eval_mode():
+    m = nn.Sequential(nn.Linear(4, 4), nn.Dropout(0.5))
+    jm = ax.jit(m)
+    x = ax.ones(64, 4)
+    with ax.no_grad():
+        m.eval()
+        e1 = jm(x).numpy()
+        m.train()
+        t1 = jm(x).numpy()
+        t2 = jm(x).numpy()
+    np.testing.assert_allclose(e1, m.eval()(x).numpy(), rtol=1e-6)
+    assert not np.allclose(t1, t2)  # dropout re-sampled on every replay
+
+
+def test_jit_functional_training_step_matches_eager():
+    rng = np.random.default_rng(0)
+    X = ax.tensor(rng.standard_normal((32, 3)))
+    Y = ax.tensor(rng.standard_normal((32, 1)))
+    tx = axo.adam(0.05)
+
+    def loss_fn(p, x, y):
+        return ((F.linear(x, p["w"], p["b"]) - y) ** 2).mean()
+
+    def step(p, s, x, y):
+        loss, g = ax.value_and_grad(loss_fn)(p, x, y)
+        u, s = tx.update(g, s, p)
+        return axo.apply_updates(p, u), s, loss
+
+    p0 = {"w": ax.zeros(1, 3), "b": ax.zeros(1)}
+    s0 = tx.init(p0)
+    pe, se = p0, s0
+    pj, sj = p0, s0
+    jstep = ax.jit(step)
+    for _ in range(15):
+        pe, se, le = step(pe, se, X, Y)
+        pj, sj, lj = jstep(pj, sj, X, Y)
+    np.testing.assert_allclose(pj["w"].numpy(), pe["w"].numpy(), rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(lj.numpy(), le.numpy(), rtol=1e-5)
+    assert jstep.cache_size == 1
+
+
+def test_jit_static_argnums_and_pytrees():
+    @ax.jit
+    def f(d, scale):
+        return {"y": d["a"] * scale + d["b"], "n": 3}
+
+    out = f({"a": ax.ones(2), "b": ax.zeros(2)}, 2.0)
+    assert out["y"].tolist() == [2.0, 2.0] and out["n"] == 3
+    g = ax.jit(lambda x, n: x.reshape(n, -1), static_argnums=1)
+    assert g(ax.ones(6), 2).shape == (2, 3)
+    assert g(ax.ones(6), 3).shape == (3, 2)
+
+
+class ConvNet(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(1, 4, 3, padding=1)
+        self.bn = nn.BatchNorm2d(4)
+        self.pool = nn.MaxPool2d(2)
+        self.fc = nn.Linear(4 * 4 * 4, 3)
+        self.drop = nn.Dropout(0.3)
+
+    def forward(self, x):
+        x = self.pool(F.relu(self.bn(self.conv(x))))
+        return F.softmax(self.fc(self.drop(x.flatten(1))), -1)
+
+
+def test_export_roundtrip_with_dynamic_batch(tmp_path):
+    ax.manual_seed(0)
+    model = ConvNet()
+    model(ax.randn(8, 1, 8, 8))  # update BN stats
+    model.eval()
+    path = str(tmp_path / "convnet.axm")
+    prog = ax.export(model, ax.randn(2, 1, 8, 8), path, dynamic_batch=True, metadata={"labels": ["a", "b", "c"]})
+    assert prog.inputs[0].shape == ("batch", 1, 8, 8)
+    assert prog.outputs[0].shape == ("batch", 3)
+    assert model.training is False
+    sess = ax.load_model(path)
+    assert sess.metadata["labels"] == ["a", "b", "c"]
+    for n in (1, 5, 13):
+        x = ax.randn(n, 1, 8, 8)
+        with ax.no_grad():
+            ref = model(x).numpy()
+        np.testing.assert_allclose(sess.run(x), ref, rtol=1e-5, atol=1e-6)
+    with pytest.raises(ValueError, match="axis 2"):
+        sess.run(np.zeros((2, 1, 9, 8), np.float32))
+    assert "Conv2d" in sess.graph.op_counts() and "Dropout" not in str(sess.graph.op_counts())
+
+
+def test_export_transformer_dynamic_batch_and_seq(tmp_path):
+    ax.manual_seed(1)
+
+    class TinyLM(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.emb = nn.Embedding(20, 16)
+            self.pos = nn.PositionalEncoding(16, max_len=64)
+            layer = nn.TransformerEncoderLayer(16, 4, 32, dropout=0.1, batch_first=True, norm_first=True,
+                                               activation="gelu")
+            self.enc = nn.TransformerEncoder(layer, 2)
+            self.head = nn.Linear(16, 20)
+
+        def forward(self, ids):
+            h = self.enc(self.pos(self.emb(ids)), is_causal=True)
+            return self.head(h)
+
+    model = TinyLM().eval()
+    ids = ax.randint(0, 20, (2, 7))
+    prog = ax.export(model, ids, dynamic_axes={0: {0: "batch", 1: "seq"}})
+    assert prog.inputs[0].shape == ("batch", "seq")
+    assert prog.outputs[0].shape == ("batch", "seq", 20)
+    sess = prog.session()
+    for b, t in [(1, 3), (3, 11), (4, 7)]:
+        x = ax.randint(0, 20, (b, t))
+        with ax.no_grad():
+            ref = model(x).numpy()
+        np.testing.assert_allclose(sess.run(x), ref, rtol=1e-4, atol=1e-5)
+    sess2 = ax.InferenceSession(prog.to_bytes())
+    np.testing.assert_allclose(sess2.run(ids), sess.run(ids))
+
+
+def test_export_rnn_dynamic_batch_only():
+    lstm = nn.LSTM(3, 5, batch_first=True)
+
+    class Wrap(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.lstm = lstm
+            self.fc = nn.Linear(5, 1)
+
+        def forward(self, x):
+            out, (h, c) = self.lstm(x)
+            return self.fc(out[:, -1]), h
+
+    m = Wrap()
+    prog = ax.export(m, ax.randn(2, 6, 3), dynamic_batch=True, output_names=["y", "h"])
+    y, h = prog.session().run(ax.randn(5, 6, 3))
+    assert y.shape == (5, 1) and h.shape == (1, 5, 5)
+    with pytest.raises(ax.deploy.ExportError, match="structure"):
+        ax.export(m, ax.randn(2, 6, 3), dynamic_axes={0: {1: "time"}})
+
+
+def test_export_rejects_shape_dependent_constants():
+    def f(x):
+        return x * float(x.shape[0])
+
+    with pytest.raises(ax.deploy.ExportError, match="constant"):
+        ax.export(f, ax.ones(3, 2), dynamic_batch=True)
+
+
+def test_constant_folding_removes_weight_transforms():
+    w = ax.randn(4, 3)
+
+    def f(x):
+        return x @ (w.T * 2.0) + ax.ones(4)
+
+    prog = ax.export(f, ax.randn(2, 3), dynamic_batch=True)
+    assert list(prog.graph.op_counts()) == ["MatMul", "Add"] or set(prog.graph.op_counts()) == {"MatMul", "Add"}
+    x = ax.randn(6, 3)
+    np.testing.assert_allclose(prog.session().run(x), f(x).numpy(), rtol=1e-5)
+
+
+def test_quantize_dynamic_and_export(tmp_path):
+    ax.manual_seed(2)
+    model = nn.Sequential(nn.Linear(16, 256), nn.ReLU(), nn.Linear(256, 4))
+    q = ax.quantization.quantize_dynamic(model)
+    assert isinstance(q[0], ax.quantization.QuantizedLinear)
+    assert ax.quantization.model_size_bytes(q) < 0.35 * ax.quantization.model_size_bytes(model)
+    x = ax.randn(8, 16)
+    with ax.no_grad():
+        np.testing.assert_allclose(q(x).numpy(), model(x).numpy(), atol=0.05)
+    ax.export(model, x, str(tmp_path / "f.axm"))
+    p_q = ax.export(q, x, str(tmp_path / "q.axm"))
+    import os
+    assert os.path.getsize(tmp_path / "q.axm") < 0.4 * os.path.getsize(tmp_path / "f.axm")
+    assert "Dequantize" in p_q.graph.op_counts()
+    sess = ax.load_model(str(tmp_path / "q.axm"))
+    assert "Dequantize" not in sess.graph.op_counts()  # folded at load time
+    with ax.no_grad():
+        np.testing.assert_allclose(sess.run(x), q(x).numpy(), rtol=1e-5, atol=1e-6)
+    lazy = ax.load_model(str(tmp_path / "q.axm"), precompute=False)
+    assert "Dequantize" in lazy.graph.op_counts()
+    np.testing.assert_allclose(lazy.run(x), sess.run(x), rtol=1e-6)
+
+
+def test_session_named_inputs_and_multiple_outputs():
+    def f(a, b):
+        return {"sum": a + b, "prod": a * b}
+
+    prog = ax.export(f, (ax.ones(2, 3), ax.ones(2, 3)), input_names=["a", "b"], dynamic_batch=True)
+    sess = prog.session()
+    out = sess.run(a=np.ones((4, 3), np.float32), b=np.full((4, 3), 2, np.float32))
+    assert out["sum"].shape == (4, 3) and out["prod"][0, 0] == 2.0
+    d = sess.run_dict({"a": np.ones((1, 3)), "b": np.ones((1, 3))})
+    assert set(d) == set(sess.output_names)
+
+
+def test_jit_cache_is_lru_bounded():
+    f = ax.jit(lambda x: x * 2, max_cache_size=3)
+    for n in range(1, 7):
+        f(ax.ones(n))
+    assert f.cache_size == 3

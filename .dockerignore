@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+dist
+build
+site
+tests
+examples
+benchmarks
+docs
+*.axm
+*.axw

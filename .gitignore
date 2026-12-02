@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.python-version
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+site/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Generated artifacts
+*.axm
+*.axw
+*.safetensors
+benchmarks/results*.json
+!benchmarks/results_reference.json

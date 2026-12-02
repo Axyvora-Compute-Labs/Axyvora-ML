@@ -1,0 +1,92 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "axyvora-ml"
+dynamic = ["version"]
+description = "A NumPy-native deep learning framework with a PyTorch-style API, JAX-style function transforms, graph export and a built-in model server."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Axyvora ML contributors" }]
+keywords = [
+    "deep-learning", "machine-learning", "autograd", "neural-networks", "numpy",
+    "automatic-differentiation", "jax", "pytorch", "model-serving",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = ["numpy>=1.23"]
+
+[project.optional-dependencies]
+fast = ["scipy>=1.8"]
+cuda = ["cupy-cuda12x>=13"]
+dev = ["pytest>=7", "pytest-cov>=4", "ruff>=0.5", "build>=1.0", "twine>=5"]
+docs = ["mkdocs>=1.5", "mkdocs-material>=9"]
+
+[project.scripts]
+axyvora = "axyvora.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/vishwas1234567/Axyvora-ML"
+Documentation = "https://github.com/vishwas1234567/Axyvora-ML/tree/main/docs"
+Issues = "https://github.com/vishwas1234567/Axyvora-ML/issues"
+Changelog = "https://github.com/vishwas1234567/Axyvora-ML/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "axyvora._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+axyvora = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = ["slow: long-running tests (deselect with -m 'not slow')"]
+filterwarnings = ["error::DeprecationWarning:axyvora.*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY"]
+ignore = [
+    "E741",   # short math variable names (l, I, O) are idiomatic here
+    "B008",   # function calls in defaults
+    "B905",   # zip(strict=) needs py3.10
+    "UP006", "UP007", "UP035", "UP037", "UP045",  # keep py3.9-compatible typing syntax
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B", "E731"]
+"examples/*" = ["E402"]
+"src/axyvora/__init__.py" = ["F401", "F403", "E402"]
+"src/axyvora/ops/__init__.py" = ["A001", "E402"]
+
+[tool.coverage.run]
+source = ["axyvora"]
+branch = true
+
+[tool.coverage.report]
+skip_empty = true
+show_missing = true

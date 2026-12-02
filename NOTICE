@@ -1,0 +1,17 @@
+Axyvora ML
+Copyright 2026 The Axyvora ML Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Algorithmic notes and attributions:
+- The optional erf fallback uses the rational approximations of Abramowitz & Stegun
+  (Handbook of Mathematical Functions, eq. 7.1.26) and the Chebyshev-fitted erfc
+  published in "Numerical Recipes" (Press et al.); coefficients are mathematical facts
+  re-implemented here, no code was copied.
+- The L-BFGS strong-Wolfe line search follows the algorithm described by Nocedal &
+  Wright, "Numerical Optimization" (2nd ed.), Algorithms 3.5 and 3.6.
+- The "safetensors" file layout follows the public format specification at
+  https://github.com/huggingface/safetensors (implemented from the specification).
+- Dataset downloaders fetch MNIST (Y. LeCun, C. Cortes, C. Burges) and Fashion-MNIST
+  (Zalando Research, MIT License) from public mirrors at run time; no data is
+  redistributed with this package.
