@@ -187,6 +187,10 @@ class Module:
                 res = hook(self, args)
                 if res is not None:
                     args = res if isinstance(res, tuple) else (res,)
+        if "_input_signature" not in d and args:  # remembered once, for save("model.axm") without examples
+            first = args[0]
+            if isinstance(first, (Tensor, np.ndarray)) and first.ndim >= 1:
+                d["_input_signature"] = (tuple(first.shape[1:]), np.dtype(first.dtype), len(args))
         out = self.forward(*args, **kwargs)
         if post:
             for hook in list(post.values()):
@@ -357,6 +361,76 @@ class Module:
     # ------------------------------------------------------------------ #
     # state dict
     # ------------------------------------------------------------------ #
+    def save(self, path: str, example_inputs: Any = None, **export_kw: Any) -> str:
+        """Save the model; the format follows the extension.
+
+        * ``.axm`` — a portable inference graph (:func:`axyvora.export`, dynamic batch by
+          default) runnable with ``ax.load_model`` / ``axyvora serve``. ``example_inputs``
+          may be omitted once the model has been called (e.g. trained): the input shape of
+          its first call is reused; a model starting with ``Linear`` also needs none.
+        * ``.onnx`` — the same graph as ONNX (:func:`axyvora.onnx.export`).
+        * ``.safetensors`` / anything else (e.g. ``.axs``) — the weights (``state_dict``);
+          restore them with :meth:`load`.
+        """
+        path = str(path)
+        ext = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+        if ext in ("axm", "onnx"):
+            if example_inputs is None:
+                example_inputs = self._example_inputs()
+            export_kw.setdefault("dynamic_batch", True)
+            if ext == "axm":
+                from ...deploy import export
+
+                export(self, example_inputs, path, **export_kw)
+            else:
+                from ...onnx import export as onnx_export
+
+                onnx_export(self, example_inputs, path, **export_kw)
+            return path
+        state = {k: v.numpy() for k, v in self.state_dict().items()}
+        if ext == "safetensors":
+            from ...serialization import save_safetensors
+
+            save_safetensors(state, path)
+        else:
+            from ...serialization import save
+
+            save(state, path)
+        return path
+
+    def _example_inputs(self) -> Any:
+        sig = self.__dict__.get("_input_signature")
+        if sig is not None:
+            shape, dtype, n_args = sig
+            if n_args != 1:
+                raise ValueError("this model takes several inputs: pass example_inputs to save()")
+            return np.zeros((1,) + shape, dtype=dtype)
+        leaves = [m for m in self.modules() if not m._modules]
+        if leaves and type(leaves[0]).__name__ == "Linear":  # e.g. Sequential(Linear(784, ...), ...)
+            return np.zeros((1, leaves[0].in_features), dtype=_dt.get_default_dtype())
+        raise ValueError("cannot infer the input shape: call the model once or pass example_inputs to save()")
+
+    def load(self, path: str, strict: bool = True) -> "Module":
+        """Load weights saved by :meth:`save` as ``.safetensors`` or ``.axs``. Returns ``self``.
+
+        ``.axm`` / ``.onnx`` files are optimised inference graphs (constants may be folded),
+        not weight files: run them with ``ax.load_model`` instead."""
+        path = str(path)
+        if path.lower().endswith((".axm", ".onnx")):
+            raise ValueError(f"{path} is an inference graph, not a weight file: use ax.load_model() to run it, "
+                             "and save weights with model.save('weights.safetensors')")
+        if path.lower().endswith(".safetensors"):
+            from ...serialization import load_safetensors
+
+            state = load_safetensors(path)
+        else:
+            from ...serialization import load
+
+            state = load(path)
+            state = state.get("model", state) if isinstance(state, dict) and "model" in state else state
+        self.load_state_dict({k: v for k, v in state.items()}, strict=strict)
+        return self
+
     def state_dict(self, prefix: str = "", keep_vars: bool = False) -> "OrderedDict[str, Tensor]":
         """Mapping of dotted names to parameters and persistent buffers."""
         out: OrderedDict[str, Tensor] = OrderedDict()

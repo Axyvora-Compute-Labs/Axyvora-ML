@@ -528,10 +528,19 @@ def scaled_dot_product_attention(q: Tensor, k: Tensor, v: Tensor, attn_mask: Opt
                                  scale: Optional[float] = None, key: Any = None) -> Tensor:
     """``softmax(q @ k^T * scale + mask) @ v`` over the last two axes.
 
-    ``attn_mask`` may be boolean (``True`` = may attend) or additive float.
+    ``attn_mask`` may be boolean (``True`` = may attend) or additive float. Without
+    dropout this runs as one fused, memory-efficient primitive (``ops.attention``),
+    which also accepts fewer key/value heads than query heads (grouped-query
+    attention). With ``is_causal`` and ``Lq < Lk`` the queries are the *last* ``Lq``
+    positions (the KV-cache convention).
     """
     d = q.shape[-1]
     scale = 1.0 / math.sqrt(d) if scale is None else scale
+    if dropout_p == 0.0:
+        from ..ops.attention import attention
+
+        return attention(to_tensor(q), to_tensor(k), to_tensor(v),
+                         None if attn_mask is None else to_tensor(attn_mask), scale, is_causal)
     scores = (q @ k.swapaxes(-1, -2)) * scale
     neg = float(np.finfo(scores.dtype).min) if scores.dtype.kind == "f" else -1e9
     if is_causal:

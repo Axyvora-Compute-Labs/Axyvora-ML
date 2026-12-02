@@ -285,17 +285,32 @@ def _axis_size(tree: Any, axis: Optional[int]) -> Optional[int]:
     return sizes.pop() if sizes else None
 
 
-def vmap(fun: Callable[..., Any], in_axes: Any = 0, out_axes: int = 0) -> Callable[..., Any]:
+def vmap(fun: Callable[..., Any], in_axes: Any = 0, out_axes: int = 0, method: str = "auto") -> Callable[..., Any]:
     """Vectorising map: apply ``fun`` to slices along ``in_axes`` and stack the results.
 
     ``in_axes`` is an int/None for every argument or a tuple with one entry per
-    argument (``None`` = broadcast the argument).  The current implementation
-    maps with a loop (results are identical to a batched implementation and
-    fully differentiable / jit-traceable).
+    argument (``None`` = broadcast the argument).
+
+    ``method="auto"`` (default) traces ``fun`` once on a single example and runs
+    the traced graph on the whole batch with per-op batching rules (ops without a
+    rule run per example inside the batched graph; see :mod:`axyvora.batching`).
+    If ``fun`` cannot be traced (data-dependent Python control flow, non-tensor
+    outputs) or vmap is used inside a traced function, it falls back to a loop
+    over examples. ``method="loop"`` forces the loop. Results are identical and
+    differentiable either way.
     """
+    if method not in ("auto", "loop"):
+        raise ValueError("method must be 'auto' or 'loop'")
 
     @functools.wraps(fun)
     def wrapped(*args: Any) -> Any:
+        if method == "auto":
+            res = _vmap_batched(fun, args, in_axes, out_axes)
+            if res is not _FALLBACK:
+                return res
+        return _vmap_loop(*args)
+
+    def _vmap_loop(*args: Any) -> Any:
         axes = tuple(in_axes) if isinstance(in_axes, (tuple, list)) else (in_axes,) * len(args)
         if len(axes) != len(args):
             raise ValueError("in_axes must have one entry per positional argument")
@@ -330,6 +345,63 @@ def vmap(fun: Callable[..., Any], in_axes: Any = 0, out_axes: int = 0) -> Callab
         return tree_unflatten(td, stacked)
 
     return wrapped
+
+
+_FALLBACK = object()
+
+
+def _vmap_batched(fun: Callable[..., Any], args: tuple, in_axes: Any, out_axes: int) -> Any:
+    from ._state import STATE
+    from .batching import run_batched
+    from .jit.api import trace
+    from .jit.tracer import TracingError
+
+    if STATE.observer is not None:  # inside jit / another trace: the loop records ops correctly
+        return _FALLBACK
+    axes = tuple(in_axes) if isinstance(in_axes, (tuple, list)) else (in_axes,) * len(args)
+    if len(axes) != len(args):
+        raise ValueError("in_axes must have one entry per positional argument")
+    sizes = {s for s in (_axis_size(a, ax_) for a, ax_ in zip(args, axes)) if s is not None}
+    if not sizes:
+        raise ValueError("vmap needs at least one mapped tensor argument")
+    if len(sizes) > 1:
+        raise ValueError(f"vmap got inconsistent sizes {sizes} for mapped axes")
+    n = sizes.pop()
+    if n == 0:
+        return _FALLBACK
+
+    def to_tensor(v: Any) -> Any:
+        return _make(v) if isinstance(v, np.ndarray) else v
+
+    moved = []  # mapped axis -> 0
+    for arg, a in zip(args, axes):
+        arg = tree_map(to_tensor, arg)
+        if a is not None:
+            arg = tree_map(lambda v, a=a: _ops.moveaxis(v, a % v.ndim, 0) if isinstance(v, Tensor) else v, arg)
+        moved.append(arg)
+    example = [tree_map(lambda v: v[0] if isinstance(v, Tensor) else v, arg) if a is not None else arg
+               for arg, a in zip(moved, axes)]
+    try:
+        tr = trace(fun, *example)
+    except (TracingError, TypeError, ValueError):
+        return _FALLBACK
+    if tr.statics:
+        return _FALLBACK
+    leaves, batched = [], []
+    for arg, a in zip(moved, axes):
+        for leaf in tree_flatten(arg)[0]:
+            if isinstance(leaf, (Tensor, np.ndarray)):
+                leaves.append(leaf if isinstance(leaf, Tensor) else _make(leaf))
+                batched.append(a is not None)
+    outs, obatched = run_batched(tr.graph, leaves, batched, n)
+    final = []
+    for o, b in zip(outs, obatched):
+        if not b:
+            o = _ops.broadcast_to(o[None], (n,) + o.shape)
+        if out_axes != 0:
+            o = _ops.moveaxis(o, 0, out_axes % o.ndim)
+        final.append(o)
+    return tree_unflatten(tr.out_def, final)
 
 
 # --------------------------------------------------------------------------- #

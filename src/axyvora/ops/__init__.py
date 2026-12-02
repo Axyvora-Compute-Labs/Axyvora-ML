@@ -17,11 +17,13 @@ import numpy as np
 from .. import backend as _backend
 from .. import dtypes as _dt
 from .._tensor import Tensor, _make, as_tensor, tensor  # noqa: F401 - re-exported via __all__
+from . import attention as A  # noqa: F401 - registers the fused Attention op
 from . import creation as C
 from . import elementwise as E
 from . import indexing as I
 from . import linalg as L
 from . import nn as N
+from . import quant as Q  # noqa: F401 - registers the quantized kernels
 from . import reduction as R
 from . import shape as S
 from ._helpers import (

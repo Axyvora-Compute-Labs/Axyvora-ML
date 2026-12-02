@@ -1,0 +1,25 @@
+name: GPU
+
+# Runs the CUDA test suite and GPU benchmarks on a self-hosted runner with an NVIDIA GPU.
+# Register a runner with the labels `self-hosted`, `linux`, `gpu` and trigger manually.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cuda:
+    runs-on: [self-hosted, linux, gpu]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: nvidia-smi
+      - run: pip install -e ".[dev,cuda]"
+      - name: CUDA tests must run (not skip) on this runner
+        run: |
+          pytest tests/test_gpu.py -q -rs | tee gpu.log
+          ! grep -q "SKIPPED" gpu.log
+      - run: python benchmarks/run_benchmarks.py --quick

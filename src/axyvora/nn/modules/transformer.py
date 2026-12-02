@@ -57,6 +57,25 @@ def _merge_masks(scores: Tensor, attn_mask: Optional[Tensor], key_padding_mask: 
     return scores
 
 
+def _fused_mask(attn_mask: Optional[Tensor], key_padding_mask: Optional[Tensor], dtype: Any,
+                n: int, h: int) -> Optional[Tensor]:
+    """PyTorch-convention masks (True / -inf = blocked) -> one additive mask for fused attention."""
+    neg = _neg(dtype)
+    out = None
+    if attn_mask is not None:
+        attn_mask = _ops.as_tensor(attn_mask)
+        if attn_mask.ndim == 3:  # (N * H, L, S) -> (N, H, L, S)
+            attn_mask = attn_mask.reshape((n, h) + attn_mask.shape[1:])
+        out = _ops.where(attn_mask, neg, 0.0).astype(dtype) if attn_mask.dtype == np.bool_ else attn_mask
+    if key_padding_mask is not None:
+        kpm = _ops.as_tensor(key_padding_mask)
+        if kpm.dtype == np.bool_:
+            kpm = _ops.where(kpm, neg, 0.0).astype(dtype)
+        kpm = kpm[:, None, None, :]
+        out = kpm if out is None else out + kpm
+    return out
+
+
 class MultiheadAttention(Module):
     """Multi-head attention (Vaswani et al., 2017).
 
@@ -123,6 +142,13 @@ class MultiheadAttention(Module):
         else:
             q, k, v = self._proj(query, 0), self._proj(key, 1), self._proj(value, 2)
         q, k, v = self._heads(q), self._heads(k), self._heads(v)
+        if not need_weights and (self.dropout == 0 or not self.training):
+            # fused attention: one primitive, no materialised attention-weight tensor
+            mask = _fused_mask(attn_mask, key_padding_mask, q.dtype, q.shape[0], self.num_heads)
+            out = F.scaled_dot_product_attention(q, k, v, mask, is_causal=is_causal)
+            out = out.permute(0, 2, 1, 3)
+            out = self.out_proj(out.reshape((out.shape[0], out.shape[1], self.embed_dim)))
+            return (out if self.batch_first else out.swapaxes(0, 1)), None
         scores = (q @ k.swapaxes(-1, -2)) * (1.0 / math.sqrt(self.head_dim))
         scores = _merge_masks(scores, attn_mask, key_padding_mask, is_causal)
         attn = _ops.softmax(scores, -1)

@@ -21,14 +21,19 @@ class ServerError(RuntimeError):
 class ModelClient:
     """``ModelClient("http://localhost:8080").predict("digits", x)`` -> dict of arrays."""
 
-    def __init__(self, base_url: str, timeout: float = 30.0) -> None:
+    def __init__(self, base_url: str, timeout: float = 30.0, api_key: Optional[str] = None) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.api_key = api_key
+        self.last_model_version: Optional[str] = None
 
-    def _request(self, method: str, path: str, payload: Optional[dict] = None) -> Any:
+    def _request(self, method: str, path: str, payload: Optional[dict] = None,
+                 headers: Optional[dict] = None) -> Any:
         data = None if payload is None else json.dumps(payload).encode()
-        req = urllib.request.Request(self.base_url + path, data=data, method=method,
-                                     headers={"Content-Type": "application/json"})
+        hdrs = {"Content-Type": "application/json", **(headers or {})}
+        if self.api_key:
+            hdrs["Authorization"] = f"Bearer {self.api_key}"
+        req = urllib.request.Request(self.base_url + path, data=data, method=method, headers=hdrs)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 - user-provided URL
                 body = resp.read()
@@ -50,14 +55,35 @@ class ModelClient:
     def metadata(self, model: str) -> dict:
         return self._request("GET", f"/v1/models/{model}")
 
-    def predict(self, model: str, inputs: Any) -> dict[str, np.ndarray]:
-        """``inputs``: an array (single-input models) or ``{name: array}``."""
+    def predict(self, model: str, inputs: Any, version: Optional[str] = None,
+                routing_key: Optional[str] = None) -> dict[str, np.ndarray]:
+        """``inputs``: an array (single-input models) or ``{name: array}``.
+
+        ``version`` pins a model version; ``routing_key`` makes traffic-split routing sticky.
+        The version that answered is stored in :attr:`last_model_version`."""
         if isinstance(inputs, dict):
             payload = {k: np.asarray(v).tolist() for k, v in inputs.items()}
         else:
             payload = np.asarray(inputs).tolist()
-        res = self._request("POST", f"/v1/models/{model}:predict", {"inputs": payload})
+        path = f"/v1/models/{model}" + (f"/versions/{version}" if version else "") + ":predict"
+        res = self._request("POST", path, {"inputs": payload},
+                            {"X-Routing-Key": routing_key} if routing_key else None)
+        self.last_model_version = res.get("model_version")
         return {k: np.asarray(v) for k, v in res["outputs"].items()}
+
+    def set_traffic(self, model: str, weights: dict) -> dict:
+        """Admin: split traffic between versions, e.g. ``{"1": 0.9, "2": 0.1}``."""
+        return self._request("PUT", f"/v1/models/{model}/traffic", {str(k): v for k, v in weights.items()})
+
+    def set_default_version(self, model: str, version: str) -> dict:
+        return self._request("PUT", f"/v1/models/{model}/default", {"version": str(version)})
+
+    def unload_version(self, model: str, version: str) -> dict:
+        return self._request("DELETE", f"/v1/models/{model}/versions/{version}")
+
+    def reload(self) -> dict:
+        """Admin: re-scan the server's model repository."""
+        return self._request("POST", "/v1/repository:reload", {})
 
     def metrics(self) -> str:
         return self._request("GET", "/metrics")

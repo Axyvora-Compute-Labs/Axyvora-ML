@@ -1,7 +1,8 @@
 # Roadmap
 
 Axyvora ML 0.1 is a complete CPU framework. Planned work, roughly in priority order — issues and pull
-requests are welcome for any of these.
+requests are welcome for any of these. The detailed engineering plan, including the codebase audit, lives in
+[ROADMAP.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/ROADMAP.md).
 
 ## Performance
 
@@ -18,8 +19,8 @@ requests are welcome for any of these.
 
 ## Interoperability
 
-* ONNX export of `.axm` graphs.
-* Import of ONNX / PyTorch-exported graphs for inference.
+* ✅ ONNX export and import — see [ONNX interoperability](onnx.md).
+* ONNX import of `Resize`, RNN operators and control flow (`If`, `Loop`).
 * Hugging Face Hub helpers for pushing / pulling safetensors weights.
 
 ## Training at scale

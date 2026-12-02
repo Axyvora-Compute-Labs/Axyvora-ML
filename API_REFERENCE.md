@@ -1,0 +1,1163 @@
+# API reference
+
+Generated from the code by `python tools/gen_api_reference.py` — every public name (each module's
+`__all__`) with its signature and the first line of its docstring. Use `help(obj)` for full docs and the
+[guides](docs/index.md) for explanations and examples.
+
+## Modules
+
+* [`axyvora`](#axyvora) — Top level: tensors, creation and math ops, transforms, I/O
+* [`axyvora.nn`](#axyvorann) — Layers, containers and losses
+* [`axyvora.nn.functional`](#axyvorannfunctional) — Functional versions of layers and losses
+* [`axyvora.nn.init`](#axyvoranninit) — Parameter initialisation
+* [`axyvora.autograd`](#axyvoraautograd) — Gradient computation and custom functions
+* [`axyvora.func`](#axyvorafunc) — JAX-style function transforms
+* [`axyvora.jit`](#axyvorajit) — Tracing compiler
+* [`axyvora.optim`](#axyvoraoptim) — Optimizers
+* [`axyvora.optim.lr_scheduler`](#axyvoraoptimlr_scheduler) — Learning-rate schedulers
+* [`axyvora.optim.functional`](#axyvoraoptimfunctional) — Optax-style functional optimizers
+* [`axyvora.data`](#axyvoradata) — Datasets, loaders, tokenizers
+* [`axyvora.train`](#axyvoratrain) — Trainer and callbacks
+* [`axyvora.deploy`](#axyvoradeploy) — Export to .axm and the inference runtime
+* [`axyvora.onnx`](#axyvoraonnx) — ONNX export and import
+* [`axyvora.llm`](#axyvorallm) — LLM inference: models, KV-cache, generation, Hugging Face checkpoints
+* [`axyvora.finetune`](#axyvorafinetune) — LoRA adapters, freezing, pretrained loading
+* [`axyvora.amp`](#axyvoraamp) — Mixed-precision training
+* [`axyvora.compiler`](#axyvoracompiler) — Graph compiler, fused kernels, profiling
+* [`axyvora.gpu`](#axyvoragpu) — CUDA device and memory management
+* [`axyvora.distributions`](#axyvoradistributions) — Probability distributions and KL divergence
+* [`axyvora.ode`](#axyvoraode) — Differentiable ODE solvers
+* [`axyvora.explain`](#axyvoraexplain) — Attributions and adversarial robustness
+* [`axyvora.privacy`](#axyvoraprivacy) — Differentially private training and accounting
+* [`axyvora.distributed`](#axyvoradistributed) — Multi-process data-parallel training
+* [`axyvora.recommender`](#axyvorarecommender) — Sparse embeddings, feature columns, recommender models, ranking metrics
+* [`axyvora.tracking`](#axyvoratracking) — Experiment tracking, TensorBoard, model registry, drift, reports
+* [`axyvora.quantization`](#axyvoraquantization) — Post-training int8 weight quantization
+* [`axyvora.serialization`](#axyvoraserialization) — Checkpoints and safetensors
+* [`axyvora.serving`](#axyvoraserving) — HTTP model server and client
+* [`axyvora.viewer`](#axyvoraviewer) — Interactive model graph viewer
+* [`axyvora.metrics`](#axyvorametrics) — Evaluation metrics
+* [`axyvora.ml`](#axyvoraml) — Classical machine learning
+* [`axyvora.random`](#axyvorarandom) — PRNG keys and sampling
+* [`axyvora.tree`](#axyvoratree) — Pytrees
+* [`axyvora.linalg`](#axyvoralinalg) — Linear algebra
+* [`axyvora.utils`](#axyvorautils) — Profiling and model summaries
+* [`axyvora.backend`](#axyvorabackend) — Devices and array backends
+* [`axyvora.dtypes`](#axyvoradtypes) — Data types
+
+## axyvora
+
+Top level: tensors, creation and math ops, transforms, I/O.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `abs` | `abs(x: Any) -> Tensor` |  |
+| `absolute` | `absolute(x: Any) -> Tensor` |  |
+| `add` | `add(a: Any, b: Any) -> Tensor` |  |
+| `all` | `all(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `allclose` | `allclose(a: Any, b: Any, rtol: float = 1e-05, atol: float = 1e-08) -> bool` |  |
+| `amax` | `amax(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` | Maximum along ``axis`` (values only, NumPy/JAX semantics; see :func:`argmax`). |
+| `amin` | `amin(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `any` | `any(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `arange` | `arange(start: Any, stop: Any = None, step: Any = 1, dtype: Any = None, device: Any = None) -> Tensor` |  |
+| `arctan` | `arctan(x: Any) -> Tensor` |  |
+| `argmax` | `argmax(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `argmin` | `argmin(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `argsort` | `argsort(x: Any, axis: int = -1, descending: bool = False, **kw: Any) -> Tensor` |  |
+| `array_equal` | `array_equal(a: Any, b: Any) -> bool` |  |
+| `as_tensor` | `as_tensor(data: Any, dtype: Any = None, device: Any = None) -> "Tensor"` | Convert ``data`` to a Tensor, sharing memory whenever possible. |
+| `atan` | `atan(x: Any) -> Tensor` |  |
+| `bernoulli_like` | `bernoulli_like(x: Tensor, p: float, key: Any = None) -> Tensor` | 0/1 mask shaped like ``x`` with ``P(1) = p``. |
+| `binary_args` | `binary_args(a: Any, b: Any) -> tuple[Tensor, Tensor]` |  |
+| `bmm` | `bmm(a: Any, b: Any) -> Tensor` |  |
+| `bool_` | `bool_(/, *args, **kwargs)` | Boolean type (True or False), stored as a byte. |
+| `broadcast_tensors` | `broadcast_tensors(*xs: Any) -> list[Tensor]` |  |
+| `broadcast_to` | `broadcast_to(x: Any, shape: Sequence[int]) -> Tensor` |  |
+| `cast` | `cast(x: Any, dtype: Any) -> Tensor` |  |
+| `cat` | `cat(tensors: Sequence[Any], axis: int = 0, **kw: Any) -> Tensor` |  |
+| `ceil` | `ceil(x: Any) -> Tensor` |  |
+| `checkpoint` | `checkpoint(fn: Callable[..., Tensor], *args: Tensor) -> Tensor` | Gradient checkpointing: trade compute for memory. |
+| `chunk` | `chunk(x: Any, chunks: int, axis: int = 0, **kw: Any) -> list[Tensor]` | PyTorch ``chunk``: split into ``chunks`` pieces of size ``ceil(n / chunks)``. |
+| `clamp` | `clamp(x: Any, min: Any = None, max: Any = None) -> Tensor` |  |
+| `clip` | `clip(x: Any, min: Any = None, max: Any = None) -> Tensor` |  |
+| `complex128` | `complex128(/, *args, **kwargs)` | Complex number type composed of two double-precision floating-point numbers, compatible with Python :class:`complex`. |
+| `complex64` | `complex64(/, *args, **kwargs)` | Complex number type composed of two single-precision floating-point numbers. |
+| `concatenate` | `concatenate(tensors: Sequence[Any], axis: int = 0, **kw: Any) -> Tensor` |  |
+| `copy` | `copy(x: Any) -> Tensor` |  |
+| `cos` | `cos(x: Any) -> Tensor` |  |
+| `cumsum` | `cumsum(x: Any, axis: Optional[int] = None, **kw: Any) -> Tensor` |  |
+| `Device` | `Device(spec: "DeviceLike" = cpu) -> None` | A compute device, e.g. ``Device("cpu")`` or ``Device("cuda:0")``. |
+| `device` | `device(spec: "DeviceLike" = cpu) -> None` | A compute device, e.g. ``Device("cpu")`` or ``Device("cuda:0")``. |
+| `diag` | `diag(x: Any) -> Tensor` |  |
+| `div` | `div(a: Any, b: Any) -> Tensor` |  |
+| `divide` | `divide(a: Any, b: Any) -> Tensor` |  |
+| `dot` | `dot(a: Any, b: Any) -> Tensor` |  |
+| `double` | `double(/, *args, **kwargs)` | Double-precision floating-point number type, compatible with Python :class:`float` and C ``double``. |
+| `einsum` | `einsum(subscripts: str, *operands: Any) -> Tensor` |  |
+| `empty` | `empty(*shape: Any, dtype: Any = None, device: Any = None, requires_grad: bool = False) -> Tensor` |  |
+| `empty_like` | `empty_like(x: Any, dtype: Any = None, requires_grad: bool = False) -> Tensor` |  |
+| `enable_grad` | `enable_grad() -> None` | Enable gradient recording inside a ``no_grad`` region. |
+| `encode_index` | `encode_index(index: Any) -> tuple[tuple, list[Tensor]]` | Split an indexing expression into a hashable spec and tensor operands. |
+| `eq` | `eq(a: Any, b: Any) -> Tensor` |  |
+| `equal` | `equal(a: Any, b: Any) -> Tensor` |  |
+| `erf` | `erf(x: Any) -> Tensor` |  |
+| `exp` | `exp(x: Any) -> Tensor` |  |
+| `exp2` | `exp2(x: Any) -> Tensor` |  |
+| `expand_dims` | `expand_dims(x: Any, axis: int) -> Tensor` |  |
+| `expm1` | `expm1(x: Any) -> Tensor` |  |
+| `export` | `export(model: Any, example_inputs: Any, path: Optional[str] = None, *, input_names: Optional[Sequence[str]] = Non...)` | Trace ``model`` (a Module or function) into a portable :class:`ExportedProgram`. |
+| `ExportedProgram` | `ExportedProgram(graph: Graph, weights: dict[str, np.ndarray], const_names: dict[int, str], inputs: list[TensorSpec], outpu...)` | A self-contained, serialisable inference graph with its weights. |
+| `eye` | `eye(n: int, m: Optional[int] = None, k: int = 0, dtype: Any = None, device: Any = None) -> Tensor` |  |
+| `flatten` | `flatten(x: Any, start_dim: int = 0, end_dim: int = -1) -> Tensor` |  |
+| `FLAVOR` | `FLAVOR` | constant: `'full'` |
+| `flip` | `flip(x: Any, axis: Any = None, **kw: Any) -> Tensor` |  |
+| `float16` | `float16(/, *args, **kwargs)` | Half-precision floating-point number type. |
+| `float32` | `float32(/, *args, **kwargs)` | Single-precision floating-point number type, compatible with C ``float``. |
+| `float64` | `float64(/, *args, **kwargs)` | Double-precision floating-point number type, compatible with Python :class:`float` and C ``double``. |
+| `floor` | `floor(x: Any) -> Tensor` |  |
+| `floor_divide` | `floor_divide(a: Any, b: Any) -> Tensor` |  |
+| `from_numpy` | `from_numpy(arr: np.ndarray) -> Tensor` | Wrap a NumPy array without copying (dtype preserved). |
+| `full` | `full(shape: Any, fill_value: Any, dtype: Any = None, device: Any = None, requires_grad: bool = False) -> Tensor` |  |
+| `full_like` | `full_like(x: Any, fill_value: Any, dtype: Any = None) -> Tensor` |  |
+| `functional_call` | `functional_call(module: Any, params: dict, args: Any = (), kwargs: Optional[dict] = None) -> Any` | Call ``module`` with its parameters/buffers temporarily replaced by ``params``. |
+| `gather` | `gather(x: Any, axis: int, index: Any) -> Tensor` | PyTorch argument order for :func:`take_along_axis`. |
+| `ge` | `ge(a: Any, b: Any) -> Tensor` |  |
+| `get_default_dtype` | `get_default_dtype() -> np.dtype` | Return the default floating point dtype (``float32`` unless changed). |
+| `getitem` | `getitem(x: Tensor, index: Any) -> Tensor` |  |
+| `grad` | `grad(fun: Callable[..., Any], argnums: ArgNums = 0, has_aux: bool = False, create_graph: Optional[bool] = None)...)` | Return a function computing the gradient of scalar-valued ``fun``. |
+| `greater` | `greater(a: Any, b: Any) -> Tensor` |  |
+| `greater_equal` | `greater_equal(a: Any, b: Any) -> Tensor` |  |
+| `gt` | `gt(a: Any, b: Any) -> Tensor` |  |
+| `half` | `half(/, *args, **kwargs)` | Half-precision floating-point number type. |
+| `hessian` | `hessian(fun: Callable[..., Any], argnums: ArgNums = 0) -> Callable[..., Any]` | Hessian of scalar ``fun``: shape ``in.shape + in.shape``. |
+| `hstack` | `hstack(tensors: Sequence[Any]) -> Tensor` |  |
+| `identity` | `identity(x: Any) -> Tensor` |  |
+| `index_select` | `index_select(x: Any, axis: int, index: Any) -> Tensor` |  |
+| `index_update` | `index_update(x: Tensor, index: Any, value: Any, mode: str = set) -> Tensor` |  |
+| `inference_mode` | `inference_mode() -> None` | Disable gradient recording (context manager or decorator). |
+| `InferenceSession` | `InferenceSession(source: Union[str, bytes, ExportedProgram], precompute: bool = True, optimize: bool = False, passes: Optio...)` | Run an exported model: ``InferenceSession("model.axm").run(x)``. |
+| `inner` | `inner(a: Any, b: Any) -> Tensor` |  |
+| `int16` | `int16(/, *args, **kwargs)` | Signed integer type, compatible with C ``short``. |
+| `int32` | `int32(/, *args, **kwargs)` | Signed integer type, compatible with C ``int``. |
+| `int64` | `int64(/, *args, **kwargs)` | Signed integer type, compatible with C ``long``. |
+| `int8` | `int8(/, *args, **kwargs)` | Signed integer type, compatible with C ``char``. |
+| `is_cuda_available` | `is_cuda_available() -> bool` | Return ``True`` if the experimental CuPy CUDA backend can be used. |
+| `is_grad_enabled` | `is_grad_enabled() -> bool` | Return ``True`` if operations are currently recorded for autograd. |
+| `isfinite` | `isfinite(x: Any) -> Tensor` |  |
+| `isinf` | `isinf(x: Any) -> Tensor` |  |
+| `isnan` | `isnan(x: Any) -> Tensor` |  |
+| `jacfwd` | `jacfwd(fun: Callable[..., Any], argnums: ArgNums = 0) -> Callable[..., Any]` | Jacobian with the same layout as :func:`jacrev` (computed in reverse mode). |
+| `jacobian` | `jacobian(fun: Callable[..., Any], argnums: ArgNums = 0) -> Callable[..., Any]` | Jacobian via reverse mode: result shape ``out.shape + in.shape``. |
+| `jacrev` | `jacrev(fun: Callable[..., Any], argnums: ArgNums = 0) -> Callable[..., Any]` | Jacobian via reverse mode: result shape ``out.shape + in.shape``. |
+| `jit` | `jit(fun: Optional[Callable[..., Any]] = None, *, static_argnums: Union[int, Sequence[int]] = (), max_cache_siz...)` | Compile ``fun`` by tracing it into a graph of primitive ops. |
+| `jvp` | `jvp(fun: Callable[..., Any], primals: Sequence[Any], tangents: Sequence[Any]) -> tuple[Any, Any]` | Forward-mode Jacobian-vector product ``(f(x), J(x) @ v)``. |
+| `le` | `le(a: Any, b: Any) -> Tensor` |  |
+| `less` | `less(a: Any, b: Any) -> Tensor` |  |
+| `less_equal` | `less_equal(a: Any, b: Any) -> Tensor` |  |
+| `linear` | `linear(x: Any, weight: Tensor, bias: Optional[Tensor] = None) -> Tensor` | ``x @ weight.T + bias`` as one fused primitive. |
+| `linspace` | `linspace(start: float, stop: float, num: int = 50, dtype: Any = None, device: Any = None) -> Tensor` |  |
+| `load` | `load(path: str) -> Any` | Load an object saved with :func:`save` (never unpickles). |
+| `load_model` | `load_model(path: Union[str, bytes], precompute: bool = True, optimize: bool = False, **onnx_options: Any) -> Inferenc...)` | Load a model file for inference. |
+| `load_safetensors` | `load_safetensors(path: str, return_metadata: bool = False) -> Any` | Read a safetensors file into ``{name: Tensor}`` (bfloat16 is widened to float32). |
+| `log` | `log(x: Any) -> Tensor` |  |
+| `log10` | `log10(x: Any) -> Tensor` |  |
+| `log1p` | `log1p(x: Any) -> Tensor` |  |
+| `log2` | `log2(x: Any) -> Tensor` |  |
+| `log_softmax` | `log_softmax(x: Any, axis: int = -1, **kw: Any) -> Tensor` |  |
+| `logical_and` | `logical_and(a: Any, b: Any) -> Tensor` |  |
+| `logical_not` | `logical_not(x: Any) -> Tensor` |  |
+| `logical_or` | `logical_or(a: Any, b: Any) -> Tensor` |  |
+| `logical_xor` | `logical_xor(a: Any, b: Any) -> Tensor` |  |
+| `logsumexp` | `logsumexp(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `long` | `long(/, *args, **kwargs)` | Signed integer type, compatible with C ``long``. |
+| `lt` | `lt(a: Any, b: Any) -> Tensor` |  |
+| `manual_seed` | `manual_seed(seed: int) -> None` | Seed the global generator used by ``ax.randn``, initialisers, dropout, ... |
+| `masked_fill` | `masked_fill(x: Tensor, mask: Any, value: Any) -> Tensor` |  |
+| `matmul` | `matmul(a: Any, b: Any) -> Tensor` |  |
+| `max` | `max(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` | Maximum along ``axis`` (values only, NumPy/JAX semantics; see :func:`argmax`). |
+| `maximum` | `maximum(a: Any, b: Any) -> Tensor` |  |
+| `mean` | `mean(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `min` | `min(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `minimum` | `minimum(a: Any, b: Any) -> Tensor` |  |
+| `mm` | `mm(a: Any, b: Any) -> Tensor` |  |
+| `mod` | `mod(a: Any, b: Any) -> Tensor` |  |
+| `moveaxis` | `moveaxis(x: Any, source: Any, destination: Any) -> Tensor` |  |
+| `mul` | `mul(a: Any, b: Any) -> Tensor` |  |
+| `multiply` | `multiply(a: Any, b: Any) -> Tensor` |  |
+| `nan_to_num` | `nan_to_num(x: Any, nan: float = 0.0, posinf: Optional[float] = None, neginf: Optional[float] = None) -> Tensor` |  |
+| `ne` | `ne(a: Any, b: Any) -> Tensor` |  |
+| `neg` | `neg(x: Any) -> Tensor` |  |
+| `negative` | `negative(x: Any) -> Tensor` |  |
+| `no_grad` | `no_grad() -> None` | Disable gradient recording (context manager or decorator). |
+| `nonzero` | `nonzero(x: Any) -> tuple[Tensor, ...]` | Eager-only: indices of non-zero entries (data-dependent shape). |
+| `norm` | `norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` | Vector p-norms / Frobenius norm (differentiable). |
+| `norm_axis` | `norm_axis(axis: Any, ndim: int) -> Optional[tuple[int, ...]]` | Normalise ``axis`` (None, int or sequence) to ``None`` or a sorted tuple. |
+| `norm_dim` | `norm_dim(axis: int, ndim: int) -> int` |  |
+| `not_equal` | `not_equal(a: Any, b: Any) -> Tensor` |  |
+| `one_hot` | `one_hot(indices: Any, num_classes: int, dtype: Any = None) -> Tensor` |  |
+| `ones` | `ones(*shape: Any, dtype: Any = None, device: Any = None, requires_grad: bool = False) -> Tensor` |  |
+| `ones_like` | `ones_like(x: Any, dtype: Any = None, requires_grad: bool = False) -> Tensor` |  |
+| `outer` | `outer(a: Any, b: Any) -> Tensor` |  |
+| `pad` | `pad(x: Any, pad_width: Any, value: float = 0.0) -> Tensor` | NumPy-style constant padding: ``pad_width`` is int, ``(b, a)`` or per-axis pairs. |
+| `Parameter` | `Parameter(data: Any = None, requires_grad: bool = True, dtype: Any = None) -> None` | A tensor that is a learnable parameter of a :class:`axyvora.nn.Module`. |
+| `permute` | `permute(x: Any, axes: Sequence[int]) -> Tensor` |  |
+| `pick_axis` | `pick_axis(axis: Any, kwargs: dict, default: Any = None) -> Any` | Support both NumPy ``axis=`` and PyTorch ``dim=`` keywords. |
+| `pick_keepdims` | `pick_keepdims(keepdims: bool, kwargs: dict) -> bool` |  |
+| `pow` | `pow(a: Any, b: Any) -> Tensor` |  |
+| `power` | `power(a: Any, b: Any) -> Tensor` |  |
+| `prod` | `prod(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `rand` | `rand(*shape: Any, dtype: Any = None, device: Any = None, key: Any = None, requires_grad: bool = False) -> Tensor` | Uniform samples in ``[0, 1)``. |
+| `rand_like` | `rand_like(x: Tensor, key: Any = None) -> Tensor` |  |
+| `randint` | `randint(low: int, high: Optional[int] = None, size: Any = (), dtype: Any = <class numpy.int64>, device: Any = None...)` |  |
+| `randn` | `randn(*shape: Any, dtype: Any = None, device: Any = None, key: Any = None, requires_grad: bool = False) -> Tensor` | Standard normal samples. |
+| `randn_like` | `randn_like(x: Tensor, key: Any = None) -> Tensor` |  |
+| `randperm` | `randperm(n: int, key: Any = None, device: Any = None) -> Tensor` |  |
+| `ravel` | `ravel(x: Any, start_dim: int = 0, end_dim: int = -1) -> Tensor` |  |
+| `reciprocal` | `reciprocal(x: Any) -> Tensor` |  |
+| `relu` | `relu(x: Any) -> Tensor` |  |
+| `remainder` | `remainder(a: Any, b: Any) -> Tensor` |  |
+| `repeat` | `repeat(x: Any, repeats: int, axis: Optional[int] = None) -> Tensor` | NumPy ``repeat`` (a.k.a. ``repeat_interleave``) with an integer count. |
+| `repeat_interleave` | `repeat_interleave(x: Any, repeats: int, axis: Optional[int] = None) -> Tensor` | NumPy ``repeat`` (a.k.a. ``repeat_interleave``) with an integer count. |
+| `reshape` | `reshape(x: Any, shape: Any) -> Tensor` |  |
+| `round` | `round(x: Any, decimals: int = 0) -> Tensor` |  |
+| `rsqrt` | `rsqrt(x: Any) -> Tensor` |  |
+| `RUNTIME_EXCLUDED` | `RUNTIME_EXCLUDED` |  |
+| `save` | `save(obj: Any, path: str) -> None` | Save a nested structure of tensors/arrays/numbers/strings to ``path``. |
+| `save_safetensors` | `save_safetensors(tensors: dict[str, Any], path: str, metadata: Optional[dict[str, str]] = None, bf16: bool = False) -> None` | Write a ``{name: tensor}`` mapping in safetensors format. |
+| `scalar_like` | `scalar_like(value: Any, ref: Tensor) -> Tensor` | Wrap a Python/NumPy scalar or array as a constant tensor next to ``ref``. |
+| `scatter_add` | `scatter_add(x: Any, axis: int, index: Any, src: Any) -> Tensor` | ``out = x.copy(); out[..., index[i], ...] += src[i]`` along ``axis`` (PyTorch semantics). |
+| `seed_everything` | `seed_everything(seed: int) -> None` | Seed Axyvora, NumPy's legacy global RNG and Python's ``random`` module. |
+| `set_default_dtype` | `set_default_dtype(dtype: Any) -> None` | Set the default floating point dtype (must be a floating type). |
+| `set_grad_enabled` | `set_grad_enabled(mode: bool) -> None` | Set gradient recording to ``mode`` (context manager or decorator). |
+| `sigmoid` | `sigmoid(x: Any) -> Tensor` |  |
+| `sign` | `sign(x: Any) -> Tensor` |  |
+| `sin` | `sin(x: Any) -> Tensor` |  |
+| `softmax` | `softmax(x: Any, axis: int = -1, **kw: Any) -> Tensor` |  |
+| `sort` | `sort(x: Any, axis: int = -1, descending: bool = False, **kw: Any) -> Tensor` |  |
+| `split` | `split(x: Any, indices_or_sections: Any, axis: int = 0, **kw: Any) -> list[Tensor]` | NumPy ``split``: an int (equal sections) or a list of split indices. |
+| `sqrt` | `sqrt(x: Any) -> Tensor` |  |
+| `square` | `square(x: Any) -> Tensor` |  |
+| `squeeze` | `squeeze(x: Any, axis: Any = None, **kw: Any) -> Tensor` |  |
+| `stack` | `stack(tensors: Sequence[Any], axis: int = 0, **kw: Any) -> Tensor` |  |
+| `std` | `std(x: Any, axis: Any = None, keepdims: bool = False, ddof: int = 0, **kw: Any) -> Tensor` |  |
+| `stop_gradient` | `stop_gradient(x: Any) -> Tensor` | Identity whose output is cut from the autograd graph (``jax.lax.stop_gradient``). |
+| `sub` | `sub(a: Any, b: Any) -> Tensor` |  |
+| `subtract` | `subtract(a: Any, b: Any) -> Tensor` |  |
+| `sum` | `sum(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` |  |
+| `swapaxes` | `swapaxes(x: Any, a: int, b: int) -> Tensor` |  |
+| `take` | `take(x: Any, indices: Any, axis: Optional[int] = None) -> Tensor` |  |
+| `take_along_axis` | `take_along_axis(x: Any, indices: Any, axis: int) -> Tensor` |  |
+| `tan` | `tan(x: Any) -> Tensor` |  |
+| `tanh` | `tanh(x: Any) -> Tensor` |  |
+| `Tensor` | `Tensor(data: Any, dtype: Any = None, requires_grad: bool = False, device: Any = None) -> None` | An n-dimensional array with automatic differentiation support. |
+| `tensor` | `tensor(data: Any, dtype: Any = None, device: Any = None, requires_grad: bool = False) -> "Tensor"` | Create a new tensor (always copies ``data``). |
+| `tensordot` | `tensordot(a: Any, b: Any, axes: Any = 2) -> Tensor` |  |
+| `tile` | `tile(x: Any, reps: Any) -> Tensor` |  |
+| `to_device` | `to_device(x: Tensor, device: Any) -> Tensor` |  |
+| `to_tensor` | `to_tensor(value: Any) -> Tensor` |  |
+| `topk` | `topk(x: Any, k: int, axis: int = -1, largest: bool = True, **kw: Any) -> tuple[Tensor, Tensor]` | Return ``(values, indices)`` of the ``k`` largest (or smallest) entries. |
+| `trace` | `trace(x: Any) -> Tensor` |  |
+| `transpose` | `transpose(x: Any, axes: Optional[Sequence[int]] = None) -> Tensor` | NumPy ``transpose``: reverse the axes, or permute them by ``axes``. |
+| `tril` | `tril(x: Any, k: int = 0) -> Tensor` |  |
+| `triu` | `triu(x: Any, k: int = 0) -> Tensor` |  |
+| `true_divide` | `true_divide(a: Any, b: Any) -> Tensor` |  |
+| `trunc` | `trunc(x: Any) -> Tensor` |  |
+| `uint8` | `uint8(/, *args, **kwargs)` | Unsigned integer type, compatible with C ``unsigned char``. |
+| `unflatten` | `unflatten(x: Any, dim: int, sizes: Sequence[int]) -> Tensor` |  |
+| `unsqueeze` | `unsqueeze(x: Any, axis: int) -> Tensor` |  |
+| `value_and_grad` | `value_and_grad(fun: Callable[..., Any], argnums: ArgNums = 0, has_aux: bool = False, create_graph: Optional[bool] = None)...)` | Return ``f(*args) -> (value, grads)`` (or ``((value, aux), grads)`` with ``has_aux``). |
+| `var` | `var(x: Any, axis: Any = None, keepdims: bool = False, ddof: int = 0, **kw: Any) -> Tensor` |  |
+| `vjp` | `vjp(fun: Callable[..., Any], *primals: Any, has_aux: bool = False) -> tuple` | Return ``(out, vjp_fn)`` (plus ``aux``) where ``vjp_fn(cotangent)`` gives one gradient per primal. |
+| `vmap` | `vmap(fun: Callable[..., Any], in_axes: Any = 0, out_axes: int = 0, method: str = auto) -> Callable[..., Any]` | Vectorising map: apply ``fun`` to slices along ``in_axes`` and stack the results. |
+| `vstack` | `vstack(tensors: Sequence[Any]) -> Tensor` |  |
+| `where` | `where(condition: Any, x: Any, y: Any) -> Tensor` |  |
+| `zeros` | `zeros(*shape: Any, dtype: Any = None, device: Any = None, requires_grad: bool = False) -> Tensor` |  |
+| `zeros_like` | `zeros_like(x: Any, dtype: Any = None, requires_grad: bool = False) -> Tensor` |  |
+
+## axyvora.nn
+
+Layers, containers and losses.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `AdaptiveAvgPool1d` | `AdaptiveAvgPool1d(output_size: Any) -> None` | Base class for all neural-network modules. |
+| `AdaptiveAvgPool2d` | `AdaptiveAvgPool2d(output_size: Any) -> None` | Base class for all neural-network modules. |
+| `AvgPool1d` | `AvgPool1d(kernel_size: Any, stride: Any = None, padding: Any = 0) -> None` | Base class for all neural-network modules. |
+| `AvgPool2d` | `AvgPool2d(kernel_size: Any, stride: Any = None, padding: Any = 0) -> None` | Base class for all neural-network modules. |
+| `BatchNorm1d` | `BatchNorm1d(num_features: int, eps: float = 1e-05, momentum: Optional[float] = 0.1, affine: bool = True, track_running...)` | Batch norm over ``(N, C)`` or ``(N, C, L)`` inputs. |
+| `BatchNorm2d` | `BatchNorm2d(num_features: int, eps: float = 1e-05, momentum: Optional[float] = 0.1, affine: bool = True, track_running...)` | Batch norm over ``(N, C, H, W)`` inputs. |
+| `BCELoss` | `BCELoss(weight: Optional[Tensor] = None, reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `BCEWithLogitsLoss` | `BCEWithLogitsLoss(weight: Optional[Tensor] = None, reduction: str = mean, pos_weight: Optional[Tensor] = None) -> None` | Base class for all neural-network modules. |
+| `Bilinear` | `Bilinear(in1_features: int, in2_features: int, out_features: int, bias: bool = True) -> None` | Base class for all neural-network modules. |
+| `CELU` | `CELU(alpha: float = 1.0) -> None` | Base class for all neural-network modules. |
+| `Conv1d` | `Conv1d(in_channels: int, out_channels: int, kernel_size: Any, stride: Any = 1, padding: Any = 0, dilation: Any = ...)` | 1-D convolution over ``(N, C, L)`` inputs. |
+| `Conv2d` | `Conv2d(in_channels: int, out_channels: int, kernel_size: Any, stride: Any = 1, padding: Any = 0, dilation: Any = ...)` | 2-D convolution over ``(N, C, H, W)`` inputs. |
+| `ConvTranspose1d` | `ConvTranspose1d(in_channels: int, out_channels: int, kernel_size: Any, stride: Any = 1, padding: Any = 0, dilation: Any = ...)` | Base class for all neural-network modules. |
+| `ConvTranspose2d` | `ConvTranspose2d(in_channels: int, out_channels: int, kernel_size: Any, stride: Any = 1, padding: Any = 0, dilation: Any = ...)` | Transposed 2-D convolution (a.k.a. fractionally-strided / "deconvolution"). |
+| `CosineEmbeddingLoss` | `CosineEmbeddingLoss(margin: float = 0.0, reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `CrossEntropyLoss` | `CrossEntropyLoss(weight: Optional[Tensor] = None, ignore_index: int = -100, reduction: str = mean, label_smoothing: float =...)` | Softmax cross-entropy on logits; targets are class indices or probabilities. |
+| `Dropout` | `Dropout(p: float = 0.5) -> None` | Base class for all neural-network modules. |
+| `Dropout2d` | `Dropout2d(p: float = 0.5) -> None` | Base class for all neural-network modules. |
+| `ELU` | `ELU(alpha: float = 1.0) -> None` | Base class for all neural-network modules. |
+| `Embedding` | `Embedding(num_embeddings: int, embedding_dim: int, padding_idx: Optional[int] = None, _weight: Optional[Any] = None,...)` | Lookup table mapping integer ids to dense vectors. |
+| `Flatten` | `Flatten(start_dim: int = 1, end_dim: int = -1) -> None` | Base class for all neural-network modules. |
+| `FocalLoss` | `FocalLoss(alpha: float = 0.25, gamma: float = 2.0, reduction: str = mean) -> None` | Sigmoid focal loss for imbalanced binary / multi-label classification. |
+| `GaussianNLLLoss` | `GaussianNLLLoss(full: bool = False, eps: float = 1e-06, reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `GELU` | `GELU(approximate: str = none) -> None` | Base class for all neural-network modules. |
+| `GlobalAvgPool2d` | `GlobalAvgPool2d() -> None` | ``(N, C, H, W) -> (N, C)``. |
+| `GLU` | `GLU(dim: int = -1) -> None` | Base class for all neural-network modules. |
+| `GroupNorm` | `GroupNorm(num_groups: int, num_channels: int, eps: float = 1e-05, affine: bool = True) -> None` | Base class for all neural-network modules. |
+| `GRU` | `GRU(*args: Any, **kwargs: Any) -> None` | Gated recurrent unit. Returns ``output, h_n``. |
+| `GRUCell` | `GRUCell(input_size: int, hidden_size: int, bias: bool = True) -> None` | Base class for all neural-network modules. |
+| `Hardsigmoid` | `Hardsigmoid() -> None` | piece-wise linear sigmoid |
+| `Hardswish` | `Hardswish() -> None` | x * hardsigmoid(x) |
+| `Hardtanh` | `Hardtanh(min_val: float = -1.0, max_val: float = 1.0) -> None` | Base class for all neural-network modules. |
+| `HingeEmbeddingLoss` | `HingeEmbeddingLoss(margin: float = 1.0, reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `HuberLoss` | `HuberLoss(reduction: str = mean, delta: float = 1.0) -> None` | Base class for all neural-network modules. |
+| `Identity` | `Identity(*args: Any, **kwargs: Any) -> None` | Base class for all neural-network modules. |
+| `InstanceNorm2d` | `InstanceNorm2d(num_features: int, eps: float = 1e-05, affine: bool = False) -> None` | Base class for all neural-network modules. |
+| `KLDivLoss` | `KLDivLoss(reduction: str = mean, log_target: bool = False) -> None` | Base class for all neural-network modules. |
+| `L1Loss` | `L1Loss(reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `LayerNorm` | `LayerNorm(normalized_shape: Union[int, Sequence[int]], eps: float = 1e-05, elementwise_affine: bool = True, bias: bo...)` | Base class for all neural-network modules. |
+| `LeakyReLU` | `LeakyReLU(negative_slope: float = 0.01) -> None` | Base class for all neural-network modules. |
+| `Linear` | `Linear(in_features: int, out_features: int, bias: bool = True, dtype: Any = None) -> None` | ``y = x @ W.T + b`` with ``W`` of shape ``(out_features, in_features)``. |
+| `LogSigmoid` | `LogSigmoid() -> None` | log(sigmoid(x)) |
+| `LogSoftmax` | `LogSoftmax(dim: int = -1) -> None` | Base class for all neural-network modules. |
+| `LSTM` | `LSTM(*args: Any, **kwargs: Any) -> None` | Long short-term memory. Returns ``output, (h_n, c_n)``. |
+| `LSTMCell` | `LSTMCell(input_size: int, hidden_size: int, bias: bool = True) -> None` | Base class for all neural-network modules. |
+| `MarginRankingLoss` | `MarginRankingLoss(margin: float = 0.0, reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `MaxPool1d` | `MaxPool1d(kernel_size: Any, stride: Any = None, padding: Any = 0) -> None` | Base class for all neural-network modules. |
+| `MaxPool2d` | `MaxPool2d(kernel_size: Any, stride: Any = None, padding: Any = 0) -> None` | Base class for all neural-network modules. |
+| `Mish` | `Mish() -> None` | x * tanh(softplus(x)) |
+| `MLP` | `MLP(in_features: int, hidden: Any, out_features: int, activation: Union[str, Callable] = relu, dropout: float ...)` | Multi-layer perceptron: ``MLP(in, [hidden...], out, activation="relu", dropout=0.0)``. |
+| `Module` | `Module() -> None` | Base class for all neural-network modules. |
+| `ModuleDict` | `ModuleDict(modules: Optional[Dict[str, Module]] = None) -> None` | A dict of sub-modules. |
+| `ModuleList` | `ModuleList(modules: Optional[Iterable[Module]] = None) -> None` | A list of sub-modules that are registered (their parameters are visible). |
+| `MSELoss` | `MSELoss(reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `MultiheadAttention` | `MultiheadAttention(embed_dim: int, num_heads: int, dropout: float = 0.0, bias: bool = True, kdim: Optional[int] = None, vdim:...)` | Multi-head attention (Vaswani et al., 2017). |
+| `NLLLoss` | `NLLLoss(weight: Optional[Tensor] = None, ignore_index: int = -100, reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `Parameter` | `Parameter(data: Any = None, requires_grad: bool = True, dtype: Any = None) -> None` | A tensor that is a learnable parameter of a :class:`axyvora.nn.Module`. |
+| `ParameterDict` | `ParameterDict(values: Optional[Dict[str, Any]] = None) -> None` | Base class for all neural-network modules. |
+| `ParameterList` | `ParameterList(values: Optional[Iterable[Any]] = None) -> None` | Base class for all neural-network modules. |
+| `PixelShuffle` | `PixelShuffle(upscale_factor: int) -> None` | Base class for all neural-network modules. |
+| `PoissonNLLLoss` | `PoissonNLLLoss(log_input: bool = True, reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `PositionalEncoding` | `PositionalEncoding(d_model: int, max_len: int = 5000, dropout: float = 0.0, batch_first: bool = True) -> None` | Sinusoidal positional encoding added to ``(N, L, E)`` (or ``(L, N, E)``) inputs. |
+| `PReLU` | `PReLU(num_parameters: int = 1, init: float = 0.25) -> None` | Leaky ReLU with a learnable slope (one shared or one per channel). |
+| `ReLU` | `ReLU() -> None` | max(0, x) |
+| `ReLU6` | `ReLU6() -> None` | min(max(0, x), 6) |
+| `RMSNorm` | `RMSNorm(normalized_shape: Union[int, Sequence[int]], eps: float = 1e-06, elementwise_affine: bool = True) -> None` | Root-mean-square normalisation (used by LLaMA-style transformers). |
+| `RNN` | `RNN(input_size: int, hidden_size: int, num_layers: int = 1, bias: bool = True, batch_first: bool = False, drop...)` | Elman RNN: ``h_t = tanh(W_ih x_t + b_ih + W_hh h_{t-1} + b_hh)``. |
+| `RNNCell` | `RNNCell(input_size: int, hidden_size: int, bias: bool = True, nonlinearity: str = tanh) -> None` | Base class for all neural-network modules. |
+| `SELU` | `SELU() -> None` | Scaled ELU (self-normalising networks) |
+| `Sequential` | `Sequential(*args: Any) -> None` | Chain modules: ``Sequential(Linear(4, 8), ReLU(), Linear(8, 1))``. |
+| `Sigmoid` | `Sigmoid() -> None` | 1 / (1 + exp(-x)) |
+| `SiLU` | `SiLU() -> None` | x * sigmoid(x) |
+| `SmoothL1Loss` | `SmoothL1Loss(reduction: str = mean, beta: float = 1.0) -> None` | Base class for all neural-network modules. |
+| `Softmax` | `Softmax(dim: int = -1) -> None` | Base class for all neural-network modules. |
+| `Softmin` | `Softmin(dim: int = -1) -> None` | Base class for all neural-network modules. |
+| `Softplus` | `Softplus(beta: float = 1.0, threshold: float = 20.0) -> None` | Base class for all neural-network modules. |
+| `Softsign` | `Softsign() -> None` | x / (1 + \|x\|) |
+| `Swish` | `Swish() -> None` | x * sigmoid(x) |
+| `Tanh` | `Tanh() -> None` | tanh(x) |
+| `Threshold` | `Threshold(threshold: float, value: float) -> None` | Base class for all neural-network modules. |
+| `Transformer` | `Transformer(d_model: int = 512, nhead: int = 8, num_encoder_layers: int = 6, num_decoder_layers: int = 6, dim_feedforw...)` | Encoder-decoder Transformer with PyTorch's constructor signature. |
+| `TransformerDecoder` | `TransformerDecoder(decoder_layer: TransformerDecoderLayer, num_layers: int, norm: Optional[Module] = None) -> None` | Base class for all neural-network modules. |
+| `TransformerDecoderLayer` | `TransformerDecoderLayer(d_model: int, nhead: int, dim_feedforward: int = 2048, dropout: float = 0.1, activation: Union[str, Callab...)` | Masked self-attention, cross-attention over ``memory`` and feed-forward. |
+| `TransformerEncoder` | `TransformerEncoder(encoder_layer: TransformerEncoderLayer, num_layers: int, norm: Optional[Module] = None) -> None` | Base class for all neural-network modules. |
+| `TransformerEncoderLayer` | `TransformerEncoderLayer(d_model: int, nhead: int, dim_feedforward: int = 2048, dropout: float = 0.1, activation: Union[str, Callab...)` | Self-attention + feed-forward block (post-norm by default, ``norm_first`` for pre-norm). |
+| `TripletMarginLoss` | `TripletMarginLoss(margin: float = 1.0, p: float = 2.0, reduction: str = mean) -> None` | Base class for all neural-network modules. |
+| `Unflatten` | `Unflatten(dim: int, unflattened_size: Sequence[int]) -> None` | Base class for all neural-network modules. |
+| `Upsample` | `Upsample(size: Any = None, scale_factor: Any = None, mode: str = nearest, align_corners: bool = False) -> None` | Base class for all neural-network modules. |
+
+## axyvora.nn.functional
+
+Functional versions of layers and losses.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `adaptive_avg_pool1d` | `adaptive_avg_pool1d(x: Tensor, output_size: int) -> Tensor` |  |
+| `adaptive_avg_pool2d` | `adaptive_avg_pool2d(x: Tensor, output_size: IntOrPair) -> Tensor` |  |
+| `avg_pool1d` | `avg_pool1d(x: Tensor, kernel_size: int, stride: Optional[int] = None, padding: int = 0) -> Tensor` |  |
+| `avg_pool2d` | `avg_pool2d(x: Tensor, kernel_size: IntOrPair, stride: Optional[IntOrPair] = None, padding: IntOrPair = 0) -> Tensor` |  |
+| `batch_norm` | `batch_norm(x: Tensor, running_mean: Optional[Tensor], running_var: Optional[Tensor], weight: Optional[Tensor] = None,...)` | Batch normalisation over all axes except the channel axis (1). |
+| `bilinear` | `bilinear(x1: Tensor, x2: Tensor, weight: Tensor, bias: Optional[Tensor] = None) -> Tensor` |  |
+| `binary_cross_entropy` | `binary_cross_entropy(input: Tensor, target: Any, weight: Optional[Tensor] = None, reduction: str = mean) -> Tensor` |  |
+| `binary_cross_entropy_with_logits` | `binary_cross_entropy_with_logits(input: Tensor, target: Any, weight: Optional[Tensor] = None, reduction: str = mean, pos_weight: Optional[T...)` |  |
+| `celu` | `celu(x: Tensor, alpha: float = 1.0) -> Tensor` |  |
+| `conv1d` | `conv1d(x: Tensor, weight: Tensor, bias: Optional[Tensor] = None, stride: int = 1, padding: Any = 0, dilation: int...)` | 1-D convolution. ``x``: ``(N, C, L)``, ``weight``: ``(O, C/groups, K)``. |
+| `conv2d` | `conv2d(x: Tensor, weight: Tensor, bias: Optional[Tensor] = None, stride: IntOrPair = 1, padding: Any = 0, dilatio...)` | 2-D convolution. ``x``: ``(N, C, H, W)``, ``weight``: ``(O, C/groups, KH, KW)``. |
+| `conv_transpose1d` | `conv_transpose1d(x: Tensor, weight: Tensor, bias: Optional[Tensor] = None, stride: int = 1, padding: int = 0, output_paddin...)` |  |
+| `conv_transpose2d` | `conv_transpose2d(x: Tensor, weight: Tensor, bias: Optional[Tensor] = None, stride: IntOrPair = 1, padding: IntOrPair = 0, o...)` | Transposed 2-D convolution; ``weight``: ``(C_in, C_out/groups, KH, KW)``. |
+| `cosine_embedding_loss` | `cosine_embedding_loss(x1: Tensor, x2: Tensor, y: Any, margin: float = 0.0, reduction: str = mean) -> Tensor` |  |
+| `cosine_similarity` | `cosine_similarity(a: Tensor, b: Tensor, dim: int = 1, eps: float = 1e-08) -> Tensor` |  |
+| `cross_entropy` | `cross_entropy(input: Tensor, target: Any, weight: Optional[Tensor] = None, ignore_index: int = -100, reduction: str = me...)` | Cross entropy between logits ``input`` (class axis 1) and class indices or probabilities. |
+| `dropout` | `dropout(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None) -> Tensor` | Inverted dropout: zero entries with probability ``p`` and rescale by ``1/(1-p)``. |
+| `dropout2d` | `dropout2d(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None) -> Tensor` | Drop whole channels of an ``(N, C, H, W)`` tensor. |
+| `elu` | `elu(x: Tensor, alpha: float = 1.0) -> Tensor` |  |
+| `embedding` | `embedding(ids: Any, weight: Tensor, padding_idx: Optional[int] = None) -> Tensor` |  |
+| `gaussian_nll_loss` | `gaussian_nll_loss(input: Tensor, target: Any, var: Tensor, eps: float = 1e-06, reduction: str = mean, full: bool = False) ->...)` |  |
+| `gelu` | `gelu(x: Tensor, approximate: str = none) -> Tensor` |  |
+| `global_avg_pool2d` | `global_avg_pool2d(x: Tensor) -> Tensor` | ``(N, C, H, W) -> (N, C)``. |
+| `glu` | `glu(x: Tensor, dim: int = -1) -> Tensor` |  |
+| `group_norm` | `group_norm(x: Tensor, num_groups: int, weight: Optional[Tensor] = None, bias: Optional[Tensor] = None, eps: float = 1...)` |  |
+| `hardsigmoid` | `hardsigmoid(x: Tensor) -> Tensor` |  |
+| `hardswish` | `hardswish(x: Tensor) -> Tensor` |  |
+| `hardtanh` | `hardtanh(x: Tensor, min_val: float = -1.0, max_val: float = 1.0) -> Tensor` |  |
+| `hinge_embedding_loss` | `hinge_embedding_loss(x: Tensor, y: Any, margin: float = 1.0, reduction: str = mean) -> Tensor` |  |
+| `huber_loss` | `huber_loss(input: Tensor, target: Any, reduction: str = mean, delta: float = 1.0) -> Tensor` |  |
+| `instance_norm` | `instance_norm(x: Tensor, weight: Optional[Tensor] = None, bias: Optional[Tensor] = None, eps: float = 1e-05) -> Tensor` |  |
+| `interpolate` | `interpolate(x: Tensor, size: Optional[IntOrPair] = None, scale_factor: Optional[Any] = None, mode: str = nearest, alig...)` | Resize ``(N, C, H, W)`` (or ``(N, C, L)``) tensors with nearest / bilinear sampling. |
+| `kl_div` | `kl_div(input: Tensor, target: Any, reduction: str = mean, log_target: bool = False) -> Tensor` | KL(target \|\| exp(input)) with ``input`` given as log-probabilities. |
+| `l1_loss` | `l1_loss(input: Tensor, target: Any, reduction: str = mean) -> Tensor` |  |
+| `layer_norm` | `layer_norm(x: Tensor, normalized_shape: Union[int, Sequence[int]], weight: Optional[Tensor] = None, bias: Optional[Te...)` |  |
+| `leaky_relu` | `leaky_relu(x: Tensor, negative_slope: float = 0.01) -> Tensor` |  |
+| `linear` | `linear(x: Tensor, weight: Tensor, bias: Optional[Tensor] = None) -> Tensor` |  |
+| `log_softmax` | `log_softmax(x: Tensor, dim: int = -1, axis: Optional[int] = None) -> Tensor` |  |
+| `logsigmoid` | `logsigmoid(x: Tensor) -> Tensor` |  |
+| `margin_ranking_loss` | `margin_ranking_loss(x1: Tensor, x2: Tensor, y: Any, margin: float = 0.0, reduction: str = mean) -> Tensor` |  |
+| `max_pool1d` | `max_pool1d(x: Tensor, kernel_size: int, stride: Optional[int] = None, padding: int = 0) -> Tensor` |  |
+| `max_pool2d` | `max_pool2d(x: Tensor, kernel_size: IntOrPair, stride: Optional[IntOrPair] = None, padding: IntOrPair = 0) -> Tensor` |  |
+| `mish` | `mish(x: Tensor) -> Tensor` |  |
+| `mse_loss` | `mse_loss(input: Tensor, target: Any, reduction: str = mean) -> Tensor` |  |
+| `nll_loss` | `nll_loss(log_probs: Tensor, target: Any, weight: Optional[Tensor] = None, ignore_index: int = -100, reduction: str ...)` | Negative log-likelihood; class axis is 1 (or last for 1-D/2-D inputs). |
+| `normalize` | `normalize(x: Tensor, p: float = 2.0, dim: int = 1, eps: float = 1e-12) -> Tensor` |  |
+| `one_hot` | `one_hot(x: Any, num_classes: int = -1, dtype: Any = None) -> Tensor` |  |
+| `pad` | `pad(x: Tensor, pad: Sequence[int], mode: str = constant, value: float = 0.0) -> Tensor` | PyTorch-style padding: ``pad=(left, right, top, bottom, ...)`` from the last dim. |
+| `pairwise_distance` | `pairwise_distance(a: Tensor, b: Tensor, p: float = 2.0, eps: float = 1e-06) -> Tensor` |  |
+| `pixel_shuffle` | `pixel_shuffle(x: Tensor, upscale_factor: int) -> Tensor` |  |
+| `poisson_nll_loss` | `poisson_nll_loss(input: Tensor, target: Any, log_input: bool = True, eps: float = 1e-08, reduction: str = mean) -> Tensor` |  |
+| `prelu` | `prelu(x: Tensor, weight: Tensor) -> Tensor` |  |
+| `relu` | `relu(x: Tensor) -> Tensor` |  |
+| `relu6` | `relu6(x: Tensor) -> Tensor` |  |
+| `rms_norm` | `rms_norm(x: Tensor, normalized_shape: Union[int, Sequence[int]], weight: Optional[Tensor] = None, eps: float = 1e-0...)` |  |
+| `scaled_dot_product_attention` | `scaled_dot_product_attention(q: Tensor, k: Tensor, v: Tensor, attn_mask: Optional[Tensor] = None, dropout_p: float = 0.0, is_causal: bo...)` | ``softmax(q @ k^T * scale + mask) @ v`` over the last two axes. |
+| `selu` | `selu(x: Tensor) -> Tensor` |  |
+| `sigmoid` | `sigmoid(x: Tensor) -> Tensor` |  |
+| `sigmoid_focal_loss` | `sigmoid_focal_loss(logits: Tensor, targets: Any, alpha: float = 0.25, gamma: float = 2.0, reduction: str = mean) -> Tensor` | Focal loss for dense binary classification (Lin et al., 2017). |
+| `silu` | `silu(x: Tensor) -> Tensor` |  |
+| `smooth_l1_loss` | `smooth_l1_loss(input: Tensor, target: Any, reduction: str = mean, beta: float = 1.0) -> Tensor` |  |
+| `softmax` | `softmax(x: Tensor, dim: int = -1, axis: Optional[int] = None) -> Tensor` |  |
+| `softmin` | `softmin(x: Tensor, dim: int = -1) -> Tensor` |  |
+| `softplus` | `softplus(x: Tensor, beta: float = 1.0, threshold: float = 20.0) -> Tensor` |  |
+| `softsign` | `softsign(x: Tensor) -> Tensor` |  |
+| `swish` | `swish(x: Tensor) -> Tensor` |  |
+| `tanh` | `tanh(x: Tensor) -> Tensor` |  |
+| `threshold` | `threshold(x: Tensor, threshold: float, value: float) -> Tensor` |  |
+| `triplet_margin_loss` | `triplet_margin_loss(anchor: Tensor, positive: Tensor, negative: Tensor, margin: float = 1.0, p: float = 2.0, reduction: str = ...)` |  |
+| `upsample` | `upsample(x: Tensor, size: Optional[IntOrPair] = None, scale_factor: Optional[Any] = None, mode: str = nearest, alig...)` | Resize ``(N, C, H, W)`` (or ``(N, C, L)``) tensors with nearest / bilinear sampling. |
+
+## axyvora.nn.init
+
+Parameter initialisation.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `calculate_gain` | `calculate_gain(nonlinearity: str, param: Optional[float] = None) -> float` |  |
+| `constant_` | `constant_(t: Tensor, value: float) -> Tensor` |  |
+| `eye_` | `eye_(t: Tensor) -> Tensor` |  |
+| `kaiming_normal_` | `kaiming_normal_(t: Tensor, a: float = 0.0, mode: str = fan_in, nonlinearity: str = leaky_relu) -> Tensor` |  |
+| `kaiming_uniform_` | `kaiming_uniform_(t: Tensor, a: float = 0.0, mode: str = fan_in, nonlinearity: str = leaky_relu) -> Tensor` |  |
+| `normal_` | `normal_(t: Tensor, mean: float = 0.0, std: float = 1.0) -> Tensor` |  |
+| `ones_` | `ones_(t: Tensor) -> Tensor` |  |
+| `orthogonal_` | `orthogonal_(t: Tensor, gain: float = 1.0) -> Tensor` |  |
+| `trunc_normal_` | `trunc_normal_(t: Tensor, mean: float = 0.0, std: float = 1.0, a: float = -2.0, b: float = 2.0) -> Tensor` | Normal(mean, std) truncated to ``[a, b]`` (absolute bounds, like PyTorch). |
+| `uniform_` | `uniform_(t: Tensor, a: float = 0.0, b: float = 1.0) -> Tensor` |  |
+| `xavier_normal_` | `xavier_normal_(t: Tensor, gain: float = 1.0) -> Tensor` |  |
+| `xavier_uniform_` | `xavier_uniform_(t: Tensor, gain: float = 1.0) -> Tensor` |  |
+| `zeros_` | `zeros_(t: Tensor) -> Tensor` |  |
+
+## axyvora.autograd
+
+Gradient computation and custom functions.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `backward` | `backward(tensors: TensorOrTensors, grad_tensors: Any = None, retain_graph: Optional[bool] = None, create_graph: boo...)` | Accumulate gradients of ``tensors`` into the ``.grad`` of graph leaves. |
+| `Context` | `Context(/, *args, **kwargs)` | Storage shared between ``forward`` and ``backward`` of one op call. |
+| `enable_grad` | `enable_grad() -> None` | Enable gradient recording inside a ``no_grad`` region. |
+| `Function` | `Function(/, *args, **kwargs)` | Base class for differentiable primitives (and user-defined custom ops). |
+| `grad` | `grad(outputs: TensorOrTensors, inputs: TensorOrTensors, grad_outputs: Any = None, retain_graph: Optional[bool] ...)` | Compute and return d(outputs)/d(inputs) without touching ``.grad``. |
+| `gradcheck` | `gradcheck(fn: Callable[..., Any], inputs: Sequence[Tensor], eps: float = 1e-06, atol: float = 1e-05, rtol: float = 0...)` | Compare autograd gradients of ``fn`` with central finite differences. |
+| `gradgradcheck` | `gradgradcheck(fn: Callable[..., Any], inputs: Sequence[Tensor], eps: float = 1e-06, atol: float = 1e-05, rtol: float = 0...)` | Check second derivatives by gradchecking the (projected) first gradients. |
+| `inference_mode` | `inference_mode() -> None` | Disable gradient recording (context manager or decorator). |
+| `is_grad_enabled` | `is_grad_enabled() -> bool` | Return ``True`` if operations are currently recorded for autograd. |
+| `no_grad` | `no_grad() -> None` | Disable gradient recording (context manager or decorator). |
+| `set_grad_enabled` | `set_grad_enabled(mode: bool) -> None` | Set gradient recording to ``mode`` (context manager or decorator). |
+
+## axyvora.func
+
+JAX-style function transforms.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `checkpoint` | `checkpoint(fn: Callable[..., Tensor], *args: Tensor) -> Tensor` | Gradient checkpointing: trade compute for memory. |
+| `functional_call` | `functional_call(module: Any, params: dict, args: Any = (), kwargs: Optional[dict] = None) -> Any` | Call ``module`` with its parameters/buffers temporarily replaced by ``params``. |
+| `grad` | `grad(fun: Callable[..., Any], argnums: ArgNums = 0, has_aux: bool = False, create_graph: Optional[bool] = None)...)` | Return a function computing the gradient of scalar-valued ``fun``. |
+| `hessian` | `hessian(fun: Callable[..., Any], argnums: ArgNums = 0) -> Callable[..., Any]` | Hessian of scalar ``fun``: shape ``in.shape + in.shape``. |
+| `jacfwd` | `jacfwd(fun: Callable[..., Any], argnums: ArgNums = 0) -> Callable[..., Any]` | Jacobian with the same layout as :func:`jacrev` (computed in reverse mode). |
+| `jacobian` | `jacobian(fun: Callable[..., Any], argnums: ArgNums = 0) -> Callable[..., Any]` | Jacobian via reverse mode: result shape ``out.shape + in.shape``. |
+| `jacrev` | `jacrev(fun: Callable[..., Any], argnums: ArgNums = 0) -> Callable[..., Any]` | Jacobian via reverse mode: result shape ``out.shape + in.shape``. |
+| `jvp` | `jvp(fun: Callable[..., Any], primals: Sequence[Any], tangents: Sequence[Any]) -> tuple[Any, Any]` | Forward-mode Jacobian-vector product ``(f(x), J(x) @ v)``. |
+| `stop_gradient` | `stop_gradient(x: Any) -> Tensor` | Identity whose output is cut from the autograd graph (``jax.lax.stop_gradient``). |
+| `value_and_grad` | `value_and_grad(fun: Callable[..., Any], argnums: ArgNums = 0, has_aux: bool = False, create_graph: Optional[bool] = None)...)` | Return ``f(*args) -> (value, grads)`` (or ``((value, aux), grads)`` with ``has_aux``). |
+| `vjp` | `vjp(fun: Callable[..., Any], *primals: Any, has_aux: bool = False) -> tuple` | Return ``(out, vjp_fn)`` (plus ``aux``) where ``vjp_fn(cotangent)`` gives one gradient per primal. |
+| `vmap` | `vmap(fun: Callable[..., Any], in_axes: Any = 0, out_axes: int = 0, method: str = auto) -> Callable[..., Any]` | Vectorising map: apply ``fun`` to slices along ``in_axes`` and stack the results. |
+
+## axyvora.jit
+
+Tracing compiler.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `CompiledFunction` | `CompiledFunction(fun: Callable[..., Any], static_argnums: Sequence[int] = (), max_cache_size: int = 64) -> None` | Callable produced by :func:`jit`. Caches one graph per input signature. |
+| `ConcretizationError` | `ConcretizationError(/, *args, **kwargs)` | A traced (input-dependent) value was converted to a concrete Python value. |
+| `Executor` | `Executor(graph: Graph) -> None` | Runs a :class:`Graph` on raw arrays with liveness-based buffer freeing. |
+| `Graph` | `Graph(nodes: list[Node], inputs: list[int], outputs: list[int], constants: dict[int, Any]) -> None` | A static dataflow graph of primitive ops over numbered values. |
+| `jit` | `jit(fun: Optional[Callable[..., Any]] = None, *, static_argnums: Union[int, Sequence[int]] = (), max_cache_siz...)` | Compile ``fun`` by tracing it into a graph of primitive ops. |
+| `Sym` | `Sym(terms: Iterable[tuple[int, Iterable[str]]]) -> None` | Integer expression ``sum(coef * prod(dims))`` over named dynamic dimensions. |
+| `trace` | `trace(fun: Callable[..., Any], *args: Any, **kwargs: Any) -> TraceResult` | Trace ``fun`` on example arguments into a :class:`Graph` (not yet optimised). |
+| `Tracer` | `Tracer() -> None` |  |
+| `TraceResult` | `TraceResult(/, *args, **kwargs)` | TraceResult(graph, out_def, statics, n_out, out_tensors, tracer) |
+| `TracingError` | `TracingError(/, *args, **kwargs)` | An operation that cannot be captured in a graph was used during tracing. |
+
+## axyvora.optim
+
+Optimizers.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Adadelta` | `Adadelta(params: Iterable[Any], lr: float = 1.0, rho: float = 0.9, eps: float = 1e-06, weight_decay: float = 0.0) -...)` | Base class: holds ``param_groups`` (lists of params + hyper-parameters) and per-parameter ``state``.  Sub-classes implement :meth:`_update`. |
+| `Adagrad` | `Adagrad(params: Iterable[Any], lr: float = 0.01, lr_decay: float = 0.0, weight_decay: float = 0.0, initial_accumul...)` | Base class: holds ``param_groups`` (lists of params + hyper-parameters) and per-parameter ``state``.  Sub-classes implement :meth:`_update`. |
+| `Adam` | `Adam(params: Iterable[Any], lr: float = 0.001, betas: tuple = (0.9, 0.999), eps: float = 1e-08, weight_decay: f...)` | Adam (Kingma & Ba, 2015) with optional AMSGrad and L2 weight decay. |
+| `Adamax` | `Adamax(params: Iterable[Any], lr: float = 0.002, betas: tuple = (0.9, 0.999), eps: float = 1e-08, weight_decay: f...)` | Base class: holds ``param_groups`` (lists of params + hyper-parameters) and per-parameter ``state``.  Sub-classes implement :meth:`_update`. |
+| `AdamW` | `AdamW(params: Iterable[Any], lr: float = 0.001, betas: tuple = (0.9, 0.999), eps: float = 1e-08, weight_decay: f...)` | Adam with decoupled weight decay (Loshchilov & Hutter, 2019). |
+| `LBFGS` | `LBFGS(params: Iterable[Any], lr: float = 1.0, max_iter: int = 20, max_eval: Optional[int] = None, tolerance_grad...)` | Limited-memory BFGS. Requires a ``closure`` that re-computes the loss:: |
+| `Lion` | `Lion(params: Iterable[Any], lr: float = 0.0001, betas: tuple = (0.9, 0.99), weight_decay: float = 0.0) -> None` | EvoLved Sign Momentum (Chen et al., 2023): memory-light, sign-based updates. |
+| `NAdam` | `NAdam(params: Iterable[Any], lr: float = 0.002, betas: tuple = (0.9, 0.999), eps: float = 1e-08, weight_decay: f...)` | Adam with Nesterov momentum and momentum decay (PyTorch's formulation). |
+| `Optimizer` | `Optimizer(params: ParamsT, defaults: dict) -> None` | Base class: holds ``param_groups`` (lists of params + hyper-parameters) and per-parameter ``state``.  Sub-classes implement :meth:`_update`. |
+| `RAdam` | `RAdam(params: Iterable[Any], lr: float = 0.001, betas: tuple = (0.9, 0.999), eps: float = 1e-08, weight_decay: f...)` | Rectified Adam (Liu et al., 2020). |
+| `RMSprop` | `RMSprop(params: Iterable[Any], lr: float = 0.01, alpha: float = 0.99, eps: float = 1e-08, weight_decay: float = 0....)` | Base class: holds ``param_groups`` (lists of params + hyper-parameters) and per-parameter ``state``.  Sub-classes implement :meth:`_update`. |
+| `SGD` | `SGD(params: Iterable[Any], lr: float = 0.001, momentum: float = 0.0, dampening: float = 0.0, weight_decay: flo...)` | Stochastic gradient descent with optional (Nesterov) momentum and weight decay. |
+
+## axyvora.optim.lr_scheduler
+
+Learning-rate schedulers.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `CosineAnnealingLR` | `CosineAnnealingLR(optimizer: Optimizer, T_max: int, eta_min: float = 0.0, last_epoch: int = -1) -> None` | Base class. ``step()`` advances ``last_epoch`` and writes ``group['lr']``. |
+| `ExponentialLR` | `ExponentialLR(optimizer: Optimizer, gamma: float, last_epoch: int = -1) -> None` | Base class. ``step()`` advances ``last_epoch`` and writes ``group['lr']``. |
+| `LambdaLR` | `LambdaLR(optimizer: Optimizer, lr_lambda: Union[Callable, Sequence[Callable]], last_epoch: int = -1) -> None` | Base class. ``step()`` advances ``last_epoch`` and writes ``group['lr']``. |
+| `LinearLR` | `LinearLR(optimizer: Optimizer, start_factor: float = 0.3333333333333333, end_factor: float = 1.0, total_iters: int ...)` | Base class. ``step()`` advances ``last_epoch`` and writes ``group['lr']``. |
+| `LRScheduler` | `LRScheduler(optimizer: Optimizer, last_epoch: int = -1) -> None` | Base class. ``step()`` advances ``last_epoch`` and writes ``group['lr']``. |
+| `MultiStepLR` | `MultiStepLR(optimizer: Optimizer, milestones: Sequence[int], gamma: float = 0.1, last_epoch: int = -1) -> None` | Base class. ``step()`` advances ``last_epoch`` and writes ``group['lr']``. |
+| `OneCycleLR` | `OneCycleLR(optimizer: Optimizer, max_lr: Union[float, Sequence[float]], total_steps: int, pct_start: float = 0.3, ann...)` | 1cycle policy (Smith & Topin, 2018); call ``step()`` every batch. |
+| `PolynomialLR` | `PolynomialLR(optimizer: Optimizer, total_iters: int = 5, power: float = 1.0, last_epoch: int = -1) -> None` | Base class. ``step()`` advances ``last_epoch`` and writes ``group['lr']``. |
+| `ReduceLROnPlateau` | `ReduceLROnPlateau(optimizer: Optimizer, mode: str = min, factor: float = 0.1, patience: int = 10, threshold: float = 0.0001,...)` | Reduce the LR by ``factor`` when ``metric`` stops improving for ``patience`` epochs. |
+| `StepLR` | `StepLR(optimizer: Optimizer, step_size: int, gamma: float = 0.1, last_epoch: int = -1) -> None` | Base class. ``step()`` advances ``last_epoch`` and writes ``group['lr']``. |
+| `WarmupCosineLR` | `WarmupCosineLR(optimizer: Optimizer, warmup_steps: int, total_steps: int, min_lr_ratio: float = 0.0, last_epoch: int = -1...)` | Linear warm-up for ``warmup_steps`` then cosine decay to ``min_lr_ratio * lr`` (the standard transformer / LLM schedule; call ``step()`` every batch). |
+
+## axyvora.optim.functional
+
+Optax-style functional optimizers.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `adam` | `adam(learning_rate: Schedule, b1: float = 0.9, b2: float = 0.999, eps: float = 1e-08, weight_decay: float = 0.0...)` | Adam; with ``weight_decay > 0`` this is AdamW (decoupled decay). |
+| `adamw` | `adamw(learning_rate: Schedule, b1: float = 0.9, b2: float = 0.999, eps: float = 1e-08, weight_decay: float = 0.0...)` |  |
+| `add_decayed_weights` | `add_decayed_weights(weight_decay: float) -> GradientTransformation` |  |
+| `apply_updates` | `apply_updates(params: Any, updates: Any) -> Any` | ``params + updates`` leaf-wise. |
+| `chain` | `chain(*transforms: GradientTransformation) -> GradientTransformation` |  |
+| `clip_by_global_norm` | `clip_by_global_norm(max_norm: float) -> GradientTransformation` |  |
+| `constant_schedule` | `constant_schedule(value: float) -> Callable[[Tensor], float]` |  |
+| `cosine_decay_schedule` | `cosine_decay_schedule(init_value: float, decay_steps: int, alpha: float = 0.0) -> Callable[[Tensor], Tensor]` |  |
+| `exponential_decay` | `exponential_decay(init_value: float, decay_rate: float, transition_steps: int) -> Callable[[Tensor], Tensor]` |  |
+| `global_norm` | `global_norm(tree: Any) -> Tensor` |  |
+| `GradientTransformation` | `GradientTransformation(/, *args, **kwargs)` | GradientTransformation(init, update) |
+| `lion` | `lion(learning_rate: Schedule, b1: float = 0.9, b2: float = 0.99, weight_decay: float = 0.0) -> GradientTransfor...)` |  |
+| `rmsprop` | `rmsprop(learning_rate: Schedule, decay: float = 0.9, eps: float = 1e-08) -> GradientTransformation` |  |
+| `scale` | `scale(step_size: float) -> GradientTransformation` |  |
+| `scale_by_schedule` | `scale_by_schedule(schedule: Callable[[Tensor], Any]) -> GradientTransformation` |  |
+| `sgd` | `sgd(learning_rate: Schedule, momentum: float = 0.0, nesterov: bool = False) -> GradientTransformation` |  |
+| `warmup_cosine_decay_schedule` | `warmup_cosine_decay_schedule(init_value: float, peak_value: float, warmup_steps: int, decay_steps: int, end_value: float = 0.0) -> Call...)` |  |
+
+## axyvora.data
+
+Datasets, loaders, tokenizers.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `BatchSampler` | `BatchSampler(sampler: Iterable[int], batch_size: int, drop_last: bool) -> None` |  |
+| `BPETokenizer` | `BPETokenizer(merges: Sequence[Sequence[int]] = (), special_tokens: Sequence[str] = ()) -> None` | Byte-level byte-pair encoding: lossless on any UTF-8 text, no unknown tokens. |
+| `CharTokenizer` | `CharTokenizer(chars: Iterable[str], special_tokens: Sequence[str] = (<pad>, <unk>)) -> None` | One id per character. ``unk`` characters map to ``<unk>`` (if present). |
+| `ConcatDataset` | `ConcatDataset(datasets: Iterable[Dataset]) -> None` | Map-style dataset: implement ``__getitem__`` and ``__len__``. |
+| `DataLoader` | `DataLoader(dataset: Any, batch_size: Optional[int] = 1, shuffle: bool = False, sampler: Optional[Sampler] = None, bat...)` | Iterate over a dataset in (shuffled) mini-batches. |
+| `Dataset` | `Dataset(/, *args, **kwargs)` | Map-style dataset: implement ``__getitem__`` and ``__len__``. |
+| `default_collate` | `default_collate(batch: Any) -> Any` | Stack a list of samples into batched tensors (recursing into tuples/dicts). |
+| `get_worker_info` | `get_worker_info() -> Optional[WorkerInfo]` | Information about the current data-loading worker process (``None`` in the main process). |
+| `IterableDataset` | `IterableDataset(/, *args, **kwargs)` | Stream-style dataset: implement ``__iter__``. |
+| `load_tokenizer` | `load_tokenizer(path: str) -> Any` | Load a tokenizer saved with ``.save(path)``. |
+| `pad_sequences` | `pad_sequences(sequences: Sequence[Sequence[int]], max_len: Optional[int] = None, value: int = 0, padding: str = post, tr...)` | Pad / truncate variable-length id lists into a ``(N, max_len)`` array. |
+| `random_split` | `random_split(dataset: Dataset, lengths: Sequence[Union[int, float]], seed: Optional[int] = None) -> list[Subset]` | Split into non-overlapping subsets; ``lengths`` may be counts or fractions. |
+| `RandomSampler` | `RandomSampler(data_source: Any, replacement: bool = False, num_samples: Optional[int] = None, seed: Optional[int] = None...)` |  |
+| `Sampler` | `Sampler(/, *args, **kwargs)` |  |
+| `SequentialSampler` | `SequentialSampler(data_source: Any) -> None` |  |
+| `ShardedDataset` | `ShardedDataset(shards: Union[str, Sequence[str]], reader: Optional[Callable[[str], Iterator[Any]]] = None, shuffle_shards...)` | Stream samples from shard files (see module docstring). |
+| `StreamingDataset` | `StreamingDataset(source: Callable[[], Iterable[Any]], transform: Optional[Callable] = None, shuffle_buffer: int = 0, seed: ...)` | A re-iterable stream with worker/rank splitting, shuffle buffer and transform. |
+| `Subset` | `Subset(dataset: Dataset, indices: Sequence[int]) -> None` | Map-style dataset: implement ``__getitem__`` and ``__len__``. |
+| `SubsetRandomSampler` | `SubsetRandomSampler(indices: Sequence[int]) -> None` |  |
+| `TensorDataset` | `TensorDataset(*arrays: Any) -> None` | Dataset wrapping arrays/tensors that share their first dimension. |
+| `WeightedRandomSampler` | `WeightedRandomSampler(weights: Sequence[float], num_samples: int, replacement: bool = True) -> None` | Sample indices with probability proportional to ``weights`` (class balancing). |
+| `WordTokenizer` | `WordTokenizer(vocab: Sequence[str], lower: bool = True) -> None` | Regex word tokenizer with a frequency-limited vocabulary. |
+| `WorkerError` | `WorkerError(/, *args, **kwargs)` | An exception raised inside a worker, re-raised in the main process with the worker's traceback. |
+| `write_shards` | `write_shards(data: Union[Sequence[np.ndarray], Sequence[dict], np.ndarray], directory: str, samples_per_shard: int, pre...)` | Write ``data`` as shards; returns the file paths. |
+
+## axyvora.train
+
+Trainer and callbacks.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Callback` | `Callback(/, *args, **kwargs)` | Override any hook. ``trainer.stop_training = True`` ends training early. |
+| `CSVLogger` | `CSVLogger(filename: str, append: bool = False) -> None` | Override any hook. ``trainer.stop_training = True`` ends training early. |
+| `EarlyStopping` | `EarlyStopping(monitor: str = val_loss, patience: int = 5, mode: str = auto, min_delta: float = 0.0, restore_best_weights...)` | Override any hook. ``trainer.stop_training = True`` ends training early. |
+| `History` | `History() -> None` | Override any hook. ``trainer.stop_training = True`` ends training early. |
+| `LambdaCallback` | `LambdaCallback(on_epoch_end: Optional[Callable] = None, on_batch_end: Optional[Callable] = None) -> None` | Override any hook. ``trainer.stop_training = True`` ends training early. |
+| `ModelCheckpoint` | `ModelCheckpoint(filepath: str, monitor: str = val_loss, mode: str = auto, save_best_only: bool = True, save_optimizer: boo...)` | Save the model (optionally with optimizer state) when ``monitor`` improves. |
+| `TerminateOnNaN` | `TerminateOnNaN(/, *args, **kwargs)` | Override any hook. ``trainer.stop_training = True`` ends training early. |
+| `Trainer` | `Trainer(model: Any, optimizer: Any = None, loss_fn: Optional[Callable] = None, metrics: Optional[Union[Sequence[st...)` | A batteries-included supervised training loop. |
+
+## axyvora.deploy
+
+Export to .axm and the inference runtime.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `export` | `export(model: Any, example_inputs: Any, path: Optional[str] = None, *, input_names: Optional[Sequence[str]] = Non...)` | Trace ``model`` (a Module or function) into a portable :class:`ExportedProgram`. |
+| `ExportedProgram` | `ExportedProgram(graph: Graph, weights: dict[str, np.ndarray], const_names: dict[int, str], inputs: list[TensorSpec], outpu...)` | A self-contained, serialisable inference graph with its weights. |
+| `ExportError` | `ExportError(/, *args, **kwargs)` | Unspecified run-time error. |
+| `InferenceSession` | `InferenceSession(source: Union[str, bytes, ExportedProgram], precompute: bool = True, optimize: bool = False, passes: Optio...)` | Run an exported model: ``InferenceSession("model.axm").run(x)``. |
+| `load_model` | `load_model(path: Union[str, bytes], precompute: bool = True, optimize: bool = False, **onnx_options: Any) -> Inferenc...)` | Load a model file for inference. |
+| `TensorSpec` | `TensorSpec(name: str, dtype: Any, shape: Sequence[Union[int, str]]) -> None` | Name, dtype and shape (ints, or strings naming dynamic dimensions) of a graph input/output. |
+
+## axyvora.onnx
+
+ONNX export and import.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `export` | `export(model: Any, example_inputs: Any = None, path: Optional[str] = None, *, input_names: Optional[Sequence[str]...)` | Export a model to ONNX and return the serialised ``ModelProto``. |
+| `IR_VERSION` | `IR_VERSION` | constant: `8` |
+| `load` | `load(source: Union[str, bytes, os.PathLike]) -> OnnxModel` | Import an ONNX model (path or bytes) as a differentiable :class:`OnnxModel` module. |
+| `load_program` | `load_program(source: Union[str, bytes, os.PathLike], dim_sizes: Optional[dict[str, int]] = None) -> Any` | Import an ONNX model as an :class:`~axyvora.deploy.ExportedProgram` (e.g. to save it as ``.axm``). |
+| `load_session` | `load_session(source: Union[str, bytes, os.PathLike], dim_sizes: Optional[dict[str, int]] = None, precompute: bool = Tru...)` | Import an ONNX model as an :class:`~axyvora.deploy.InferenceSession` (see :func:`load_program`). |
+| `OnnxExportError` | `OnnxExportError(/, *args, **kwargs)` | The graph contains something that cannot be expressed in ONNX. |
+| `OnnxImportError` | `OnnxImportError(/, *args, **kwargs)` | The ONNX model uses an operator or feature Axyvora cannot import. |
+| `OnnxModel` | `OnnxModel(model: dict, base_dir: str = ) -> None` | An ONNX graph evaluated with Axyvora primitives (differentiable, trainable). |
+| `OPSET` | `OPSET` | constant: `17` |
+| `register_op` | `register_op(op_name: str) -> Callable[[Translator], Translator]` | Register an ONNX lowering for an Axyvora op (including user-defined ``Function`` subclasses). |
+| `supported_onnx_ops` | `supported_onnx_ops() -> list[str]` | ONNX operator types (default domain) that :func:`load` can import. |
+| `supported_ops` | `supported_ops() -> list[str]` | Names of the Axyvora ops the ONNX exporter can translate. |
+| `to_model_proto` | `to_model_proto(prog: Any, *, doc_string: str = , opset: int = 17, value_info: bool = True) -> dict` | Lower an :class:`~axyvora.deploy.ExportedProgram` to an ONNX ``ModelProto`` dict. |
+
+## axyvora.llm
+
+LLM inference: models, KV-cache, generation, Hugging Face checkpoints.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `apply_repetition_penalty` | `apply_repetition_penalty(logits: np.ndarray, sequences: np.ndarray, penalty: float) -> np.ndarray` |  |
+| `apply_top_k` | `apply_top_k(logits: np.ndarray, k: int) -> np.ndarray` |  |
+| `apply_top_p` | `apply_top_p(logits: np.ndarray, p: float) -> np.ndarray` |  |
+| `axyvora_to_hf` | `axyvora_to_hf(state: dict[str, np.ndarray], config: LLMConfig) -> dict[str, np.ndarray]` | Inverse of :func:`hf_to_axyvora` (writes names Hugging Face ``transformers`` can load). |
+| `ByteLevelBPETokenizer` | `ByteLevelBPETokenizer(vocab: dict[str, int], merges: Sequence[Union[str, Sequence[str]]], added_tokens: Optional[dict[str, int]]...)` | Encode/decode text exactly like Hugging Face's GPT-2 byte-level BPE tokenizers. |
+| `CausalLM` | `CausalLM(config: LLMConfig) -> None` | A decoder-only language model (GPT-2 or LLaMA family, see :class:`LLMConfig`). |
+| `DecoderBlock` | `DecoderBlock(config: LLMConfig) -> None` | Base class for all neural-network modules. |
+| `from_pretrained` | `from_pretrained(path: Union[str, os.PathLike], dtype: Any = <class numpy.float32>, config: Optional[LLMConfig] = None) -> ...)` | Load a Hugging Face checkpoint directory into a :class:`CausalLM` (in eval mode). |
+| `generate` | `generate(model: CausalLM, input_ids: Any, config: Optional[GenerationConfig] = None, attention_mask: Any = None, **...)` | Prompt + generated tokens, ``(batch, seq + new)`` (``(seq + new,)`` for a 1-D prompt). |
+| `GenerationConfig` | `GenerationConfig(max_new_tokens: int = 32, do_sample: bool = False, temperature: float = 1.0, top_k: Optional[int] = None, ...)` | GenerationConfig(max_new_tokens: 'int' = 32, do_sample: 'bool' = False, temperature: 'float' = 1.0, top_k: 'Optional[int]' = None, top_p: 'Optional[float]' = None, repetition_penalty: 'float' = 1.0, eos_token_id: 'Optional[Union[int, Sequence[int]]]' = None, pad_token_id: 'int' = 0, seed: 'Optional[int]' = None, cache_dtype: 'Any' = None) |
+| `hf_to_axyvora` | `hf_to_axyvora(state: dict[str, np.ndarray], config: LLMConfig) -> dict[str, np.ndarray]` | Rename / reshape Hugging Face tensors to :class:`CausalLM` parameter names. |
+| `KVCache` | `KVCache(config: LLMConfig, batch_size: int, capacity: int, dtype: Any = <class numpy.float32>) -> None` | Pre-allocated key/value buffers for incremental decoding. |
+| `LLMConfig` | `LLMConfig(arch: str = llama, vocab_size: int = 32000, hidden_size: int = 512, num_layers: int = 8, num_heads: int = ...)` | LLMConfig(arch: 'str' = 'llama', vocab_size: 'int' = 32000, hidden_size: 'int' = 512, num_layers: 'int' = 8, num_heads: 'int' = 8, num_kv_heads: 'Optional[int]' = None, head_dim: 'Optional[int]' = None, intermediate_size: 'Optional[int]' = None, max_position_embeddings: 'int' = 2048, norm_eps: 'float' = 1e-05, activation: 'str' = 'silu', rope_theta: 'float' = 10000.0, rope_scaling: 'Optional[dict]' = None, tie_word_embeddings: 'bool' = False, attention_bias: 'bool' = False, qkv_bias: 'bool' = False, mlp_bias: 'bool' = False, bos_token_id: 'Optional[int]' = None, eos_token_id: 'Optional[Union[int, list]]' = None, pad_token_id: 'Optional[int]' = None, model_type: 'str' = '', extra: 'dict' = <factory>) |
+| `load_hf_state_dict` | `load_hf_state_dict(path: Union[str, os.PathLike]) -> dict[str, np.ndarray]` | All tensors of a checkpoint directory (single file or sharded). |
+| `sample_next` | `sample_next(logits: np.ndarray, sequences: np.ndarray, cfg: GenerationConfig, rng: np.random.Generator) -> np.ndarray` | Next token ids (``(batch,)``) from the last-position ``logits`` (``(batch, vocab)``). |
+| `save_pretrained` | `save_pretrained(model: CausalLM, path: Union[str, os.PathLike]) -> None` | Write ``config.json`` + ``model.safetensors`` with Hugging Face names. |
+| `SelfAttention` | `SelfAttention(config: LLMConfig) -> None` | Base class for all neural-network modules. |
+| `stream_generate` | `stream_generate(model: CausalLM, input_ids: Any, config: Optional[GenerationConfig] = None, attention_mask: Any = None, **...)` | Yield the next token of every sequence (``(batch,)`` int64) as soon as it is decided. |
+| `stream_text` | `stream_text(model: CausalLM, tokenizer: Any, prompt: str, config: Optional[GenerationConfig] = None, **kwargs: Any) ->...)` | Yield decoded text increments for a single prompt (handles multi-byte characters split across tokens). |
+
+## axyvora.finetune
+
+LoRA adapters, freezing, pretrained loading.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `add_adapter` | `add_adapter(model: Module, adapter_name: str, **kwargs: Any) -> Module` | Alias of :func:`apply_lora` for adding a further named adapter. |
+| `apply_lora` | `apply_lora(model: Module, targets: Union[str, Sequence[str]] = (q_proj, v_proj), r: int = 8, alpha: float = 16.0, dro...)` | Add a LoRA adapter to every ``Linear`` whose qualified name matches ``targets`` (in place). |
+| `count_parameters` | `count_parameters(model: Module, trainable_only: bool = False) -> int` |  |
+| `delete_adapter` | `delete_adapter(model: Module, adapter_name: str) -> None` |  |
+| `disable_adapters` | `disable_adapters(model: Module) -> Iterator[None]` | Temporarily run the base model (e.g. for a reference / KL term). |
+| `freeze` | `freeze(model: Module, patterns: Patterns = None) -> int` | Stop gradients for parameters whose name matches any regex in ``patterns`` (all if None). |
+| `load_adapter` | `load_adapter(model: Module, path: Union[str, os.PathLike], adapter_name: str = default, activate: bool = True) -> Module` | Attach an adapter saved with :func:`save_adapter` to (a fresh copy of) its base model. |
+| `load_pretrained` | `load_pretrained(model: Module, source: Union[str, dict], strict: bool = True, rename: Optional[Callable[[str], Optional[st...)` | Load weights from a ``.safetensors`` / ``ax.save`` checkpoint or a dict into ``model``. |
+| `lora_modules` | `lora_modules(model: Module) -> Iterator[tuple[str, LoRALinear]]` |  |
+| `lora_state_dict` | `lora_state_dict(model: Module, adapter_name: str = default) -> dict[str, np.ndarray]` | Adapter weights only, keyed by the base module's qualified name. |
+| `LoRAConfig` | `LoRAConfig(r: int = 8, alpha: float = 16.0, dropout: float = 0.0, targets: Union[str, Sequence[str]] = (q_proj, v_pro...)` | Hyper-parameters of one adapter (JSON-serialisable). |
+| `LoRALinear` | `LoRALinear(base: Linear, cfg: Optional[LoRAConfig] = None, adapter_name: str = default) -> None` | A frozen ``Linear`` plus any number of named low-rank adapters (one active at a time). |
+| `mark_only_lora_trainable` | `mark_only_lora_trainable(model: Module) -> None` |  |
+| `merge_and_unload` | `merge_and_unload(model: Module) -> Module` | Merge the active adapters and replace every ``LoRALinear`` by its plain ``Linear`` (in place). |
+| `merge_lora` | `merge_lora(model: Module) -> None` |  |
+| `save_adapter` | `save_adapter(model: Module, path: Union[str, os.PathLike], adapter_name: str = default) -> None` | Write ``adapter_config.json`` + ``adapter_model.safetensors`` to directory ``path``. |
+| `set_adapter` | `set_adapter(model: Module, adapter_name: Optional[str]) -> None` | Activate ``adapter_name`` in every LoRA layer (``None`` = base model only). |
+| `trainable_parameters` | `trainable_parameters(model: Module) -> list` |  |
+| `unfreeze` | `unfreeze(model: Module, patterns: Patterns = None) -> int` |  |
+| `unmerge_lora` | `unmerge_lora(model: Module) -> None` |  |
+
+## axyvora.amp
+
+Mixed-precision training.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `cast_model` | `cast_model(model: Any, dtype: Any = <class numpy.float16>) -> Any` | Cast every floating-point parameter and buffer of ``model`` to ``dtype`` (in place). |
+| `GradScaler` | `GradScaler(init_scale: float = 65536.0, growth_factor: float = 2.0, backoff_factor: float = 0.5, growth_interval: int...)` | Dynamic loss scaling (see module docstring). |
+| `MixedPrecisionOptimizer` | `MixedPrecisionOptimizer(model: Any, optimizer_cls: Callable[..., Any], dtype: Any = <class numpy.float16>, scaler: Optional[GradSc...)` | Train ``model`` in ``float16`` with ``float32`` master weights and loss scaling. |
+
+## axyvora.compiler
+
+Graph compiler, fused kernels, profiling.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `compile` | `compile(model: Any, *, passes: Sequence[str] = (cse, fold_affine, fuse_normalization, fuse_attention, fuse_element...)` | Compile ``model`` (an ``nn.Module`` in eval mode, or a function of tensors) for fast inference. |
+| `CompiledModel` | `CompiledModel(model: Any, passes: Sequence[str], dynamic_batch: bool, max_cache_size: int) -> None` | A model traced to an optimised graph per input signature (inference only, no autograd). |
+| `DEFAULT_PASSES` | `DEFAULT_PASSES` |  |
+| `eliminate_common_subexpressions` | `eliminate_common_subexpressions(g: Graph) -> Graph` |  |
+| `ExecutionProfile` | `ExecutionProfile(graph: Graph, seconds: list[float], runs: int) -> None` | Per-op execution time of a graph, aggregated over ``runs`` executions. |
+| `fold_affine_into_linear` | `fold_affine_into_linear(g: Graph) -> Graph` |  |
+| `fuse_attention` | `fuse_attention(g: Graph) -> Graph` |  |
+| `fuse_elementwise` | `fuse_elementwise(g: Graph, min_ops: int = 2) -> Graph` |  |
+| `fuse_normalization` | `fuse_normalization(g: Graph) -> Graph` |  |
+| `FusedElementwise` | `FusedElementwise(/, *args, **kwargs)` | A chain of element-wise ops executed with one reused output buffer. |
+| `FusedLayerNorm` | `FusedLayerNorm(/, *args, **kwargs)` | ``(x - mean) / sqrt(var + eps) [* gamma] [+ beta]`` over ``axis``. |
+| `FusedRMSNorm` | `FusedRMSNorm(/, *args, **kwargs)` | ``x / sqrt(mean(x^2) + eps) [* weight]`` over ``axis``. |
+| `optimize_graph` | `optimize_graph(g: Graph, passes: Any = (cse, fold_affine, fuse_normalization, fuse_attention, fuse_elementwise)) -> tuple...)` | Run ``passes`` (names from :data:`PASSES`) then dead-code elimination; returns (graph, report). |
+| `optimize_program` | `optimize_program(prog: Any, passes: Sequence[str] = (cse, fold_affine, fuse_normalization, fuse_attention, fuse_elementwise...)` | Optimise an :class:`~axyvora.deploy.ExportedProgram`'s graph in place; returns the pass report. |
+| `PASSES` | `PASSES` |  |
+
+## axyvora.gpu
+
+CUDA device and memory management.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `device_count` | `device_count() -> int` |  |
+| `empty_cache` | `empty_cache() -> None` | Return cached, unused blocks of the device and pinned-memory pools to the driver. |
+| `get_device_name` | `get_device_name(index: int = 0) -> str` |  |
+| `get_device_properties` | `get_device_properties(index: int = 0) -> dict` | Name, compute capability, total memory and multiprocessor count of a device. |
+| `GPUUnavailableError` | `GPUUnavailableError(/, *args, **kwargs)` | Raised by GPU functions when no CUDA device / CuPy installation is present. |
+| `is_available` | `is_available() -> bool` |  |
+| `max_memory_allocated` | `max_memory_allocated() -> int` | Peak of :func:`memory_allocated` observed since the last reset (sampled when queried). |
+| `memory_allocated` | `memory_allocated() -> int` | Bytes currently held by live arrays in CuPy's default memory pool. |
+| `memory_reserved` | `memory_reserved() -> int` | Bytes held by the memory pool (live arrays + cached free blocks). |
+| `memory_summary` | `memory_summary() -> str` |  |
+| `reset_peak_memory_stats` | `reset_peak_memory_stats() -> None` |  |
+| `set_memory_limit` | `set_memory_limit(nbytes: Optional[int] = None, fraction: Optional[float] = None) -> None` | Cap the memory pool (bytes, or a fraction of device memory); allocations beyond it raise OutOfMemory. |
+| `synchronize` | `synchronize(index: Optional[int] = None) -> None` | Wait for all kernels on the device (all devices' current stream when ``index`` is None). |
+| `time_kernel` | `time_kernel(fn: Callable[[], Any], warmup: int = 3, iters: int = 20) -> float` | Median milliseconds of ``fn`` on the GPU, measured with CUDA events (excludes host overhead). |
+
+## axyvora.distributions
+
+Probability distributions and KL divergence.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Bernoulli` | `Bernoulli(probs: Any = None, logits: Any = None, validate_args: bool = True) -> None` | Parameterised by ``probs`` or (numerically safer) ``logits``. |
+| `Categorical` | `Categorical(probs: Any = None, logits: Any = None, validate_args: bool = True) -> None` | Over ``K`` classes (last axis of ``probs`` / ``logits``); samples are int64 class indices. |
+| `Distribution` | `Distribution(batch_shape: Sequence[int] = (), event_shape: Sequence[int] = (), validate_args: bool = True) -> None` |  |
+| `Exponential` | `Exponential(rate: Any, validate_args: bool = True) -> None` |  |
+| `Independent` | `Independent(base: Distribution, reinterpreted_batch_ndims: int = 1) -> None` | Treat the last ``reinterpreted_batch_ndims`` batch dimensions of ``base`` as event dimensions. |
+| `kl_divergence` | `kl_divergence(p: Distribution, q: Distribution) -> Tensor` | ``KL(p \|\| q)``, analytic for the registered pairs (differentiable). |
+| `Laplace` | `Laplace(loc: Any, scale: Any, validate_args: bool = True) -> None` |  |
+| `LogNormal` | `LogNormal(loc: Any, scale: Any, validate_args: bool = True) -> None` | ``exp(X)`` with ``X ~ Normal(loc, scale)``. |
+| `MultivariateNormal` | `MultivariateNormal(loc: Any, covariance_matrix: Any = None, scale_tril: Any = None, validate_args: bool = True) -> None` | ``N(loc, Σ)`` with ``Σ`` given as ``covariance_matrix`` or its Cholesky factor ``scale_tril``. |
+| `Normal` | `Normal(loc: Any, scale: Any, validate_args: bool = True) -> None` |  |
+| `register_kl` | `register_kl(p_type: type, q_type: type) -> Callable` | Decorator registering ``KL(p \|\| q)`` for a pair of distribution classes. |
+| `Uniform` | `Uniform(low: Any, high: Any, validate_args: bool = True) -> None` |  |
+
+## axyvora.ode
+
+Differentiable ODE solvers.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `METHODS` | `METHODS` |  |
+| `odeint` | `odeint(func: Callable[..., Any], y0: Any, t: Any, method: str = dopri5, rtol: float = 1e-06, atol: float = 1e-08,...)` | Solve ``dy/dt = func(t, y, *args)``; returns ``y`` at every time in ``t`` (differentiable). |
+| `odeint_adjoint` | `odeint_adjoint(func: Callable[[float, Tensor], Tensor], y0: Any, t: Any, params: Sequence[Tensor] = (), method: str = dop...)` | Like :func:`odeint`, with gradients for ``y0`` and ``params`` from the adjoint ODE. |
+
+## axyvora.explain
+
+Attributions and adversarial robustness.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `attribution_heatmap` | `attribution_heatmap(attr: Any, image: Any = None, alpha: float = 0.6) -> np.ndarray` | RGB ``uint8`` heatmap ``(H, W, 3)`` of a 2-D attribution (optionally blended over a grey/RGB image). |
+| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10a3bdd00>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
+| `input_x_gradient` | `input_x_gradient(model: Model, x: Any, target: Any = None) -> Tensor` |  |
+| `integrated_gradients` | `integrated_gradients(model: Model, x: Any, target: Any = None, baseline: Any = None, steps: int = 50, batch_size: int = 512, re...)` | Integrated gradients with the trapezoidal rule over ``steps`` intervals. |
+| `pgd` | `pgd(model: Model, x: Any, y: Any, eps: float, alpha: Optional[float] = None, steps: int = 10, norm: str = linf...)` | Projected gradient descent attack within an ``eps`` ball (``norm="linf"`` or ``"l2"``). |
+| `robustness_curve` | `robustness_curve(model: Model, x: Any, y: Any, eps_values: Sequence[float], attack: str = pgd, batch_size: int = 256, **att...)` | Accuracy on ``(x, y)`` under ``attack`` (``"fgsm"`` or ``"pgd"``) for every budget in ``eps_values``. |
+| `saliency` | `saliency(model: Model, x: Any, target: Any = None, abs: bool = True, reduce_channels: bool = False) -> Tensor` | Gradient of the target score w.r.t. the input (absolute value by default). |
+| `smoothgrad` | `smoothgrad(model: Model, x: Any, target: Any = None, samples: int = 25, noise: float = 0.15, seed: Optional[int] = No...)` | Average gradient over ``samples`` copies of ``x`` with Gaussian noise of std ``noise * (max - min)``. |
+
+## axyvora.privacy
+
+Differentially private training and accounting.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `clip_per_sample` | `clip_per_sample(grads: dict[str, Tensor], max_norm: float) -> tuple[dict[str, Tensor], np.ndarray]` | Scale every example's gradient (over all parameters) to L2 norm <= ``max_norm``; returns (clipped, norms). |
+| `compute_rdp` | `compute_rdp(sample_rate: float, noise_multiplier: float, steps: int, orders: Sequence[float] = [1.1, 1.2, 1.3, 1.4, 1....)` | RDP at each order of ``steps`` compositions of the sampled Gaussian mechanism. |
+| `DEFAULT_ORDERS` | `DEFAULT_ORDERS` |  |
+| `DPOptimizer` | `DPOptimizer(model: Any, optimizer: Any, noise_multiplier: float, max_grad_norm: float, sample_rate: float, num_samples...)` | DP-SGD wrapper around any Axyvora optimizer (see module docstring). |
+| `get_noise_multiplier` | `get_noise_multiplier(target_epsilon: float, delta: float, sample_rate: float, steps: int, orders: Sequence[float] = [1.1, 1.2, ...)` | Smallest noise multiplier reaching ``target_epsilon`` after ``steps`` steps (bisection). |
+| `per_sample_gradients` | `per_sample_gradients(model: Any, loss_fn: Callable, x: Any, y: Any) -> dict[str, Tensor]` | ``{parameter name: (batch, *shape)}`` gradients of ``loss_fn(model(x_i), y_i)`` for every example. |
+| `PoissonSampler` | `PoissonSampler(num_samples: int, sample_rate: float, steps: Optional[int] = None, seed: Optional[int] = None) -> None` | Batch sampler: each step includes every example independently with probability ``sample_rate``. |
+| `rdp_to_epsilon` | `rdp_to_epsilon(rdp: Sequence[float], delta: float, orders: Sequence[float] = [1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9...)` | ``(epsilon, best order)`` for ``delta`` (Balle et al., 2020 conversion). |
+| `RDPAccountant` | `RDPAccountant(orders: Sequence[float] = [1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6,...)` | Accumulates the privacy loss of DP-SGD steps (possibly with changing noise / sample rate). |
+
+## axyvora.distributed
+
+Multi-process data-parallel training.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `all_gather` | `all_gather(x: Any) -> list[np.ndarray]` | ``[x from rank 0, x from rank 1, ...]`` on every rank (shapes may differ). |
+| `all_reduce` | `all_reduce(x: Any, op: str = sum) -> Any` | Element-wise reduction of ``x`` over all ranks (ring algorithm); returns the result on every rank. |
+| `barrier` | `barrier() -> None` |  |
+| `broadcast` | `broadcast(x: Any, src: int = 0) -> Any` | Copy ``x`` from rank ``src`` to every rank (passed around the ring). |
+| `destroy_process_group` | `destroy_process_group() -> None` |  |
+| `DistributedDataParallel` | `DistributedDataParallel(model: Any, broadcast_parameters: bool = True) -> None` | Data parallelism: same model on every rank, gradients averaged across ranks. |
+| `DistributedError` | `DistributedError(/, *args, **kwargs)` | Communication failure (peer exited, timeout, protocol error). |
+| `DistributedSampler` | `DistributedSampler(num_samples: int, rank: Optional[int] = None, world_size: Optional[int] = None, shuffle: bool = True, seed...)` | Indices of this rank's shard: every rank gets the same number of samples (padded by repetition unless ``drop_last``), reshuffled per epoch with a seed shared by all ranks (:meth:`set_epoch`). |
+| `get_rank` | `get_rank() -> int` |  |
+| `get_world_size` | `get_world_size() -> int` |  |
+| `init_process_group` | `init_process_group(rank: Optional[int] = None, world_size: Optional[int] = None, master_addr: Optional[str] = None, master_po...)` | Join the process group (arguments default to ``AXYVORA_RANK``, ``AXYVORA_WORLD_SIZE``, ``MASTER_ADDR`` and ``MASTER_PORT``). |
+| `is_initialized` | `is_initialized() -> bool` |  |
+| `launch` | `launch(fn: Callable, nprocs: int, args: Sequence[Any] = (), timeout: float = 120.0, max_restarts: int = 0, start_...)` | Run ``fn(*args)`` in ``nprocs`` processes forming a process group; return every rank's result. |
+| `save_on_rank0` | `save_on_rank0(path: str, state: Any) -> None` | Checkpoint from rank 0 only, then wait until it is written (all ranks call this). |
+
+## axyvora.recommender
+
+Sparse embeddings, feature columns, recommender models, ranking metrics.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `average_precision_at_k` | `average_precision_at_k(recommended: Sequence, relevant: Iterable, k: int) -> float` |  |
+| `BucketizedColumn` | `BucketizedColumn(name: str, boundaries: Optional[Sequence[float]] = None, num_buckets: int = 10, embedding_dim: Optional[in...)` | Numeric value -> bucket id. ``boundaries`` explicit, or ``num_buckets`` quantiles fitted on data. |
+| `CategoricalColumn` | `CategoricalColumn(name: str, num_oov: int = 1, min_count: int = 1, embedding_dim: Optional[int] = None) -> None` | Vocabulary from training data (values seen ``min_count`` times); unseen values go to ``num_oov`` hashed out-of-vocabulary buckets. Output: int64 ids in ``[0, cardinality)``. |
+| `CrossedColumn` | `CrossedColumn(names: Sequence[str], num_buckets: int, embedding_dim: Optional[int] = None) -> None` | Hashed feature cross of several columns (e.g. ``country x device``). |
+| `dense_parameters` | `dense_parameters(model: Module) -> list[Parameter]` | Parameters that are not sparse embedding tables (for the dense optimizer). |
+| `DenseFeatures` | `DenseFeatures(space: FeatureSpace, default_dim: int = 8) -> None` | Concatenate numeric features and one (sparse) embedding per categorical column. |
+| `EmbeddingBag` | `EmbeddingBag(num_embeddings: int, embedding_dim: int, mode: str = mean, std: float = 0.01) -> None` | Pooled (sum / mean / max) embeddings of variable-length id lists. |
+| `FactorizationMachine` | `FactorizationMachine(cardinalities: Sequence[int], dim: int = 16) -> None` | Second-order factorization machine (Rendle, 2010) over categorical fields. |
+| `FeatureSpace` | `FeatureSpace(columns: Sequence[Any]) -> None` | Fit columns on training data; ``transform`` returns ``{"numeric": (n, k) float32, column: ids}``. |
+| `HashedColumn` | `HashedColumn(name: str, num_buckets: int, embedding_dim: Optional[int] = None) -> None` | ``crc32(value) % num_buckets`` — no vocabulary, stable across processes and runs. |
+| `hit_rate_at_k` | `hit_rate_at_k(recommended: Sequence, relevant: Iterable, k: int) -> float` |  |
+| `leave_last_out` | `leave_last_out(users: Any, items: Any, timestamps: Any = None) -> tuple[np.ndarray, np.ndarray]` | Boolean ``(train_mask, test_mask)``: each user's latest interaction (by ``timestamps``, else by position) is held out for testing; users with one interaction stay in training. |
+| `MatrixFactorization` | `MatrixFactorization(num_users: int, num_items: int, dim: int = 32, global_mean: float = 0.0) -> None` | ``r(u, i) = mu + b_u + b_i + <p_u, q_i>`` with sparse user / item tables. |
+| `mrr` | `mrr(recommended: Sequence, relevant: Iterable) -> float` |  |
+| `ndcg_at_k` | `ndcg_at_k(recommended: Sequence, relevant: Iterable, k: int) -> float` | Binary-relevance NDCG@k with ``log2(rank + 1)`` discounts. |
+| `NumericColumn` | `NumericColumn(name: str, normalize: Optional[str] = standard, fill_value: float = 0.0) -> None` |  |
+| `precision_at_k` | `precision_at_k(recommended: Sequence, relevant: Iterable, k: int) -> float` |  |
+| `ranking_report` | `ranking_report(recommendations: Sequence[Sequence[int]], relevant: Sequence[Iterable[int]], k: int) -> dict` | Mean ranking metrics at ``k`` over users. |
+| `recall_at_k` | `recall_at_k(recommended: Sequence, relevant: Iterable, k: int) -> float` |  |
+| `recommend_top_k` | `recommend_top_k(scores: np.ndarray, k: int, exclude: Optional[Sequence[Iterable[int]]] = None) -> np.ndarray` | Top-``k`` item ids per row of ``scores`` (``(users, items)``), skipping each user's ``exclude`` items. |
+| `sample_negatives` | `sample_negatives(users: Any, positives: dict, num_items: int, n_per_user: int = 1, seed: Optional[int] = None) -> np.ndarray` | For every user in ``users``, ``n_per_user`` random item ids the user has not interacted with. |
+| `sparse_modules` | `sparse_modules(model: Module) -> list[SparseEmbedding]` |  |
+| `SparseAdagrad` | `SparseAdagrad(tables: Iterable[SparseEmbedding], lr: float = 0.05, eps: float = 1e-10) -> None` |  |
+| `SparseAdam` | `SparseAdam(tables: Iterable[SparseEmbedding], lr: float = 0.001, betas: tuple = (0.9, 0.999), eps: float = 1e-08) -> ...)` | Lazy Adam: moments and parameters of a row change only when the row receives a gradient (same semantics as ``torch.optim.SparseAdam``). |
+| `SparseEmbedding` | `SparseEmbedding(num_embeddings: int, embedding_dim: int, std: float = 0.01, dtype: Any = <class numpy.float32>) -> None` | Embedding table with sparse gradients (see module docstring). |
+| `SparseSGD` | `SparseSGD(tables: Iterable[SparseEmbedding], lr: float) -> None` |  |
+| `TwoTower` | `TwoTower(num_users: int, num_items: int, dim: int = 32, hidden: int = 64, temperature: float = 0.1) -> None` | Dual-encoder retrieval model: ``score(u, i) = <f(u), g(i)> / temperature``. |
+
+## axyvora.tracking
+
+Experiment tracking, TensorBoard, model registry, drift, reports.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `chi2_test` | `chi2_test(reference: Any, current: Any) -> tuple[float, float]` | Chi-square test that ``current``'s category frequencies match ``reference``'s: ``(statistic, p_value)``. |
+| `DriftDetector` | `DriftDetector(reference: Any, feature_names: Optional[Sequence[str]] = None, categorical: Optional[Sequence[str]] = None...)` | Compare live data with a reference sample, feature by feature (see module docstring). |
+| `DriftReport` | `DriftReport(features: dict[str, dict], share_threshold: float, n_reference: int, n_current: int) -> None` | Per-feature results of :meth:`DriftDetector.detect`. |
+| `evaluate_classification` | `evaluate_classification(y_true: Any, y_pred_or_probs: Any, class_names: Optional[Sequence[str]] = None, name: str = model) -> Eval...)` | Accuracy, macro/weighted precision-recall-F1, per-class table, confusion matrix; with probabilities also log-loss, top-2 accuracy, expected calibration error and (binary) ROC-AUC. |
+| `evaluate_regression` | `evaluate_regression(y_true: Any, y_pred: Any, name: str = model) -> EvaluationReport` |  |
+| `EvaluationReport` | `EvaluationReport(task: str, metrics: dict, details: dict, name: str = model) -> None` |  |
+| `expected_calibration_error` | `expected_calibration_error(y_true: Any, probs: Any, bins: int = 10) -> float` | ECE: average \|accuracy - confidence\| over confidence bins, weighted by bin size. |
+| `InferenceMonitor` | `InferenceMonitor(reference_inputs: Any, reference_outputs: Optional[dict] = None, window: int = 1000, min_samples: int = 10...)` | Track live inputs/outputs of a model and report drift (see module docstring). |
+| `js_distance` | `js_distance(reference: Any, current: Any) -> float` | Jensen–Shannon distance (base 2, in [0, 1]) between category distributions. |
+| `ks_2samp` | `ks_2samp(a: Any, b: Any) -> tuple[float, float]` | Two-sided two-sample KS test: ``(statistic, p_value)``. |
+| `ModelRegistry` | `ModelRegistry(root: str = registry) -> None` |  |
+| `psi` | `psi(reference: Any, current: Any, bins: int = 10, categorical: bool = False, eps: float = 0.0001) -> float` | Population stability index ``sum((p_cur - p_ref) * ln(p_cur / p_ref))``. |
+| `Run` | `Run(path: str, meta: dict, tensorboard: bool = False) -> None` | One training run (create with :meth:`Tracker.start_run`). |
+| `STAGES` | `STAGES` |  |
+| `SummaryWriter` | `SummaryWriter(log_dir: str = runs, filename_suffix: str = , flush_secs: float = 10.0) -> None` | Write TensorBoard summaries to ``log_dir`` (thread-safe; call :meth:`close` or use ``with``). |
+| `TensorBoardCallback` | `TensorBoardCallback(log_dir: str = runs, histograms: bool = False) -> None` | Write the Trainer's per-epoch metrics (and parameter histograms) to TensorBoard. |
+| `Tracker` | `Tracker(root: str = experiments) -> None` | Create and query runs under ``root`` (see module docstring). |
+| `TrackingCallback` | `TrackingCallback(run: Run, log_batches_every: int = 0) -> None` | Log the Trainer's per-epoch metrics (and optionally per-batch loss) to a :class:`Run`. |
+
+## axyvora.quantization
+
+Post-training int8 weight quantization.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Dequantize` | `Dequantize(/, *args, **kwargs)` | ``q.astype(float32) * scale`` (kept un-folded in exported graphs). |
+| `dequantize_tensor` | `dequantize_tensor(q: np.ndarray, scale: np.ndarray) -> np.ndarray` |  |
+| `Int8Linear` | `Int8Linear(/, *args, **kwargs)` | ``y = dequant(quant(x) @ q_w^T) + b`` with int8 operands and int32 accumulation. |
+| `Int8QuantizedLinear` | `Int8QuantizedLinear(linear: Linear, act_scale: float = 0.0) -> None` | ``Linear`` computed in int8 arithmetic (see module docstring). |
+| `model_size_bytes` | `model_size_bytes(model: Module) -> int` | Bytes used by all parameters and persistent buffers. |
+| `quantize` | `quantize(model: Module, dtype: str = int8, mode: str = dynamic, calibration_data: Optional[Iterable] = None, percen...)` | Quantize ``model`` for inference. |
+| `quantize_dynamic` | `quantize_dynamic(model: Module, layer_types: Optional[Iterable[type]] = None, inplace: bool = False) -> Module` | Return ``model`` with supported layers replaced by int8 weight-only versions. |
+| `quantize_tensor` | `quantize_tensor(w: Any, axis: int = 0, bits: int = 8) -> tuple[np.ndarray, np.ndarray]` | Symmetric per-channel quantization along ``axis``: ``w ~= q * scale``. |
+| `QuantizedConv2d` | `QuantizedConv2d(conv: Conv2d) -> None` | Base class for all neural-network modules. |
+| `QuantizedEmbedding` | `QuantizedEmbedding(emb: Embedding) -> None` | Base class for all neural-network modules. |
+| `QuantizedLinear` | `QuantizedLinear(linear: Linear) -> None` | Base class for all neural-network modules. |
+
+## axyvora.serialization
+
+Checkpoints and safetensors.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `load` | `load(path: str) -> Any` | Load an object saved with :func:`save` (never unpickles). |
+| `load_checkpoint` | `load_checkpoint(path: str, model: Any = None, optimizer: Any = None, scheduler: Any = None, strict: bool = True) -> dict` | Restore states saved by :func:`save_checkpoint`; returns the ``extra`` dict. |
+| `load_safetensors` | `load_safetensors(path: str, return_metadata: bool = False) -> Any` | Read a safetensors file into ``{name: Tensor}`` (bfloat16 is widened to float32). |
+| `load_safetensors_bytes` | `load_safetensors_bytes(data: bytes) -> tuple[dict[str, np.ndarray], dict]` | Parse safetensors bytes into ``({name: ndarray}, metadata)``. |
+| `safetensors_bytes` | `safetensors_bytes(tensors: dict[str, Any], metadata: Optional[dict[str, str]] = None, bf16: bool = False) -> bytes` | Serialise a ``{name: tensor}`` mapping to safetensors bytes. |
+| `save` | `save(obj: Any, path: str) -> None` | Save a nested structure of tensors/arrays/numbers/strings to ``path``. |
+| `save_checkpoint` | `save_checkpoint(path: str, model: Any = None, optimizer: Any = None, scheduler: Any = None, **extra: Any) -> None` | Save model / optimizer / scheduler state plus arbitrary metadata atomically. |
+| `save_safetensors` | `save_safetensors(tensors: dict[str, Any], path: str, metadata: Optional[dict[str, str]] = None, bf16: bool = False) -> None` | Write a ``{name: tensor}`` mapping in safetensors format. |
+
+## axyvora.serving
+
+HTTP model server and client.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `APIKeyAuth` | `APIKeyAuth(keys: Union[Mapping[str, Iterable[str]], Iterable[str]], names: Optional[Mapping[str, str]] = None) -> None` | Static API keys: ``APIKeyAuth({"key-1": ["predict"], "ops-key": ["predict", "admin"]})``. |
+| `AuthError` | `AuthError(message: str = unauthorized, status: int = 401) -> None` | Reject a request. ``status`` is 401 (unauthenticated) or 403 (not allowed). |
+| `AuthRequest` | `AuthRequest(transport: str, method: str, path: str, headers: Mapping[str, str], client: str = ) -> None` | What an authenticator sees: transport, path/method, lower-cased headers, client address. |
+| `GrpcClient` | `GrpcClient(address: str, api_key: Optional[str] = None, timeout: float = 30.0) -> None` | Minimal KServe v2 gRPC client built on Axyvora's protobuf codec. |
+| `GrpcServer` | `GrpcServer(app: Any, host: str = 127.0.0.1, port: int = 8081, max_workers: int = 16, max_message_mb: int = 64) -> None` | Serves ``app`` (a :class:`~axyvora.serving.ModelServer`) on ``host:port``. |
+| `ModelClient` | `ModelClient(base_url: str, timeout: float = 30.0, api_key: Optional[str] = None) -> None` | ``ModelClient("http://localhost:8080").predict("digits", x)`` -> dict of arrays. |
+| `ModelEndpoint` | `ModelEndpoint(name: str, make_worker: Callable[[str, Any], Any]) -> None` | All versions of one model name, with routing (see module docstring). |
+| `ModelRepository` | `ModelRepository(root: str, loader: Optional[Callable[[str], Any]] = None) -> None` | Watch a model directory and keep a server's endpoints in sync with it. |
+| `ModelServer` | `ModelServer(models: Union[dict, str, InferenceSession, Callable, None] = None, host: str = 127.0.0.1, port: int = 8080...)` | Serve one or more (versioned) models over HTTP and, optionally, gRPC. |
+| `Principal` | `Principal(name: str, roles: Iterable[str] = (predict, admin)) -> None` |  |
+| `serve` | `serve(models: Any, host: str = 127.0.0.1, port: int = 8080, **kwargs: Any) -> None` | Blocking helper: ``ax.serving.serve("model.axm", port=8080)``. |
+| `ServedModel` | `ServedModel(name: str, model: Union[str, InferenceSession, Callable], max_batch_size: int = 32, batch_timeout_ms: floa...)` | A model plus its micro-batching worker. |
+| `ServerError` | `ServerError(status: int, message: str) -> None` | Unspecified run-time error. |
+
+## axyvora.viewer
+
+Interactive model graph viewer.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `build_view` | `build_view(mg: ModelGraph, modules: bool = False) -> dict` | Boxes for inputs, ops and outputs, edges between them, and the layout. |
+| `CATEGORIES` | `CATEGORIES` |  |
+| `load_graph` | `load_graph(model: Any, example_inputs: Any = None, *, name: Optional[str] = None, optimize: bool = False, profile: Un...)` | Read a model for viewing. |
+| `ModelGraph` | `ModelGraph(fmt: str, name: str = model) -> None` | A model as nodes and named tensors, independent of the file format. |
+| `op_category` | `op_category(op: str) -> str` | Display category of an op name (Axyvora or ONNX), e.g. ``Conv2d`` -> ``layer``. |
+| `payload` | `payload(mg: ModelGraph) -> dict` | Everything the page needs to draw ``mg``: the model, its laid-out view and the legend. |
+| `save_html` | `save_html(model: Any, path: str, example_inputs: Any = None, **kwargs: Any) -> str` | Write a standalone HTML view of ``model`` (anything :func:`load_graph` accepts); returns ``path``. |
+| `serve` | `serve(model: Any, example_inputs: Any = None, *, host: str = 127.0.0.1, port: int = 8090, browse: bool = True, b...)` | Serve an interactive view of ``model`` on ``http://host:port/`` (and open a browser). |
+| `to_html` | `to_html(mg: ModelGraph, *, server: bool = False) -> str` | A standalone HTML page (no network access needed) showing ``mg``. |
+| `ViewerServer` | `ViewerServer(graph: ModelGraph, host: str = 127.0.0.1, port: int = 8090) -> None` | A local HTTP server showing one model, able to open others uploaded from the page. |
+
+## axyvora.metrics
+
+Evaluation metrics.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Accuracy` | `Accuracy() -> None` |  |
+| `accuracy` | `accuracy(y_true: Any, y_pred: Any) -> float` | Fraction of correct predictions; ``y_pred`` may be labels, probabilities or logits. |
+| `average_precision_score` | `average_precision_score(y_true: Any, scores: Any) -> float` |  |
+| `classification_report` | `classification_report(y_true: Any, y_pred: Any, target_names: Optional[Sequence[str]] = None, digits: int = 3) -> str` |  |
+| `confusion_matrix` | `confusion_matrix(y_true: Any, y_pred: Any, num_classes: Optional[int] = None) -> np.ndarray` |  |
+| `explained_variance_score` | `explained_variance_score(y_true: Any, y_pred: Any) -> float` |  |
+| `f1_score` | `f1_score(y_true: Any, y_pred: Any, average: str = macro, **kw: Any) -> float` |  |
+| `log_loss` | `log_loss(y_true: Any, probs: Any, eps: float = 1e-15) -> float` |  |
+| `Mean` | `Mean(name: str = mean) -> None` |  |
+| `mean_absolute_error` | `mean_absolute_error(y_true: Any, y_pred: Any) -> float` |  |
+| `mean_absolute_percentage_error` | `mean_absolute_percentage_error(y_true: Any, y_pred: Any, eps: float = 1e-08) -> float` |  |
+| `mean_squared_error` | `mean_squared_error(y_true: Any, y_pred: Any) -> float` |  |
+| `Metric` | `Metric(/, *args, **kwargs)` |  |
+| `perplexity` | `perplexity(mean_nll: float) -> float` |  |
+| `precision_recall_fscore` | `precision_recall_fscore(y_true: Any, y_pred: Any, average: Optional[str] = macro, pos_label: int = 1, num_classes: Optional[int] =...)` | Precision, recall and F-beta. ``average`` in {"macro", "micro", "weighted", "binary", None}. |
+| `precision_score` | `precision_score(y_true: Any, y_pred: Any, average: str = macro, **kw: Any) -> float` |  |
+| `r2_score` | `r2_score(y_true: Any, y_pred: Any) -> float` |  |
+| `recall_score` | `recall_score(y_true: Any, y_pred: Any, average: str = macro, **kw: Any) -> float` |  |
+| `roc_auc_score` | `roc_auc_score(y_true: Any, scores: Any) -> float` | Binary ROC AUC via the Mann-Whitney U statistic (ties get half credit). |
+| `root_mean_squared_error` | `root_mean_squared_error(y_true: Any, y_pred: Any) -> float` |  |
+| `silhouette_score` | `silhouette_score(x: Any, labels: Any) -> float` | Mean silhouette coefficient (O(n^2) memory; intended for <= ~10k points). |
+| `top_k_accuracy` | `top_k_accuracy(y_true: Any, scores: Any, k: int = 5) -> float` |  |
+
+## axyvora.ml
+
+Classical machine learning.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `BaseEstimator` | `BaseEstimator(/, *args, **kwargs)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `clone` | `clone(est: BaseEstimator) -> BaseEstimator` | Unfitted copy with the same hyper-parameters. |
+| `cross_val_score` | `cross_val_score(estimator: Any, x: Any, y: Any, cv: Any = 5, scoring: Optional[Callable[[Any, Any], float]] = None) -> np....)` |  |
+| `DBSCAN` | `DBSCAN(eps: float = 0.5, min_samples: int = 5) -> None` | Density-based clustering; noise points get label ``-1``. |
+| `DecisionTreeClassifier` | `DecisionTreeClassifier(criterion: str = gini, max_depth: Optional[int] = None, min_samples_split: int = 2, min_samples_leaf: int ...)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `DecisionTreeRegressor` | `DecisionTreeRegressor(max_depth: Optional[int] = None, min_samples_split: int = 2, min_samples_leaf: int = 1, max_features: MaxF...)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `ElasticNet` | `ElasticNet(alpha: float = 1.0, l1_ratio: float = 0.5, fit_intercept: bool = True, max_iter: int = 1000, tol: float = ...)` | ``1/(2n) \|\|y - Xw\|\|^2 + alpha * (l1_ratio \|\|w\|\|_1 + (1 - l1_ratio)/2 \|\|w\|\|^2)`` via coordinate descent. |
+| `GaussianNB` | `GaussianNB(var_smoothing: float = 1e-09) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `GradientBoostingClassifier` | `GradientBoostingClassifier(n_estimators: int = 100, learning_rate: float = 0.1, max_depth: int = 3, min_samples_leaf: int = 1, subsam...)` | Gradient boosting with log-loss (binary or multinomial) and Newton leaf updates. |
+| `GradientBoostingRegressor` | `GradientBoostingRegressor(n_estimators: int = 100, learning_rate: float = 0.1, max_depth: int = 3, min_samples_leaf: int = 1, subsam...)` | Least-squares gradient boosting with shallow regression trees. |
+| `GridSearchCV` | `GridSearchCV(estimator: Any, param_grid: dict[str, Sequence[Any]], cv: int = 5) -> None` | Exhaustive hyper-parameter search with cross validation. |
+| `KFold` | `KFold(n_splits: int = 5, shuffle: bool = False, random_state: Optional[int] = None) -> None` |  |
+| `KMeans` | `KMeans(n_clusters: int = 8, n_init: int = 10, max_iter: int = 300, tol: float = 0.0001, random_state: Optional[in...)` | Lloyd's k-means with k-means++ seeding and ``n_init`` restarts. |
+| `KNeighborsClassifier` | `KNeighborsClassifier(n_neighbors: int = 5, weights: str = uniform) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `KNeighborsRegressor` | `KNeighborsRegressor(n_neighbors: int = 5, weights: str = uniform) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `LabelEncoder` | `LabelEncoder(/, *args, **kwargs)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `Lasso` | `Lasso(alpha: float = 1.0, fit_intercept: bool = True, max_iter: int = 1000, tol: float = 1e-06) -> None` | L1-regularised least squares (sparse coefficients). |
+| `LinearRegression` | `LinearRegression(fit_intercept: bool = True) -> None` | Ordinary least squares (via ``lstsq``). |
+| `LogisticRegression` | `LogisticRegression(C: float = 1.0, fit_intercept: bool = True, max_iter: int = 200, tol: float = 1e-06) -> None` | Multinomial logistic regression with L2 penalty (``C`` = inverse strength). |
+| `MinMaxScaler` | `MinMaxScaler(feature_range: tuple[float, float] = (0.0, 1.0)) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `NotFittedError` | `NotFittedError(/, *args, **kwargs)` | Unspecified run-time error. |
+| `OneHotEncoder` | `OneHotEncoder(handle_unknown: str = error) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `PCA` | `PCA(n_components: Optional[Union[int, float]] = None, whiten: bool = False) -> None` | Principal component analysis via SVD. |
+| `Pipeline` | `Pipeline(steps: Sequence[tuple[str, Any]]) -> None` | Chain transformers and a final estimator: ``Pipeline([("scale", StandardScaler()), ("clf", ...)])``. |
+| `PolynomialFeatures` | `PolynomialFeatures(degree: int = 2, include_bias: bool = True) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `RandomForestClassifier` | `RandomForestClassifier(n_estimators: int = 100, max_depth: Optional[int] = None, min_samples_split: int = 2, min_samples_leaf: in...)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `RandomForestRegressor` | `RandomForestRegressor(n_estimators: int = 100, max_depth: Optional[int] = None, min_samples_split: int = 2, min_samples_leaf: in...)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `Ridge` | `Ridge(alpha: float = 1.0, fit_intercept: bool = True) -> None` | L2-regularised least squares: ``\|\|y - Xw\|\|^2 + alpha \|\|w\|\|^2``. |
+| `StandardScaler` | `StandardScaler(with_mean: bool = True, with_std: bool = True) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `StratifiedKFold` | `StratifiedKFold(n_splits: int = 5, shuffle: bool = False, random_state: Optional[int] = None) -> None` |  |
+| `train_test_split` | `train_test_split(*arrays: Any, test_size: float = 0.25, random_state: Optional[int] = None, shuffle: bool = True, stratify:...)` | Split arrays into train/test parts: ``X_tr, X_te, y_tr, y_te = train_test_split(X, y)``. |
+
+## axyvora.random
+
+PRNG keys and sampling.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `bernoulli` | `bernoulli(k: Any = None, p: float = 0.5, shape: Any = ()) -> Tensor` | Boolean samples with ``P(True) = p``. |
+| `categorical` | `categorical(k: Any, logits: Any, axis: int = -1) -> Tensor` | Sample class indices from unnormalised ``logits`` (Gumbel-max trick). |
+| `choice` | `choice(k: Any, a: Any, shape: Sequence[int] = (), replace: bool = True, p: Optional[Any] = None) -> Tensor` | Eager sampling from ``a`` (an int ``n`` or a 1-D tensor). |
+| `fold_in` | `fold_in(k: Any, data: int) -> Tensor` | Derive a new key from ``k`` and an integer (e.g. a step or device index). |
+| `get_rng_state` | `get_rng_state() -> dict` |  |
+| `gumbel` | `gumbel(k: Any = None, shape: Any = (), dtype: Any = None) -> Tensor` |  |
+| `key` | `key(seed: int) -> Tensor` | Create a PRNG key from an integer seed. |
+| `manual_seed` | `manual_seed(seed: int) -> None` | Seed the global generator used by ``ax.randn``, initialisers, dropout, ... |
+| `normal` | `normal(k: Any = None, shape: Any = (), dtype: Any = None, mean: float = 0.0, std: float = 1.0) -> Tensor` |  |
+| `permutation` | `permutation(k: Any, x: Any) -> Tensor` | Random permutation of ``range(x)`` (int) or of the first axis of tensor ``x``. |
+| `PRNGKey` | `PRNGKey(seed: int) -> Tensor` | Create a PRNG key from an integer seed. |
+| `randint` | `randint(k: Any = None, shape: Any = (), minval: int = 0, maxval: int = 2, dtype: Any = <class numpy.int64>) -> Tensor` |  |
+| `seed` | `seed(seed: int) -> None` | Seed the global generator used by ``ax.randn``, initialisers, dropout, ... |
+| `seed_everything` | `seed_everything(seed: int) -> None` | Seed Axyvora, NumPy's legacy global RNG and Python's ``random`` module. |
+| `set_rng_state` | `set_rng_state(state: dict) -> None` |  |
+| `split` | `split(k: Any, num: int = 2) -> Tensor` | Split a key into ``num`` new independent keys (shape ``(num, 2)``). |
+| `truncated_normal` | `truncated_normal(k: Any = None, lower: float = -2.0, upper: float = 2.0, shape: Any = (), dtype: Any = None) -> Tensor` | Eager standard-normal samples truncated to ``[lower, upper]`` (rejection sampling). |
+| `uniform` | `uniform(k: Any = None, shape: Any = (), dtype: Any = None, minval: float = 0.0, maxval: float = 1.0) -> Tensor` |  |
+
+## axyvora.tree
+
+Pytrees.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `register_pytree_node` | `register_pytree_node(cls: type, flatten: Callable[[Any], tuple[Iterable[Any], Hashable]], unflatten: Callable[[Hashable, list],...)` | Register a container type: ``flatten(node) -> (children, aux)``, ``unflatten(aux, children)``. |
+| `tree_flatten` | `tree_flatten(tree: Any, is_leaf: Optional[Callable[[Any], bool]] = None) -> tuple[list, TreeDef]` | Return ``(leaves, treedef)``. |
+| `tree_leaves` | `tree_leaves(tree: Any, is_leaf: Optional[Callable[[Any], bool]] = None) -> list` |  |
+| `tree_map` | `tree_map(f: Callable[..., Any], tree: Any, *rest: Any, is_leaf: Optional[Callable[[Any], bool]] = None) -> Any` | Apply ``f`` leaf-wise to one or more trees with the same structure. |
+| `tree_reduce` | `tree_reduce(f: Callable[[Any, Any], Any], tree: Any, initializer: Any = None) -> Any` |  |
+| `tree_structure` | `tree_structure(tree: Any, is_leaf: Optional[Callable[[Any], bool]] = None) -> TreeDef` |  |
+| `tree_transpose` | `tree_transpose(outer: TreeDef, inner: TreeDef, tree: Any) -> Any` | Turn a tree of ``outer`` structure whose leaves are ``inner`` trees inside out. |
+| `tree_unflatten` | `tree_unflatten(treedef: TreeDef, leaves: Iterable[Any]) -> Any` |  |
+| `TreeDef` | `TreeDef(kind: Any, aux: Any = None, children: tuple = ()) -> None` | Immutable, hashable description of a pytree's structure. |
+
+## axyvora.linalg
+
+Linear algebra.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `cholesky` | `cholesky(a: Any) -> Tensor` | Lower Cholesky factor, differentiable via the standard symmetric formula. |
+| `det` | `det(a: Any) -> Tensor` |  |
+| `eigh` | `eigh(a: Any) -> tuple[Tensor, Tensor]` |  |
+| `eigvalsh` | `eigvalsh(a: Any) -> Tensor` |  |
+| `inv` | `inv(a: Any) -> Tensor` |  |
+| `lstsq` | `lstsq(a: Any, b: Any, rcond: Optional[float] = None) -> Tensor` |  |
+| `matrix_norm` | `matrix_norm(x: Any, ord: Any = fro, keepdims: bool = False) -> Tensor` |  |
+| `matrix_power` | `matrix_power(a: Any, n: int) -> Tensor` |  |
+| `matrix_rank` | `matrix_rank(a: Any, tol: Optional[float] = None) -> int` |  |
+| `norm` | `norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False) -> Tensor` |  |
+| `pinv` | `pinv(a: Any, rcond: float = 1e-15) -> Tensor` |  |
+| `qr` | `qr(a: Any) -> tuple[Tensor, Tensor]` |  |
+| `slogdet` | `slogdet(a: Any) -> tuple[Tensor, Tensor]` | ``(sign, log\|det\|)``; the log-determinant is differentiable. |
+| `solve` | `solve(a: Any, b: Any) -> Tensor` |  |
+| `svd` | `svd(a: Any, full_matrices: bool = False) -> tuple[Tensor, Tensor, Tensor]` |  |
+| `vector_norm` | `vector_norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False) -> Tensor` |  |
+
+## axyvora.utils
+
+Profiling and model summaries.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `count_parameters` | `count_parameters(model: Any) -> tuple[int, int]` | ``(total, trainable)`` parameter counts. |
+| `get_logger` | `get_logger(name: str = axyvora, level: int = 20) -> logging.Logger` | A logger with a sensible default console handler (idempotent). |
+| `profile` | `profile() -> Profiler` |  |
+| `Profiler` | `Profiler() -> None` | Op-level profiler (forward *and* backward ops). |
+| `summary` | `summary(model: Any, *example_inputs: Any, input_size: Optional[Sequence[int]] = None, dtype: Any = None, print_fn:...)` | Print (and return) a layer-by-layer table of output shapes and parameter counts. |
+| `Timer` | `Timer(/, *args, **kwargs)` | ``with Timer() as t: ...`` then ``t.elapsed`` (seconds). |
+
+## axyvora.backend
+
+Devices and array backends.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `array_module` | `array_module(arr: Any) -> Any` | Return the array module that owns ``arr``. |
+| `ARRAY_TYPES` | `ARRAY_TYPES` |  |
+| `Device` | `Device(spec: "DeviceLike" = cpu) -> None` | A compute device, e.g. ``Device("cpu")`` or ``Device("cuda:0")``. |
+| `device` | `device(spec: "DeviceLike" = cpu) -> None` | A compute device, e.g. ``Device("cpu")`` or ``Device("cuda:0")``. |
+| `device_of` | `device_of(arr: Any) -> Device` | Return the :class:`Device` an array lives on. |
+| `DeviceLike` | `DeviceLike(*args, **kwargs)` |  |
+| `get_array_module` | `get_array_module(dev: DeviceLike \| None = None) -> Any` | Return the array module (``numpy`` or ``cupy``) for ``dev``. |
+| `is_cuda_available` | `is_cuda_available() -> bool` | Return ``True`` if the experimental CuPy CUDA backend can be used. |
+| `to_device` | `to_device(arr: Any, dev: DeviceLike) -> Any` | Move an array to ``dev`` (no copy if it is already there). |
+
+## axyvora.dtypes
+
+Data types.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `bool_` | `bool_(/, *args, **kwargs)` | Boolean type (True or False), stored as a byte. |
+| `complex128` | `complex128(/, *args, **kwargs)` | Complex number type composed of two double-precision floating-point numbers, compatible with Python :class:`complex`. |
+| `complex64` | `complex64(/, *args, **kwargs)` | Complex number type composed of two single-precision floating-point numbers. |
+| `float16` | `float16(/, *args, **kwargs)` | Half-precision floating-point number type. |
+| `float32` | `float32(/, *args, **kwargs)` | Single-precision floating-point number type, compatible with C ``float``. |
+| `float64` | `float64(/, *args, **kwargs)` | Double-precision floating-point number type, compatible with Python :class:`float` and C ``double``. |
+| `get_default_dtype` | `get_default_dtype() -> np.dtype` | Return the default floating point dtype (``float32`` unless changed). |
+| `infer_dtype` | `infer_dtype(arr: np.ndarray) -> np.dtype` | dtype used when a tensor is built from Python data (lists / scalars). |
+| `int16` | `int16(/, *args, **kwargs)` | Signed integer type, compatible with C ``short``. |
+| `int32` | `int32(/, *args, **kwargs)` | Signed integer type, compatible with C ``int``. |
+| `int64` | `int64(/, *args, **kwargs)` | Signed integer type, compatible with C ``long``. |
+| `int8` | `int8(/, *args, **kwargs)` | Signed integer type, compatible with C ``char``. |
+| `is_floating` | `is_floating(dtype: Any) -> bool` |  |
+| `is_integer` | `is_integer(dtype: Any) -> bool` |  |
+| `result_dtype_for_scalar` | `result_dtype_for_scalar(value: Any, ref: np.dtype) -> np.dtype` | dtype for a Python scalar combined with a tensor of dtype ``ref``. |
+| `round_to_bfloat16` | `round_to_bfloat16(x: Any) -> np.ndarray` | Round float32 values to the nearest bfloat16 (ties to even), returned as float32. |
+| `set_default_dtype` | `set_default_dtype(dtype: Any) -> None` | Set the default floating point dtype (must be a floating type). |
+| `to_dtype` | `to_dtype(dtype: Any) -> np.dtype` | Normalise anything dtype-like (string, NumPy type, ...) to ``np.dtype``. |
+| `uint8` | `uint8(/, *args, **kwargs)` | Unsigned integer type, compatible with C ``unsigned char``. |

@@ -13,7 +13,7 @@ license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Axyvora ML contributors" }]
 keywords = [
     "deep-learning", "machine-learning", "autograd", "neural-networks", "numpy",
-    "automatic-differentiation", "jax", "pytorch", "model-serving",
+    "automatic-differentiation", "jax", "pytorch", "model-serving", "onnx",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -36,6 +36,8 @@ dependencies = ["numpy>=1.23"]
 [project.optional-dependencies]
 fast = ["scipy>=1.8"]
 cuda = ["cupy-cuda12x>=13"]
+onnx = ["onnx>=1.14", "onnxruntime>=1.16"]
+grpc = ["grpcio>=1.50"]
 dev = ["pytest>=7", "pytest-cov>=4", "ruff>=0.5", "build>=1.0", "twine>=5"]
 docs = ["mkdocs>=1.5", "mkdocs-material>=9"]
 

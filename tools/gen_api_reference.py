@@ -1,0 +1,125 @@
+"""Regenerate API_REFERENCE.md from the public API (``__all__`` of each module).
+
+Run: python tools/gen_api_reference.py   (tests/test_docs.py fails when the file is stale)
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+MODULES = [
+    ("axyvora", "Top level: tensors, creation and math ops, transforms, I/O", None),
+    ("axyvora.nn", "Layers, containers and losses", None),
+    ("axyvora.nn.functional", "Functional versions of layers and losses", None),
+    ("axyvora.nn.init", "Parameter initialisation", None),
+    ("axyvora.autograd", "Gradient computation and custom functions", None),
+    ("axyvora.func", "JAX-style function transforms", None),
+    ("axyvora.jit", "Tracing compiler", None),
+    ("axyvora.optim", "Optimizers", None),
+    ("axyvora.optim.lr_scheduler", "Learning-rate schedulers", None),
+    ("axyvora.optim.functional", "Optax-style functional optimizers", None),
+    ("axyvora.data", "Datasets, loaders, tokenizers", None),
+    ("axyvora.train", "Trainer and callbacks", None),
+    ("axyvora.deploy", "Export to .axm and the inference runtime", None),
+    ("axyvora.onnx", "ONNX export and import", None),
+    ("axyvora.llm", "LLM inference: models, KV-cache, generation, Hugging Face checkpoints", None),
+    ("axyvora.finetune", "LoRA adapters, freezing, pretrained loading", None),
+    ("axyvora.amp", "Mixed-precision training", None),
+    ("axyvora.compiler", "Graph compiler, fused kernels, profiling", None),
+    ("axyvora.gpu", "CUDA device and memory management", None),
+    ("axyvora.distributions", "Probability distributions and KL divergence", None),
+    ("axyvora.ode", "Differentiable ODE solvers", None),
+    ("axyvora.explain", "Attributions and adversarial robustness", None),
+    ("axyvora.privacy", "Differentially private training and accounting", None),
+    ("axyvora.distributed", "Multi-process data-parallel training", None),
+    ("axyvora.recommender", "Sparse embeddings, feature columns, recommender models, ranking metrics", None),
+    ("axyvora.tracking", "Experiment tracking, TensorBoard, model registry, drift, reports", None),
+    ("axyvora.quantization", "Post-training int8 weight quantization", None),
+    ("axyvora.serialization", "Checkpoints and safetensors", None),
+    ("axyvora.serving", "HTTP model server and client", None),
+    ("axyvora.viewer", "Interactive model graph viewer", None),
+    ("axyvora.metrics", "Evaluation metrics", None),
+    ("axyvora.ml", "Classical machine learning", None),
+    ("axyvora.random", "PRNG keys and sampling", None),
+    ("axyvora.tree", "Pytrees", None),
+    ("axyvora.linalg", "Linear algebra", None),
+    ("axyvora.utils", "Profiling and model summaries", None),
+    ("axyvora.backend", "Devices and array backends", None),
+    ("axyvora.dtypes", "Data types", None),
+]
+
+
+def public_names(mod) -> list[str]:
+    names = getattr(mod, "__all__", None)
+    if names is None:
+        names = [n for n in vars(mod) if not n.startswith("_")]
+    out = []
+    for n in names:
+        obj = getattr(mod, n, None)
+        if inspect.ismodule(obj) or obj is None:
+            continue
+        out.append(n)
+    return sorted(set(out), key=lambda n: (n.lower(), n))
+
+
+def summary(obj) -> str:
+    doc = inspect.getdoc(obj) or ""
+    line = doc.strip().split("\n\n")[0].replace("\n", " ").strip()
+    return line.replace("|", "\\|")
+
+
+def signature(name: str, obj) -> str:
+    target = obj.__init__ if inspect.isclass(obj) else obj
+    try:
+        sig = str(inspect.signature(target))
+    except (TypeError, ValueError):
+        return name
+    if inspect.isclass(obj):
+        sig = sig.replace("(self, ", "(").replace("(self)", "()")
+    sig = sig.replace("'", "").replace("|", "\\|")
+    if len(sig) > 110:
+        sig = sig[:107] + "...)"
+    return f"{name}{sig}"
+
+
+def generate() -> str:
+    lines = [
+        "# API reference",
+        "",
+        "Generated from the code by `python tools/gen_api_reference.py` — every public name (each module's",
+        "`__all__`) with its signature and the first line of its docstring. Use `help(obj)` for full docs and the",
+        "[guides](docs/index.md) for explanations and examples.",
+        "",
+    ]
+    lines.append("## Modules")
+    lines.append("")
+    for mod_name, desc, _ in MODULES:
+        lines.append(f"* [`{mod_name}`](#{mod_name.replace('.', '')}) — {desc}")
+    lines.append("")
+    for mod_name, desc, _ in MODULES:
+        mod = importlib.import_module(mod_name)
+        names = public_names(mod)
+        if mod_name == "axyvora":
+            names = [n for n in names if n not in ("annotations",)]
+        lines += [f"## {mod_name}", "", desc + ".", "", "| Name | Signature | Summary |", "|---|---|---|"]
+        for n in names:
+            obj = getattr(mod, n)
+            if callable(obj):
+                sig, summ = signature(n, obj), summary(obj)
+            else:
+                sig, summ = n, f"constant: `{obj!r}`" if isinstance(obj, (int, str, float)) else ""
+            lines.append(f"| `{n}` | `{sig}` | {summ} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    path = os.path.join(os.path.dirname(__file__), "..", "API_REFERENCE.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(generate())
+    print(f"wrote {os.path.abspath(path)}")

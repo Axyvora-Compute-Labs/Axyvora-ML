@@ -12,6 +12,7 @@ Example::
 from __future__ import annotations
 
 import csv
+import logging
 import math
 import os
 import time
@@ -244,8 +245,19 @@ class Trainer:
         inputs, target = self.split_batch(batch)
         pred = self.model(*inputs)
         if self.loss_fn is None:
-            raise ValueError("Trainer needs a loss_fn (or override compute_loss)")
+            self.loss_fn = self._default_loss(pred, target)
         return self.loss_fn(pred, target), pred, target
+
+    def _default_loss(self, pred: Any, target: Any) -> Callable:
+        """``loss_fn=None``: cross-entropy for integer class targets, MSE for float targets."""
+        from .nn.modules.loss import CrossEntropyLoss, MSELoss
+
+        if target is None:
+            raise ValueError("Trainer needs a loss_fn for batches without targets (or override compute_loss)")
+        kind = np.asarray(target.numpy() if isinstance(target, Tensor) else target).dtype.kind
+        loss = CrossEntropyLoss() if kind in "iub" and getattr(pred, "ndim", 0) >= 2 else MSELoss()
+        logging.getLogger("axyvora.train").info("loss_fn not given: using %s", type(loss).__name__)
+        return loss
 
     def _call(self, name: str, *args: Any) -> None:
         for cb in self.callbacks:
@@ -269,7 +281,10 @@ class Trainer:
             self.model.train()
             total, count = 0.0, 0
             preds, targets = [], []
-            n_batches = len(loader) if hasattr(loader, "__len__") else None
+            try:
+                n_batches = len(loader)
+            except TypeError:  # streaming (iterable) datasets have no length
+                n_batches = None
             self.optimizer.zero_grad()
             for step, batch in enumerate(loader):
                 loss, pred, target = self.compute_loss(batch)

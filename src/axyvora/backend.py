@@ -6,8 +6,10 @@ backed by `CuPy <https://cupy.dev>`_ is picked up automatically when CuPy is
 installed (``pip install axyvora-ml[cuda]``).
 
 .. note::
-   The CUDA backend is **experimental**: it is not exercised by the CI test
-   suite (no GPUs in CI).  Every CPU code path is fully tested.
+   The CUDA backend has a CPU/GPU consistency test suite (``tests/test_gpu.py``)
+   that runs on machines with an NVIDIA GPU and in the self-hosted ``GPU`` CI
+   workflow; the hosted CI has no GPUs. See ``axyvora.gpu`` for device and
+   memory management.
 """
 
 from __future__ import annotations

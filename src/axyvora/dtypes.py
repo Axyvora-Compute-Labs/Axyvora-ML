@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 
 __all__ = [
+    "round_to_bfloat16",
     "float16", "float32", "float64", "int8", "int16", "int32", "int64", "uint8", "bool_",
     "complex64", "complex128", "get_default_dtype", "set_default_dtype", "is_floating",
     "is_integer", "to_dtype", "infer_dtype", "result_dtype_for_scalar",
@@ -102,3 +103,17 @@ def result_dtype_for_scalar(value: Any, ref: np.dtype) -> np.dtype:
     if isinstance(value, (_b.complex, np.complexfloating)):
         return ref if ref.kind == "c" else np.dtype(np.complex64)
     return np.asarray(value).dtype
+
+
+def round_to_bfloat16(x: Any) -> np.ndarray:
+    """Round float32 values to the nearest bfloat16 (ties to even), returned as float32.
+
+    NumPy has no bfloat16 dtype, so bfloat16 *compute* is unavailable; this simulates
+    its precision (8 exponent bits, 8 significand bits) for numerical studies.
+    NaN and infinities are preserved.
+    """
+    a = np.asarray(x, dtype=np.float32)
+    bits = a.view(np.uint32).astype(np.uint64)
+    rounded = ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16 << 16).astype(np.uint32)
+    out = rounded.view(np.float32)
+    return np.where(np.isnan(a), a, out)

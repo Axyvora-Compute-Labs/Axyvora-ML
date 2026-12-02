@@ -1,6 +1,6 @@
 """Data loading, datasets, transforms and tokenizers (``axyvora.data``)."""
 
-from . import datasets, text, transforms
+from . import datasets, streaming, text, transforms
 from .dataset import (
     BatchSampler,
     ConcatDataset,
@@ -17,11 +17,14 @@ from .dataset import (
     default_collate,
     random_split,
 )
+from .streaming import ShardedDataset, StreamingDataset, write_shards
 from .text import BPETokenizer, CharTokenizer, WordTokenizer, load_tokenizer, pad_sequences
+from .workers import WorkerError, get_worker_info
 
 __all__ = [
     "Dataset", "IterableDataset", "TensorDataset", "Subset", "ConcatDataset", "random_split", "Sampler",
     "SequentialSampler", "RandomSampler", "SubsetRandomSampler", "WeightedRandomSampler", "BatchSampler",
     "DataLoader", "default_collate", "datasets", "transforms", "text", "CharTokenizer", "WordTokenizer",
-    "BPETokenizer", "load_tokenizer", "pad_sequences",
+    "BPETokenizer", "load_tokenizer", "pad_sequences", "streaming", "ShardedDataset", "StreamingDataset",
+    "write_shards", "get_worker_info", "WorkerError",
 ]

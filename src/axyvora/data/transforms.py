@@ -17,7 +17,7 @@ from .._tensor import Tensor, _make
 
 __all__ = [
     "Compose", "Lambda", "Normalize", "ToFloat", "RandomHorizontalFlip", "RandomVerticalFlip", "RandomCrop",
-    "GaussianNoise", "RandomErasing",
+    "GaussianNoise", "RandomErasing", "ColorJitter", "Tokenize", "PadOrTruncate",
 ]
 
 
@@ -160,3 +160,62 @@ class RandomErasing:
             left = RNG.generator.integers(0, w - ew + 1)
             out[i, :, top:top + eh, left:left + ew] = self.value
         return _wrap(out[0] if single else out, t)
+
+
+class ColorJitter:
+    """Random brightness / contrast / saturation changes of ``(C, H, W)`` images in ``[0, 1]``.
+
+    Each factor is drawn uniformly from ``[1 - x, 1 + x]`` per sample; saturation
+    blends with the grey image (needs 3 channels). Output is clipped to ``[0, 1]``.
+    """
+
+    def __init__(self, brightness: float = 0.0, contrast: float = 0.0, saturation: float = 0.0) -> None:
+        for name, v in (("brightness", brightness), ("contrast", contrast), ("saturation", saturation)):
+            if not 0 <= v < 1:
+                raise ValueError(f"{name} must be in [0, 1)")
+        self.brightness, self.contrast, self.saturation = brightness, contrast, saturation
+
+    def _factors(self, n: int, amount: float) -> np.ndarray:
+        if amount == 0:
+            return np.ones((n, 1, 1, 1), dtype=np.float32)
+        return RNG.generator.uniform(1 - amount, 1 + amount, size=(n, 1, 1, 1)).astype(np.float32)
+
+    def __call__(self, x: Any) -> Any:
+        arr, t = _unwrap(x)
+        b, single = _batched(arr)
+        out = b.astype(np.float32, copy=True)
+        n = len(out)
+        out *= self._factors(n, self.brightness)
+        mean = out.mean(axis=(1, 2, 3), keepdims=True)
+        out = (out - mean) * self._factors(n, self.contrast) + mean
+        if self.saturation:
+            if out.shape[1] != 3:
+                raise ValueError("saturation jitter needs 3-channel images")
+            grey = (0.299 * out[:, 0] + 0.587 * out[:, 1] + 0.114 * out[:, 2])[:, None]
+            out = (out - grey) * self._factors(n, self.saturation) + grey
+        out = np.clip(out, 0.0, 1.0).astype(b.dtype if b.dtype.kind == "f" else np.float32)
+        return _wrap(out[0] if single else out, t)
+
+
+class Tokenize:
+    """Text -> int64 token ids with any ``tokenizer.encode`` (for text datasets / pipelines)."""
+
+    def __init__(self, tokenizer: Any) -> None:
+        self.tokenizer = tokenizer
+
+    def __call__(self, text: str) -> np.ndarray:
+        return np.asarray(self.tokenizer.encode(text), dtype=np.int64)
+
+
+class PadOrTruncate:
+    """Fix the length of a 1-D id sequence (truncate from the end, pad with ``pad_id``)."""
+
+    def __init__(self, length: int, pad_id: int = 0, side: str = "right") -> None:
+        if side not in ("left", "right"):
+            raise ValueError("side must be 'left' or 'right'")
+        self.length, self.pad_id, self.side = int(length), int(pad_id), side
+
+    def __call__(self, ids: Any) -> np.ndarray:
+        ids = np.asarray(ids, dtype=np.int64)[: self.length]
+        pad = np.full(self.length - len(ids), self.pad_id, dtype=np.int64)
+        return np.concatenate([ids, pad]) if self.side == "right" else np.concatenate([pad, ids])

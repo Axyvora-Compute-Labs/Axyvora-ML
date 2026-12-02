@@ -30,6 +30,16 @@ __all__ = ["save", "load", "save_safetensors", "load_safetensors", "safetensors_
 _FORMAT = "axyvora.npz/1"
 
 
+def _new_file_mode() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
+#: permissions of newly written files: what ``open(path, "w")`` would give (temp files start as 0600)
+FILE_MODE = _new_file_mode()
+
+
 def _atomic_write(path: str, data: bytes) -> None:
     d = os.path.dirname(os.path.abspath(path))
     os.makedirs(d, exist_ok=True)
@@ -39,6 +49,7 @@ def _atomic_write(path: str, data: bytes) -> None:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+        os.chmod(tmp, FILE_MODE)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):

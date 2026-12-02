@@ -1,0 +1,283 @@
+"""Decoder-only transformer language models with a KV-cache."""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+import numpy as np
+
+from .. import ops as _ops
+from .._state import no_grad
+from .._tensor import Tensor, _make
+from ..nn import functional as F
+from ..nn import init
+from ..nn.modules.layers import Embedding, LayerNorm, Linear, RMSNorm
+from ..nn.modules.module import Module, ModuleList
+from .config import LLMConfig
+
+__all__ = ["CausalLM", "KVCache", "DecoderBlock", "SelfAttention"]
+
+
+# --------------------------------------------------------------------------- #
+# KV-cache
+# --------------------------------------------------------------------------- #
+class KVCache:
+    """Pre-allocated key/value buffers for incremental decoding.
+
+    Keys and values of every layer live in one contiguous array per layer of
+    shape ``(batch, kv_heads, capacity, head_dim)``; each decoding step writes
+    the new positions in place instead of concatenating, so generation does
+    O(1) allocations per token. The buffer doubles if ``capacity`` is exceeded.
+
+    The cache stores plain arrays: it is meant for inference (``no_grad``).
+    """
+
+    def __init__(self, config: LLMConfig, batch_size: int, capacity: int, dtype: Any = np.float32) -> None:
+        self.config = config
+        self.batch_size = int(batch_size)
+        self.dtype = np.dtype(dtype)
+        shape = (self.batch_size, config.num_kv_heads, max(1, int(capacity)), config.head_dim)
+        self.keys = [np.zeros(shape, dtype=self.dtype) for _ in range(config.num_layers)]
+        self.values = [np.zeros(shape, dtype=self.dtype) for _ in range(config.num_layers)]
+        self.length = 0
+
+    @property
+    def capacity(self) -> int:
+        return self.keys[0].shape[2]
+
+    def nbytes(self) -> int:
+        return sum(k.nbytes + v.nbytes for k, v in zip(self.keys, self.values))
+
+    def _grow(self, needed: int) -> None:
+        new_cap = max(needed, 2 * self.capacity)
+        for store in (self.keys, self.values):
+            for i, buf in enumerate(store):
+                bigger = np.zeros(buf.shape[:2] + (new_cap,) + buf.shape[3:], dtype=buf.dtype)
+                bigger[:, :, :self.length] = buf[:, :, :self.length]
+                store[i] = bigger
+
+    def update(self, layer: int, k: Tensor, v: Tensor) -> tuple[Tensor, Tensor]:
+        """Append ``k``/``v`` (``(B, Hkv, T, D)``) at the current position; return all cached keys/values."""
+        t = k.shape[2]
+        end = self.length + t
+        if end > self.capacity:
+            self._grow(end)
+        self.keys[layer][:, :, self.length:end] = k.data
+        self.values[layer][:, :, self.length:end] = v.data
+        return _make(self.keys[layer][:, :, :end]), _make(self.values[layer][:, :, :end])
+
+    def advance(self, t: int) -> None:
+        self.length += int(t)
+
+    def reorder(self, index: np.ndarray) -> None:
+        """Select batch rows (e.g. to drop finished sequences)."""
+        self.keys = [k[index] for k in self.keys]
+        self.values = [v[index] for v in self.values]
+        self.batch_size = len(index)
+
+
+# --------------------------------------------------------------------------- #
+# rotary embeddings
+# --------------------------------------------------------------------------- #
+class _Rope:
+    def __init__(self, config: LLMConfig) -> None:
+        self.inv_freq = config.rope_inv_freq()
+        self._cos = self._sin = np.zeros((0, config.head_dim))
+
+    def tables(self, positions: np.ndarray, dtype: Any) -> tuple[Tensor, Tensor]:
+        """cos/sin of shape (B, 1, T, D) for integer ``positions`` of shape (B, T)."""
+        need = int(positions.max()) + 1 if positions.size else 1
+        if need > self._cos.shape[0]:
+            n = max(need, 2 * self._cos.shape[0], 64)
+            freqs = np.outer(np.arange(n, dtype=np.float64), self.inv_freq)
+            emb = np.concatenate([freqs, freqs], axis=-1)
+            self._cos, self._sin = np.cos(emb), np.sin(emb)
+        pos = np.clip(positions, 0, None)
+        cos = self._cos[pos][:, None].astype(dtype)
+        sin = self._sin[pos][:, None].astype(dtype)
+        return _make(cos), _make(sin)
+
+
+def _rotate_half(x: Tensor) -> Tensor:
+    half = x.shape[-1] // 2
+    return _ops.concatenate([-x[..., half:], x[..., :half]], axis=-1)
+
+
+def apply_rope(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
+    return x * cos + _rotate_half(x) * sin
+
+
+# --------------------------------------------------------------------------- #
+# layers
+# --------------------------------------------------------------------------- #
+def _act(name: str):
+    if name in ("gelu_new", "gelu_pytorch_tanh", "gelu_fast", "gelu_tanh"):
+        return lambda x: F.gelu(x, approximate="tanh")
+    if name == "gelu":
+        return F.gelu
+    if name in ("silu", "swish"):
+        return F.silu
+    if name == "relu":
+        return F.relu
+    raise ValueError(f"unsupported activation {name!r}")
+
+
+class SelfAttention(Module):
+    def __init__(self, config: LLMConfig) -> None:
+        super().__init__()
+        c = config
+        self.num_heads, self.num_kv_heads, self.head_dim = c.num_heads, c.num_kv_heads, c.head_dim
+        gpt2 = c.arch == "gpt2"
+        qkv_bias = gpt2 or c.attention_bias or c.qkv_bias
+        self.q_proj = Linear(c.hidden_size, c.num_heads * c.head_dim, bias=qkv_bias)
+        self.k_proj = Linear(c.hidden_size, c.num_kv_heads * c.head_dim, bias=qkv_bias)
+        self.v_proj = Linear(c.hidden_size, c.num_kv_heads * c.head_dim, bias=qkv_bias)
+        self.o_proj = Linear(c.num_heads * c.head_dim, c.hidden_size, bias=gpt2 or c.attention_bias)
+        self.scale = 1.0 / float(np.sqrt(c.head_dim))
+
+    def forward(self, x: Tensor, rope: Optional[tuple[Tensor, Tensor]], mask: Optional[Tensor],
+                cache: Optional[KVCache], layer: int) -> Tensor:
+        b, t = x.shape[0], x.shape[1]
+        q = self.q_proj(x).reshape((b, t, self.num_heads, self.head_dim)).permute(0, 2, 1, 3)
+        k = self.k_proj(x).reshape((b, t, self.num_kv_heads, self.head_dim)).permute(0, 2, 1, 3)
+        v = self.v_proj(x).reshape((b, t, self.num_kv_heads, self.head_dim)).permute(0, 2, 1, 3)
+        if rope is not None:
+            q, k = apply_rope(q, *rope), apply_rope(k, *rope)
+        if cache is not None:
+            k, v = cache.update(layer, k, v)
+        out = F.scaled_dot_product_attention(q, k, v, mask, is_causal=True, scale=self.scale)
+        out = out.permute(0, 2, 1, 3).reshape((b, t, self.num_heads * self.head_dim))
+        return self.o_proj(out)
+
+
+class MLP(Module):
+    def __init__(self, config: LLMConfig) -> None:
+        super().__init__()
+        c = config
+        self.gated = c.arch == "llama"
+        self.act = _act(c.activation)
+        if self.gated:
+            self.gate_proj = Linear(c.hidden_size, c.intermediate_size, bias=c.mlp_bias)
+            self.up_proj = Linear(c.hidden_size, c.intermediate_size, bias=c.mlp_bias)
+            self.down_proj = Linear(c.intermediate_size, c.hidden_size, bias=c.mlp_bias)
+        else:
+            self.fc = Linear(c.hidden_size, c.intermediate_size)
+            self.proj = Linear(c.intermediate_size, c.hidden_size)
+
+    def forward(self, x: Tensor) -> Tensor:
+        if self.gated:
+            return self.down_proj(self.act(self.gate_proj(x)) * self.up_proj(x))
+        return self.proj(self.act(self.fc(x)))
+
+
+class DecoderBlock(Module):
+    def __init__(self, config: LLMConfig) -> None:
+        super().__init__()
+        norm = (lambda: LayerNorm(config.hidden_size, eps=config.norm_eps)) if config.arch == "gpt2" else \
+            (lambda: RMSNorm(config.hidden_size, eps=config.norm_eps))
+        self.norm1 = norm()
+        self.attn = SelfAttention(config)
+        self.norm2 = norm()
+        self.mlp = MLP(config)
+
+    def forward(self, x: Tensor, rope: Any, mask: Any, cache: Optional[KVCache], layer: int) -> Tensor:
+        x = x + self.attn(self.norm1(x), rope, mask, cache, layer)
+        return x + self.mlp(self.norm2(x))
+
+
+# --------------------------------------------------------------------------- #
+# model
+# --------------------------------------------------------------------------- #
+class CausalLM(Module):
+    """A decoder-only language model (GPT-2 or LLaMA family, see :class:`LLMConfig`).
+
+    ``forward(input_ids, cache=None, attention_mask=None, position_ids=None, last_only=False)``
+    returns logits of shape ``(batch, seq, vocab)`` (or ``(batch, 1, vocab)`` with
+    ``last_only``). With a :class:`KVCache` the input continues the cached
+    sequence and the cache is advanced. ``attention_mask`` (``(batch, total_len)``,
+    1 = token, 0 = padding) supports left-padded batches.
+    """
+
+    def __init__(self, config: LLMConfig) -> None:
+        super().__init__()
+        self.config = config
+        c = config
+        self.embed_tokens = Embedding(c.vocab_size, c.hidden_size)
+        if c.arch == "gpt2":
+            self.pos_embed = Embedding(c.max_position_embeddings, c.hidden_size)
+            self.norm = LayerNorm(c.hidden_size, eps=c.norm_eps)
+        else:
+            self.norm = RMSNorm(c.hidden_size, eps=c.norm_eps)
+        self.layers = ModuleList([DecoderBlock(c) for _ in range(c.num_layers)])
+        if not c.tie_word_embeddings:
+            self.lm_head = Linear(c.hidden_size, c.vocab_size, bias=False)
+        self._rope = _Rope(c) if c.arch == "llama" else None
+        self.reset_parameters()
+
+    def reset_parameters(self, std: float = 0.02) -> None:
+        for name, p in self.named_parameters():
+            if name.endswith("bias"):
+                init.zeros_(p)
+            elif "norm" in name:
+                init.ones_(p)
+            else:
+                init.normal_(p, 0.0, std)
+
+    @property
+    def lm_weight(self) -> Tensor:
+        return self.embed_tokens.weight if self.config.tie_word_embeddings else self.lm_head.weight
+
+    def new_cache(self, batch_size: int, capacity: Optional[int] = None, dtype: Any = None) -> KVCache:
+        dtype = dtype if dtype is not None else self.embed_tokens.weight.dtype
+        return KVCache(self.config, batch_size, capacity or self.config.max_position_embeddings, dtype)
+
+    def forward(self, input_ids: Any, cache: Optional[KVCache] = None, attention_mask: Any = None,
+                position_ids: Any = None, last_only: bool = False) -> Tensor:
+        ids = input_ids if isinstance(input_ids, Tensor) else _make(np.asarray(input_ids, dtype=np.int64))
+        if ids.ndim == 1:
+            ids = ids[None]
+        b, t = ids.shape
+        past = cache.length if cache is not None else 0
+        if past + t > self.config.max_position_embeddings and self.config.arch == "gpt2":
+            raise ValueError(f"sequence length {past + t} exceeds max_position_embeddings "
+                             f"({self.config.max_position_embeddings})")
+        mask_arr = None if attention_mask is None else np.asarray(
+            attention_mask.numpy() if isinstance(attention_mask, Tensor) else attention_mask)
+        if position_ids is None:
+            if mask_arr is not None:
+                pos = np.cumsum(mask_arr, axis=-1) - 1
+                position_ids = np.clip(pos[:, past:past + t], 0, None)
+            else:
+                position_ids = np.broadcast_to(np.arange(past, past + t), (b, t))
+        position_ids = np.asarray(position_ids.numpy() if isinstance(position_ids, Tensor) else position_ids)
+
+        x = self.embed_tokens(ids)
+        rope = None
+        if self.config.arch == "gpt2":
+            x = x + self.pos_embed(_make(position_ids.astype(np.int64)))
+        else:
+            rope = self._rope.tables(position_ids, x.dtype)
+        mask = None
+        if mask_arr is not None:
+            if mask_arr.shape != (b, past + t):
+                raise ValueError(f"attention_mask must have shape {(b, past + t)}, got {mask_arr.shape}")
+            if not mask_arr.all():
+                neg = float(np.finfo(x.dtype).min)
+                mask = _make(np.where(mask_arr[:, None, None, :] > 0, 0.0, neg).astype(x.dtype))
+        for i, layer in enumerate(self.layers):
+            x = layer(x, rope, mask, cache, i)
+        if cache is not None:
+            cache.advance(t)
+        if last_only:
+            x = x[:, -1:]
+        return F.linear(self.norm(x), self.lm_weight)
+
+    def num_parameters(self) -> int:
+        return int(sum(p.data.size for p in self.parameters()))
+
+    @no_grad()
+    def score(self, input_ids: Any) -> np.ndarray:
+        """Per-token log-likelihood of ``input_ids`` (``(batch, seq-1)``)."""
+        ids = np.atleast_2d(np.asarray(input_ids, dtype=np.int64))
+        logp = F.log_softmax(self.forward(ids[:, :-1]), axis=-1).numpy()
+        return np.take_along_axis(logp, ids[:, 1:, None], axis=-1)[..., 0]
