@@ -122,16 +122,22 @@ def chi2_sf(x: float, df: int) -> float:
 
 
 def chi2_test(reference: Any, current: Any) -> tuple[float, float]:
-    """Chi-square test that ``current``'s category frequencies match ``reference``'s: ``(statistic, p_value)``."""
+    """Chi-square test that ``reference`` and ``current`` share one category distribution.
+
+    A test of homogeneity on the 2 x k table of category counts, with k - 1 degrees of freedom:
+    the same as ``scipy.stats.chi2_contingency(table, correction=False)``. Both samples count as
+    random, so a small reference sample does not inflate the false-alarm rate (testing against
+    the reference *proportions* as if they were exact does). Returns ``(statistic, p_value)``.
+    """
     ref, cur = np.asarray(reference).ravel(), np.asarray(current).ravel()
-    cats = np.unique(np.concatenate([ref, cur]))
-    if len(cats) < 2:
+    cats, codes = np.unique(np.concatenate([ref, cur]), return_inverse=True)
+    if len(cats) < 2 or len(ref) == 0 or len(cur) == 0:
         return 0.0, 1.0
-    p = np.array([(ref == c).sum() for c in cats], dtype=np.float64) + 0.5  # smoothing for unseen categories
-    p /= p.sum()
-    obs = np.array([(cur == c).sum() for c in cats], dtype=np.float64)
-    exp = p * obs.sum()
-    stat = float(np.sum((obs - exp) ** 2 / exp))
+    codes = codes.ravel()  # NumPy 2.0.x returns the inverse in the input's shape
+    table = np.stack([np.bincount(codes[:len(ref)], minlength=len(cats)),
+                      np.bincount(codes[len(ref):], minlength=len(cats))]).astype(np.float64)
+    expected = table.sum(axis=1, keepdims=True) * table.sum(axis=0, keepdims=True) / table.sum()
+    stat = float(np.sum((table - expected) ** 2 / expected))
     return stat, chi2_sf(stat, len(cats) - 1)
 
 

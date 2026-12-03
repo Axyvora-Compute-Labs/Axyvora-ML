@@ -224,27 +224,55 @@ def test_drift_statistics_match_scipy():
         assert abs(d - ref.statistic) < 1e-12 and abs(p - ref.pvalue) < 0.01
 
 
+@needs_scipy
+def test_chi2_test_matches_scipy_contingency_table():
+    rng = np.random.default_rng(5)
+    for k, n, m in ((2, 50, 70), (4, 2000, 800), (6, 300, 1200)):
+        a, b = rng.integers(0, k, n), rng.integers(0, k, m)
+        table = np.stack([np.bincount(a, minlength=k), np.bincount(b, minlength=k)])
+        ref = st.chi2_contingency(table, correction=False)
+        stat, p = drift_mod.chi2_test(a, b)
+        assert abs(stat - ref.statistic) < 1e-9 and abs(p - ref.pvalue) < 1e-9
+
+
+def test_categorical_drift_false_alarm_rate_is_nominal():
+    """Both samples from one distribution: drift is flagged at about the significance level (5%).
+
+    Testing against the reference *proportions* as if exact (the earlier implementation) flagged
+    13.7% of such pairs at these sample sizes (2000 reference rows, 800 current rows)."""
+    flagged = 0
+    for seed in range(400):
+        rng = np.random.default_rng(seed)
+        det = DriftDetector({"cat": rng.integers(0, 4, 2000)})
+        flagged += bool(det.detect({"cat": rng.integers(0, 4, 800)}).drifted)
+    assert flagged / 400 < 0.09  # Binomial(400, 0.05): mean 20, sd 4.4
+    stat, p = drift_mod.chi2_test(np.array(["x", "y", "x"]), np.array(["y", "z", "z", "y"]))  # unseen category
+    assert stat > 0 and 0 < p < 1
+
+
 def test_psi_and_detector():
-    ref = R.standard_normal(5000)
-    assert drift_mod.psi(ref, R.standard_normal(5000)) < 0.02
-    assert drift_mod.psi(ref, R.standard_normal(5000) + 1.0) > 0.2
-    reference = {"a": R.standard_normal(2000), "b": R.uniform(0, 1, 2000), "cat": R.integers(0, 4, 2000)}
+    # own generator: the shared one's state depends on which earlier tests ran (SciPy-gated ones skip)
+    rng = np.random.default_rng(2024)
+    ref = rng.standard_normal(5000)
+    assert drift_mod.psi(ref, rng.standard_normal(5000)) < 0.02
+    assert drift_mod.psi(ref, rng.standard_normal(5000) + 1.0) > 0.2
+    reference = {"a": rng.standard_normal(2000), "b": rng.uniform(0, 1, 2000), "cat": rng.integers(0, 4, 2000)}
     det = DriftDetector(reference)
     assert det.categorical == {"cat"}
-    same = det.detect({"a": R.standard_normal(800), "b": R.uniform(0, 1, 800), "cat": R.integers(0, 4, 800)})
+    same = det.detect({"a": rng.standard_normal(800), "b": rng.uniform(0, 1, 800), "cat": rng.integers(0, 4, 800)})
     assert same.drifted == [] and not same.dataset_drift
-    moved = det.detect({"a": R.standard_normal(800) + 0.5, "b": R.uniform(0, 1, 800),
-                        "cat": R.choice(4, 800, p=[0.7, 0.1, 0.1, 0.1])})
+    moved = det.detect({"a": rng.standard_normal(800) + 0.5, "b": rng.uniform(0, 1, 800),
+                        "cat": rng.choice(4, 800, p=[0.7, 0.1, 0.1, 0.1])})
     assert moved.drifted == ["a", "cat"] and moved.dataset_drift
     assert moved.features["cat"]["test"] == "chi2" and moved.features["a"]["test"] == "ks"
     md = moved.to_markdown()
     assert "Dataset drift: yes" in md and "| a | numerical | ks |" in md
-    det2 = DriftDetector(R.standard_normal((100, 2)), feature_names=["x", "y"])
-    assert set(det2.detect(R.standard_normal((50, 2))).features) == {"x", "y"}
+    det2 = DriftDetector(rng.standard_normal((100, 2)), feature_names=["x", "y"])
+    assert set(det2.detect(rng.standard_normal((50, 2))).features) == {"x", "y"}
     with pytest.raises(ValueError):
         det.detect({"a": [1.0]})
     with pytest.raises(ValueError):
-        DriftDetector(R.standard_normal((5, 2, 2)))
+        DriftDetector(rng.standard_normal((5, 2, 2)))
 
 
 def test_inference_monitor_on_live_server(tmp_path):
