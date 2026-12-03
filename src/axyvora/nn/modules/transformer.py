@@ -46,14 +46,16 @@ def _merge_masks(scores: Tensor, attn_mask: Optional[Tensor], key_padding_mask: 
         if attn_mask.dtype == np.bool_:
             scores = _ops.where(attn_mask, neg, scores)
         else:
-            scores = scores + attn_mask
+            with np.errstate(over="ignore"):  # a mask holding the dtype minimum must not overflow to -inf
+                scores = _ops.maximum(scores + attn_mask, neg)
     if key_padding_mask is not None:
         kpm = _ops.as_tensor(key_padding_mask)
         kpm = kpm.reshape((kpm.shape[0], 1, 1, kpm.shape[-1]))
         if kpm.dtype == np.bool_:
             scores = _ops.where(kpm, neg, scores)
         else:
-            scores = scores + kpm
+            with np.errstate(over="ignore"):
+                scores = _ops.maximum(scores + kpm, neg)
     return scores
 
 
@@ -72,7 +74,11 @@ def _fused_mask(attn_mask: Optional[Tensor], key_padding_mask: Optional[Tensor],
         if kpm.dtype == np.bool_:
             kpm = _ops.where(kpm, neg, 0.0).astype(dtype)
         kpm = kpm[:, None, None, :]
-        out = kpm if out is None else out + kpm
+        if out is None:
+            out = kpm
+        else:  # where both masks block, two dtype minimums would overflow to -inf: clamp to one
+            with np.errstate(over="ignore"):
+                out = _ops.maximum(out + kpm, neg)
     return out
 
 

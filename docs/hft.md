@@ -70,14 +70,27 @@ axyvora suite doctor hft               # check this machine has what the suite u
 
 `simulate` draws a latent order-flow pressure `z` (an AR(1) process). It tilts the sizes at the best
 bid and ask, so the book imbalance reveals it, and the probability that the mid moves up or down
-on the next event. `signal` sets how strongly. With `signal=0` the mid is a random walk no model can
-predict. Use that null case: a pipeline that finds an edge there is leaking information.
+on the next event. `signal` sets how strongly. With `signal=0` the mid is an exact random walk that no
+model can predict: spreads of 1 or 3 ticks are placed symmetrically around the mid, so a change in the
+spread never moves it. Use that null case. A pipeline that finds a directional edge there is leaking
+information.
 
-On 20,000 simulated snapshots with the default `signal=0.6`, level-1 imbalance correlates about
-+0.35 with the 10-step forward mid move, against about 0.02 with `signal=0`. Trading the raw imbalance
-at every crossing loses money, because each round trip pays the spread. Hysteresis
-(`exit_threshold`) and a higher entry threshold cut the number of trades, and in the template that
-turns a clearly negative backtest into a slightly positive one. These are properties of the
+Measure direction, not plain accuracy. The spread and volatility predict *whether* the mid moves, so a
+model can beat the majority class without knowing which way the price will go. The template therefore
+reports `direction_accuracy`: on rows where the mid moved, how often the model called the direction
+right (chance is 0.5).
+
+Measured over six seeds, 20,000 snapshots each:
+
+| | `signal=0.6` | `signal=0` |
+|---|---|---|
+| correlation of level-1 imbalance with the 10-step forward move | +0.35 to +0.39 | within ±0.03 |
+| template model, directional accuracy out of sample | 0.64 to 0.66 | 0.49 to 0.52 |
+
+Even so, the template's backtest is about breakeven after paying the spread (PnL +0.05, maximum
+drawdown 0.57 on the held-out 30%). Trading the raw imbalance at every crossing loses clearly.
+Hysteresis (`exit_threshold`) and a higher entry threshold cut the trading but do not create profit.
+Predicting direction and making money after costs are different problems. These are properties of the
 simulator, not of any real market.
 
 ## Backtest model

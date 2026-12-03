@@ -19,14 +19,19 @@ def test_walk_forward_never_trains_on_the_test_block():
         assert train_idx.max() + data.HORIZON < test_idx.min()
 
 
-def test_model_beats_the_baseline_out_of_sample():
+# Thresholds come from six seeds on Accelerate and OpenBLAS: with a signal, directional accuracy was
+# 0.64-0.66; without one, 0.49-0.52 (chance is 0.5). Each bound leaves a margin of 4 points or more.
+
+
+def test_model_finds_the_direction_out_of_sample():
     report = research.walk_forward(data.load(20_000), n_splits=3, epochs=6)
+    assert report["direction_accuracy"] > 0.58
     assert report["accuracy"] > report["baseline"] + 0.05
 
 
-def test_no_edge_without_a_signal():
+def test_no_directional_edge_without_a_signal():
     report = research.walk_forward(data.load(20_000, signal=0.0), n_splits=3, epochs=6)
-    assert report["accuracy"] < report["baseline"] + 0.03  # nothing to find: the model must not "find" something
+    assert report["direction_accuracy"] < 0.56  # nothing to find: the pipeline must not "find" an edge
 
 
 def test_export_and_live_loop(tmp_path):

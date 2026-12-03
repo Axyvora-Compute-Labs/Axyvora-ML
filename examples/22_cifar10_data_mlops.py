@@ -2,7 +2,8 @@
 
 1. data: write the training set as shards, stream them with ``ShardedDataset`` through
    persistent *process* workers with augmentation (random crop + flip + colour jitter);
-2. training: a CNN with experiment tracking (parameters, per-epoch metrics, TensorBoard
+2. training: a CNN with a one-cycle learning-rate schedule and a validation split held out
+   from the training data, with experiment tracking (parameters, per-epoch metrics, TensorBoard
    event files, the exported model as an artifact);
 3. evaluation: a classification report (Markdown + HTML) with a confusion matrix;
 4. registry: register the model with its metrics and promote it to production;
@@ -13,10 +14,10 @@ under a minute. ``--cifar10`` trains on the real CIFAR-10 (downloads 163 MB once
 Run: python examples/22_cifar10_data_mlops.py [--cifar10] [--epochs N]
 Then: tensorboard --logdir <printed experiments directory>
 
-Expected output (synthetic data, Apple M-series laptop, ~24 s):
-    data: 3000 training images in 6 shards, 4 persistent worker processes
-    epoch 1: val_accuracy 0.465 ... epoch 4: val_accuracy 0.867
-    test accuracy 0.867, macro F1 0.844
+Expected output (synthetic data, Apple M-series laptop, ~20 s; the same on Linux OpenBLAS and NumPy 1.23):
+    data: 2500 training images in 5 shards, 4 persistent worker processes
+    epoch 1: val_accuracy 0.416 ... epoch 4: val_accuracy 0.990
+    test accuracy 0.987, macro F1 0.987
     registry: clf version 1 -> production
     drift on the brightness-shifted test set: yes (input.mean, input.std drifted); on the clean test set: no
 """
@@ -77,6 +78,9 @@ def main():
         x_te, y_te = synthetic_cifar(600, seed=1)
         names = [str(i) for i in range(10)]
 
+    n_val = len(x_tr) // 6  # validation comes from the training data; the test set is only used once, at the end
+    x_tr, y_tr, x_val, y_val = x_tr[n_val:], y_tr[n_val:], x_tr[:n_val], y_tr[:n_val]
+
     work = tempfile.mkdtemp(prefix="axyvora-ex22-")
     shard_paths = write_shards((x_tr, y_tr), os.path.join(work, "shards"), samples_per_shard=500)
     train_loader = DataLoader(ShardedDataset(os.path.join(work, "shards", "*.npz"), shuffle_shards=True,
@@ -94,11 +98,16 @@ def main():
     params = {"epochs": args.epochs, "lr": 3e-3, "batch_size": 64, "dataset": "cifar10" if args.cifar10 else "synth"}
     tracker = Tracker(os.path.join(work, "experiments"))
     with tracker.start_run("cifar10", params=params, tensorboard=True) as run:
-        trainer = Trainer(model, ax.optim.AdamW(model.parameters(), lr=params["lr"]), nn.CrossEntropyLoss(),
-                          metrics=["accuracy"], callbacks=[TrackingCallback(run)], verbose=0)
+        opt = ax.optim.AdamW(model.parameters(), lr=params["lr"])
+        steps = args.epochs * (-(-len(x_tr) // params["batch_size"]) + 1)  # +1 per epoch: shard boundaries
+        # one-cycle: warm up, then anneal to ~0, so the last epoch ends on a settled model instead of
+        # wherever a constant learning rate happens to leave it
+        sched = ax.optim.lr_scheduler.OneCycleLR(opt, max_lr=params["lr"], total_steps=steps)
+        trainer = Trainer(model, opt, nn.CrossEntropyLoss(), metrics=["accuracy"], scheduler=sched,
+                          scheduler_interval="step", callbacks=[TrackingCallback(run)], verbose=0)
         for epoch in range(args.epochs):
             train_loader.dataset.set_epoch(epoch)
-            trainer.fit(train_loader, val_data=(x_te, y_te), epochs=1)
+            trainer.fit(train_loader, val_data=(x_val, y_val), epochs=1)
             val = run.metric_history("val_accuracy")
             print(f"epoch {epoch + 1}: val_accuracy {val[-1][1]:.3f}" if val else f"epoch {epoch + 1}")
         train_loader.close()

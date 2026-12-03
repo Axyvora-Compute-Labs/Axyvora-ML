@@ -408,9 +408,9 @@ flowchart LR
   and hashed, HMAC-signed `.axfw` bundles.
 * **Templates** `hft` and `edge`, tested in this suite and against the built wheel in CI.
 * Measured, all on synthetic data:
-  * the HFT template's model reaches 0.58 accuracy against a 0.45 majority baseline out of sample, and
-    finds nothing on the null market;
-  * its backtest is only slightly positive after paying the spread;
+  * the HFT template's model calls the direction of moves right 64-66% of the time out of sample, and
+    stays at chance (49-52%) on the null market, over six seeds each;
+  * its backtest is about breakeven after paying the spread;
   * the edge template's int8 firmware keeps 99.7% accuracy in 3.3 kB of weights;
   * on an Apple-silicon laptop, `FastPredictor` runs a 10 → 32 → 3 MLP at 4.4 µs p50 against 9.8 µs for
     `InferenceSession`, and the generated C at 0.2 to 0.6 µs.

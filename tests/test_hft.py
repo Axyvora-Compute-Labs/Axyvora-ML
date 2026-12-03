@@ -106,6 +106,17 @@ def test_backtest_by_hand():
         hft.backtest(np.zeros(3), md)
 
 
+def test_spread_changes_never_move_the_mid():
+    # an even spread would shift the mid by half a tick and revert: a mechanical edge in the "null" market
+    md = hft.simulate(20_000, seed=4, signal=0.0)
+    m = hft.mid(md) / md.tick
+    np.testing.assert_allclose(m % 1, 0.5, atol=1e-6)  # always on the half tick
+    assert set(np.unique(np.round(hft.spread(md) / md.tick))) == {1, 3}
+    fwd = hft.forward_return(hft.mid(md), 10)
+    v = ~np.isnan(fwd)
+    assert abs(np.corrcoef(hft.spread(md)[v], fwd[v])[0, 1]) < 0.03
+
+
 def test_simulated_signal_is_found_and_absent_without_it():
     fwd = {}
     for s in (0.6, 0.0):

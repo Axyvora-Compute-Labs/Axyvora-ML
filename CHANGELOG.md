@@ -251,6 +251,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Attention with additive masks**: adding a mask that holds the dtype's minimum overflowed to `-inf`,
+  which turned a fully masked row into NaN (and printed an overflow warning). Scores are now clamped,
+  matching boolean masks.
+- **Reliable examples**:
+  - example 18 trains until the model has converged (up to 1200 steps) instead of a fixed 400, which
+    failed on Linux OpenBLAS;
+  - example 22 uses a one-cycle learning-rate schedule and a validation split held out from the
+    training data, instead of a constant learning rate validated on the test set. Its test accuracy
+    oscillated between 0.75 and 0.87 depending on the BLAS; it is now 0.987 on Accelerate, on
+    OpenBLAS and on NumPy 1.23.
+- **HFT simulator null case**: with `signal=0` the spread alternated between 1 and 2 ticks, so the mid
+  shifted half a tick and reverted, which is a learnable directional edge. Spreads are now 1 or 3 ticks
+  around a fixed mid. The `hft` template's null test now checks directional accuracy (chance 0.5)
+  instead of beating the majority class, which a model can do from the spread alone. Its thresholds
+  come from six seeds on two BLAS libraries.
 - `tools/new_facet.py` wrote facet summaries longer than one line as a single line that failed ruff's
   line-length check; it now wraps them into adjacent string literals.
 
