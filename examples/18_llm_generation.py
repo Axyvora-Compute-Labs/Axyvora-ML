@@ -12,7 +12,7 @@ Pass ``--hf DIR`` to generate with a real Hugging Face checkpoint instead
 Run: python examples/18_llm_generation.py [--hf DIR] [--prompt TEXT]
 
 Expected output (measured on an Apple M-series laptop; ~17 s):
-    step   0  loss 5.533 ... step 399  loss 0.053
+    step   0  loss 5.533 ... step 399  loss 0.05
     streamed:  fox jumps over the lazy dog. A journey of a thousand miles
     greedy:   'A journey of a thousand miles begins with a s'
     greedy continuation reproduces the training text: True
@@ -60,16 +60,42 @@ model = llm.CausalLM(cfg)
 opt = ax.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=0.01)
 rng = np.random.default_rng(0)
 seq_len, batch = 64, 16
-for step in range(400):
-    starts = rng.integers(0, len(data) - seq_len - 1, batch)
-    xb = np.stack([data[s:s + seq_len + 1] for s in starts])
-    loss = F.cross_entropy(model(xb[:, :-1]).reshape(-1, 256), ax.tensor(xb[:, 1:].reshape(-1)))
-    opt.zero_grad()
-    loss.backward()
-    opt.step()
-    if step % 100 == 0 or step == 399:
-        print(f"step {step:3d}  loss {float(loss.item()):.3f}")
-final_loss = float(loss.item())
+recent: list = []
+
+
+def train_steps(n, first):
+    """``n`` optimizer steps on random windows; the loss is averaged over the last 20 steps."""
+    for step in range(first, first + n):
+        starts = rng.integers(0, len(data) - seq_len - 1, batch)
+        xb = np.stack([data[s:s + seq_len + 1] for s in starts])
+        loss = F.cross_entropy(model(xb[:, :-1]).reshape(-1, 256), ax.tensor(xb[:, 1:].reshape(-1)))
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        recent.append(float(loss.item()))
+        del recent[:-20]
+        if step % 100 == 0:
+            print(f"step {step:3d}  loss {recent[-1]:.3f}")
+    return first + n
+
+
+prompt = "A journey of a "
+
+
+def greedy_text():
+    model.eval()
+    out = tok.decode(llm.generate(model, tok.encode(prompt), max_new_tokens=30, eos_token_id=None))
+    model.train()
+    return out
+
+
+# Memorising 400 bytes takes about 400 steps; how sharply it converges depends on the BLAS, so keep going
+# (up to 1200 steps) until the loss is low and the greedy continuation is right.
+steps = train_steps(400, 0)
+while steps < 1200 and not (np.mean(recent) < 0.1 and greedy_text().startswith("A journey of a thousand miles")):
+    steps = train_steps(100, steps)
+final_loss = float(np.mean(recent))
+print(f"step {steps - 1:3d}  loss {final_loss:.3f}  (mean of the last {len(recent)} steps)")
 model.eval()
 
 print("streamed: ", end="")
@@ -80,7 +106,6 @@ for piece in llm.stream_text(model, tok, args.prompt, max_new_tokens=args.max_ne
     print(piece, end="", flush=True)
 print()
 
-prompt = "A journey of a "
 greedy = tok.decode(llm.generate(model, tok.encode(prompt), max_new_tokens=30, eos_token_id=None))
 print(f"greedy:   {greedy!r}")
 reproduces = greedy.startswith("A journey of a thousand miles")
