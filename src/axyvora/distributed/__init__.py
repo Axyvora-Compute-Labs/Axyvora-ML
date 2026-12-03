@@ -394,6 +394,25 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _pipe_ready(conn: Any, timeout: float) -> bool:
+    """``conn.poll(timeout)``, treating a pipe whose writer has gone as readable.
+
+    On POSIX, ``poll`` then returns True and ``recv`` raises ``EOFError``. On Windows ``poll``
+    itself raises ``BrokenPipeError`` ([WinError 109]) once the worker process has exited."""
+    try:
+        return conn.poll(timeout)
+    except OSError:  # BrokenPipeError on Windows: the next recv reports end of file
+        return True
+
+
+def _pipe_recv(conn: Any) -> Any:
+    """``conn.recv()``; a closed pipe raises ``EOFError`` on every platform."""
+    try:
+        return conn.recv()
+    except OSError as e:  # Windows: BrokenPipeError instead of EOFError
+        raise EOFError(str(e)) from None
+
+
 def _root_cause(first: str, pipes: list, done: list, wait: float = 2.0) -> str:
     """Collect the other ranks' errors for a moment; report the root cause before the consequences.
 
@@ -403,9 +422,9 @@ def _root_cause(first: str, pipes: list, done: list, wait: float = 2.0) -> str:
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
         for r, conn in enumerate(pipes):
-            if not done[r] and conn.poll(0):
+            if not done[r] and _pipe_ready(conn, 0):
                 try:
-                    status, payload = conn.recv()
+                    status, payload = _pipe_recv(conn)
                 except EOFError:
                     done[r] = True
                     continue
@@ -454,17 +473,18 @@ def launch(fn: Callable, nprocs: int, args: Sequence[Any] = (), timeout: float =
             for r, (conn, p) in enumerate(zip(pipes, procs)):
                 if done[r]:
                     continue
-                if conn.poll(0.05):
+                if _pipe_ready(conn, 0.05):
                     try:
-                        status, payload = conn.recv()
+                        status, payload = _pipe_recv(conn)
                     except EOFError:
+                        p.join(1)  # let the exit code settle so the message says how the rank ended
                         status, payload = "error", f"rank {r} exited (code {p.exitcode}) without a result"
                     if status == "ok":
                         results[r], done[r] = payload, True
                     else:
                         failed = payload
                         break
-                elif not p.is_alive() and not conn.poll(0):
+                elif not p.is_alive() and not _pipe_ready(conn, 0):
                     failed = f"rank {r} exited unexpectedly (exit code {p.exitcode})"
                     break
             if time.monotonic() > deadline:

@@ -1,0 +1,58 @@
+"""Pretrain the base model, then teach it a style with a LoRA adapter.
+
+    python -m __PACKAGE__.train --out checkpoints
+    python -m __PACKAGE__.serve --checkpoints checkpoints "Axyvora trains small models"
+
+Writes ``checkpoints/base`` (safetensors + config) and ``checkpoints/adapter`` (only the LoRA
+weights: a small fraction of the model).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from typing import Optional, Sequence
+
+from axyvora import finetune, llm
+
+from . import lm
+
+#: the projections that get LoRA adapters (attention and MLP)
+LORA_TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+ADAPTER = "style"
+
+
+def pretrain(steps: int = 150, seed: int = 0) -> tuple:
+    model = lm.build_model(seed=seed)
+    return model, lm.train(model, lm.BASE_TEXT, steps, lr=3e-3, seed=seed)
+
+
+def adapt(model: llm.CausalLM, steps: int = 150, rank: int = 8, seed: int = 1) -> list:
+    """Freeze the base weights and train a LoRA adapter named ``ADAPTER`` on ``lm.STYLE_TEXT``."""
+    finetune.apply_lora(model, targets=LORA_TARGETS, r=rank, alpha=2 * rank, adapter_name=ADAPTER)
+    return lm.train(model, lm.STYLE_TEXT, steps, lr=8e-3, params=finetune.trainable_parameters(model), seed=seed)
+
+
+def run(out: str = "checkpoints", steps: int = 150) -> dict:
+    model, base_losses = pretrain(steps)
+    llm.save_pretrained(model, os.path.join(out, "base"))
+    adapter_losses = adapt(model, steps)
+    finetune.save_adapter(model, os.path.join(out, "adapter"), adapter_name=ADAPTER)
+    return {"base_loss": [round(base_losses[0], 3), round(base_losses[-1], 3)],
+            "adapter_loss": [round(adapter_losses[0], 3), round(adapter_losses[-1], 3)],
+            "trainable_fraction": round(finetune.count_parameters(model, True) / finetune.count_parameters(model), 3),
+            "checkpoints": out}
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Pretrain the __TITLE__ model and train its LoRA adapter.")
+    parser.add_argument("--out", default="checkpoints")
+    parser.add_argument("--steps", type=int, default=150)
+    args = parser.parse_args(argv)
+    print(json.dumps(run(args.out, args.steps), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

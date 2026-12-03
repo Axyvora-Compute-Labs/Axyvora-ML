@@ -49,6 +49,18 @@ class Mul(Function):
 
 Every subclass is registered by name in `OP_REGISTRY`, which is how exported graphs find their kernels.
 
+```mermaid
+flowchart LR
+    call(["Mul.apply(a, b)"]) --> need{"grad mode on and<br/>an input requires grad?"}
+    need --> fwd["forward(ctx, a.data, b.data)<br/>NumPy arrays in, array out"]
+    fwd --> wrap["wrap in a Tensor"]
+    wrap --> link{"needs a<br/>gradient?"}
+    link -- yes --> ctx["attach a Context:<br/>inputs, attrs, versions,<br/>weak ref to the output"]
+    link -- no --> obs
+    ctx --> obs["notify the observer<br/>(Tracer or Profiler), if any"]
+    obs --> out(["Tensor"])
+```
+
 ## Backward passes are differentiable
 
 `backward` methods use tensor operations, not raw arrays. When the engine runs with `create_graph=True`, those
@@ -65,6 +77,16 @@ double-VJP trick). Hot paths use fused backward primitives that are *also* diffe
 3. reverse sweep: call `backward`, check shapes, cast gradients to the input dtype, accumulate;
 4. release saved references (unless `retain_graph`) so activations can be freed.
 
+```mermaid
+flowchart LR
+    roots(["loss.backward()"]) --> topo["iterative DFS<br/>topological order"]
+    topo --> prune["prune to the sub-graph<br/>that reaches the inputs"]
+    prune --> sweep["reverse sweep: backward(ctx, g)<br/>check shapes, cast dtypes"]
+    sweep --> acc["accumulate into .grad"]
+    sweep --> free["free saved tensors<br/>unless retain_graph"]
+    sweep -- "create_graph=True" --> rec["backward ops are recorded:<br/>gradients of gradients"]
+```
+
 When no graph is being recorded and no tracer is active, gradients are accumulated in place into
 engine-owned buffers and slice gradients are scattered straight into one buffer.
 
@@ -79,15 +101,32 @@ slices along the mapped axes and stacks results.
 
 The `Tracer` is an observer: it assigns value ids to tensors, records `(op, input ids, attrs, output id)`
 for every `Function.apply`, and treats unknown tensors as captured constants. It also enforces purity:
-converting a traced value to Python raises `ConcretizationError`; in-place updates, `.backward()` and
-`optimizer.step()` raise `TracingError`. Because backward rules are tensor ops, tracing
+in-place updates, `.backward()` and `optimizer.step()` raise `TracingError`. When Python reads a traced
+value (`if x.sum() > 0`), `ax.jit` records the value as a *guard* and keeps tracing; `ax.export` raises
+`ConcretizationError` instead, because an exported file has no Python to fall back on. Because backward rules are tensor ops, tracing
 `value_and_grad(loss)` captures forward *and* backward in one flat graph.
 
 `Graph` holds nodes, inputs, outputs and constants; passes implement identity elimination, dead-code
 elimination and (at export) constant folding. The `Executor` turns a graph into a plan of
 `(forward_fn, input ids, attrs, output id, values to free)` and runs it on raw arrays.
 
-`ax.jit` caches one graph per input signature; captured parameters are read live at every call.
+`ax.jit` caches graphs per input signature, each with the guards recorded while tracing; a call replays
+the first graph whose guards hold, traces a new specialisation when none does, and after
+`max_specializations` runs the function eagerly. Captured parameters are read live at every call.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Lookup: call with arguments
+    Lookup --> Trace: new input signature
+    Lookup --> CheckGuards: signature cached
+    CheckGuards --> Replay: a specialisation's guards hold
+    CheckGuards --> Trace: no guard set matches
+    Trace --> Replay: graph and guards cached
+    CheckGuards --> Eager: max_specializations reached
+    Replay --> [*]
+    Eager --> [*]
+```
+
 `ax.export` additionally snapshots constants into named weights, infers symbolic dimensions by re-tracing
 with different sizes, and serialises everything into `.axm`.
 

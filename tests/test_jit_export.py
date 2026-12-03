@@ -47,12 +47,20 @@ def test_jit_falls_back_to_eager_when_grads_needed():
     assert lin.weight.grad is not None
 
 
-def test_jit_errors_on_data_dependent_control_flow_and_side_effects():
-    def bad(x):
+def test_jit_specializes_data_dependent_control_flow_export_stays_strict():
+    def branchy(x):
         return x * 2 if x.sum() > 0 else x
 
-    with pytest.raises(ConcretizationError):
-        ax.jit(bad)(ax.ones(3))
+    f = ax.jit(branchy)
+    np.testing.assert_allclose(f(ax.ones(3)).numpy(), 2 * np.ones(3))
+    np.testing.assert_allclose(f(-ax.ones(3)).numpy(), -np.ones(3))  # guard fails -> second specialisation
+    np.testing.assert_allclose(f(ax.ones(3)).numpy(), 2 * np.ones(3))
+    assert f.num_specializations == 2 and f.stats["traces"] == 2
+    with pytest.raises(ConcretizationError):  # an exported graph has no Python to fall back on
+        ax.export(branchy, ax.ones(3))
+
+
+def test_jit_errors_on_side_effects():
 
     def mutate(x):
         y = ax.zeros(3)

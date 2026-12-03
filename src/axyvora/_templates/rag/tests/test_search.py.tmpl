@@ -1,0 +1,58 @@
+"""Retrieval quality on labelled questions, and cited answers."""
+
+import os
+
+import pytest
+from axyvora import rag
+
+from __PACKAGE__ import ask
+from __PACKAGE__.search import KnowledgeBase
+
+KNOWLEDGE = os.path.join(os.path.dirname(__file__), "..", "knowledge")
+
+#: question -> the document that answers it (extend this with your own questions)
+LABELLED = {
+    "How do I roll back a deployment?": "deployments.md",
+    "Who should I page when production is down?": "incidents.md",
+    "What do I set up on my first day?": "onboarding.md",
+    "How should commit messages be written?": "style-guide.md",
+    "When do I get production access?": "onboarding.md",
+    "What goes into an incident review?": "incidents.md",
+}
+
+
+@pytest.fixture(scope="module")
+def kb():
+    return KnowledgeBase.from_directory(KNOWLEDGE)
+
+
+def test_every_document_is_indexed(kb):
+    assert sorted(d.id for d in kb.documents) == ["deployments.md", "incidents.md", "onboarding.md",
+                                                  "style-guide.md"]
+
+
+def test_retrieval_finds_the_right_document(kb):
+    questions = list(LABELLED)
+    relevant = [{LABELLED[q]} for q in questions]
+    report = rag.evaluate_retrieval(kb.retriever, questions, relevant, k=3, key=lambda i: kb.chunks[i].doc_id)
+    assert report["recall@3"] == 1.0
+    top1 = [kb.search(q, 1)[0][0].doc_id for q in questions]
+    assert sum(d == LABELLED[q] for q, d in zip(questions, top1)) >= len(questions) - 1
+
+
+def test_answers_cite_their_sources(kb):
+    result = kb.ask("How do I roll back a deployment?")
+    assert result["sources"][0] == "deployments.md"
+    assert "previous release" in result["answer"] and result["answer"].endswith("[1]")
+    assert "[1] (deployments.md)" in result["prompt"]
+
+
+def test_a_generator_receives_the_prompt(kb):
+    seen = []
+    result = kb.ask("Who should I page?", generator=lambda prompt: seen.append(prompt) or "the on-call engineer [1]")
+    assert result["answer"] == "the on-call engineer [1]" and seen == [result["prompt"]]
+
+
+def test_command_line(capsys):
+    assert ask.main(["How long does a rollback take?", "--docs", KNOWLEDGE]) == 0
+    assert '"deployments.md"' in capsys.readouterr().out

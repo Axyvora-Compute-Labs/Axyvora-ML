@@ -1,0 +1,17 @@
+"""__TITLE__: custom operators and tools that extend Axyvora ML.
+
+Importing the package registers its operators. Installed, it is also found through entry points
+(see ``pyproject.toml``): models that use its ops load without an explicit import, and
+``axyvora __PROJECT__`` runs its command.
+"""
+
+from . import ops
+from .ops import bias_gelu
+
+__all__ = ["bias_gelu", "ops", "register"]
+__version__ = "0.1.0"
+
+
+def register() -> dict:
+    """Entry point of the ``axyvora.plugins`` group: called once by ``axyvora.plugins.load()``."""
+    return {"ops": [op.name for op in ops.OPS], "version": __version__}

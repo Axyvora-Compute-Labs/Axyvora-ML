@@ -8,6 +8,106 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+#### Developer platform, release engineering and documentation
+
+- **Developer platform**
+  - **Facet manifest** (`src/axyvora/_facets.py`): one declaration per subpackage drives lazy imports,
+    the contents of `axyvora-runtime`, `axyvora info --facets` and the facet contract tests
+    (`tests/test_facets.py`). `tools/new_facet.py` adds a subpackage wired in everywhere.
+  - **Plugins** (`axyvora.plugins`): installed packages extend Axyvora through the `axyvora.ops`,
+    `axyvora.cli` (new `axyvora` subcommands) and `axyvora.plugins` entry-point groups; failures are
+    reported (`PluginWarning`, `plugins.errors()`) instead of breaking anything.
+  - **Project templates** (`axyvora init`, `ax.scaffold`): `classifier`, `llm`, `rag` and `extension`
+    projects with tests, a ruff configuration, a GitHub Actions workflow and a README. Every template's
+    tests run in this test suite and against the built wheel in CI.
+  - `axyvora info --facets`: the capability map with optional dependencies and installed plugins;
+    `python -m axyvora` runs the CLI.
+- **Release engineering**
+  - `tools/release.py` (`version`, `bump`, `check`, `notes`, `dev-version`) and `tools/check_dist.py`.
+  - Release workflow: PyPI trusted publishing, TestPyPI dry runs with unique `.devN` versions,
+    verification of the exact files on Linux, macOS and Windows, GitHub releases with notes from this
+    changelog, and build provenance for public repositories.
+  - CI tests Python 3.9 to 3.14 and NumPy 1.23 to 2.x on three OSes. It also lints the workflows
+    (actionlint), builds the docs with `--strict`, builds and checks both distributions, and installs the
+    built wheel to run every project template. A single `CI passed` check can be required for merging.
+  - `axyvora-runtime` metadata matches the main package (classifiers, project URLs, NOTICE); `make dist`,
+    `make check-dist`, `make release-check` and `make ci`.
+- **Documentation**: a rewritten README; new guides for extending Axyvora, project templates and CI/CD;
+  a step-by-step release guide (RELEASING.md); Mermaid diagrams across the guides and ARCHITECTURE.md;
+  linear algebra (differentiable vs eager functions) in the tensors guide.
+
+#### Advanced capabilities
+
+- **Advanced capabilities (ROADMAP §15, 30 features, 7 milestones; guide: `docs/advanced.md`; measured
+  results: BENCHMARKS.md Run 4).**
+  - **Core**
+    - `ax.jit` compiles data-dependent Python control flow: guarded specialisations, with an eager fallback.
+    - `amp.autocast` gives op-level mixed precision.
+    - `func.checkpoint_sequential` and `Module.gradient_checkpointing_enable()` (Sequential,
+      TransformerEncoder, CausalLM; 3.9× lower peak memory measured).
+    - `ax.sparse`: COO/CSR tensors with a differentiable sparse-dense product.
+    - `ax.library`: a custom-operator SDK (`custom_op`, `opcheck`, ONNX custom domains, `axyvora.ops`
+      entry-point plugins).
+  - **LLM serving**
+    - `llm.LLMEngine`: paged KV cache, prefix caching, continuous batching with preemption, and
+      per-request LoRA adapters (`finetune.multi_adapter_batch`).
+    - `llm.speculative_generate`: exact greedy output and exact rejection sampling. It is slower on the
+      CPU backend (see BENCHMARKS).
+  - **Systems**
+    - Triton kernel source generation for fused element-wise programs (hardware-gated).
+    - `distributed.tensor_parallel`: Megatron-style column/row-parallel layers and `parallelize_llm`.
+    - `ax.memory.CachingAllocator`.
+    - `ax.hardware`: inventory, batch-size planning, device and thread choice.
+    - `ax.compile(model, autotune=x)`: measured, cached pass and kernel configuration.
+  - **Model optimisation**
+    - `ax.distill`: logit and feature distillation.
+    - `ax.prune`: magnitude, global, N:M, gradual and structured channel pruning.
+    - `ax.nas`: constrained multi-objective search and a one-shot elastic supernet.
+    - `ax.tune` adds `EvolutionSampler`, `n_jobs` parallel trials, `trial.metrics` and `Study.pareto_front`.
+  - **Learning paradigms**
+    - `ax.federated`: FedAvg/FedProx, median and trimmed-mean aggregation, secure aggregation masks,
+      DP-FedAvg and split learning.
+    - `ax.gnn`: GCN, GraphSAGE, GAT and pooling.
+    - `ax.timeseries`: baselines, DLinear, N-BEATS, metrics and backtesting.
+    - `ax.online`: ADWIN, Page-Hinkley, a streaming learner and prequential evaluation.
+    - `ax.rl`: CartPole, GridWorld, DQN and PPO.
+  - **AI applications**
+    - `ax.vectordb`: flat, IVF and HNSW indexes, metadata filters and persistence.
+    - `ax.rag`: chunking, BM25, dense and hybrid retrieval, a pipeline with citations, and evaluation.
+    - `ax.multimodal`: ViT, text encoder and CLIP.
+    - `ax.synthetic`: Gaussian copula, SMOTE, and fidelity, utility and privacy metrics.
+  - **Governance**
+    - `ax.watermark`: Kirchenbauer text watermark, Uchida weight watermark, and signed lineage records.
+    - `ax.energy`: RAPL and NVML measurement or labelled estimates, carbon, and a Trainer callback.
+  - `GenerationConfig.logits_processors` hook.
+  - Examples 29–33; `benchmarks/llm_serving.py`; 109 new tests.
+
+#### Research tools
+
+- **Mixture of Experts** — `nn.MoE(d_model, d_hidden, num_experts, top_k)`: a linear router with top-k routing
+  (Switch / GShard / Mixtral), renormalised gates, optional SwiGLU experts, and a capacity factor that drops
+  overflow tokens (counted in `moe.dropped`). It adds a Switch load-balancing loss and an ST-MoE router
+  z-loss (`moe.aux_loss`, `nn.moe_aux_loss(model)`). Sparse dispatch is used for training; dense dispatch
+  gives identical results and is used automatically for export, so MoE models export to `.axm` and ONNX.
+- **Hyperparameter search** — `ax.tune.run(objective, space, sampler="tpe"|"random"|"grid",
+  scheduler=tune.ASHA()|tune.MedianStopping())`. Search spaces use `uniform`, `loguniform`, `randint` and
+  `choice`/`grid`. The TPE sampler uses Thompson sampling for categorical parameters. Early stopping works
+  through `trial.report(value, step)`. Searches are seeded and reproducible, failed trials are recorded
+  with their tracebacks, trials can be logged to an experiment tracker, and results export to CSV
+  (`Study.to_csv`). Not part of the runtime-only package.
+- **Weight averaging** — `ax.optim.swa_utils` (`AveragedModel`, `get_ema_multi_avg_fn`, `SWALR`, `update_bn`;
+  same API as `torch.optim.swa_utils`) and the `WeightAveraging("ema"|"swa")` Trainer callback.
+- **Trainer** — `fit(resume_from=path)` and the `TrainingCheckpoint` callback resume an interrupted run
+  exactly. The saved state includes the epoch, the history and the RNG state, so the result equals that of an
+  uninterrupted run. `Trainer.lr_find()` runs the learning-rate range test, restores all state afterwards
+  and suggests a learning rate.
+- **Editor autocompletion** — lazily imported names (`ax.nn`, `ax.tune`, `ax.Linear`, `ax.MoE`, `ax.Trainer`,
+  ...) are visible to static analysers through a `TYPE_CHECKING` import block, and to REPLs and Jupyter
+  through `__dir__`. Verified with Jedi.
+- `docs/research.md`, `tests/test_research_features.py` (32 tests).
+
+#### Model graph viewer and export metadata
+
 - **Model graph viewer** — `axyvora view model.onnx|model.axm` (or `ax.viewer.serve(module, example_inputs=x)`)
   opens a Netron-style interactive graph in the browser. Weights are listed inside their nodes and shapes are
   labelled on the edges. Node, tensor and model panels show attributes, weight statistics, histograms and
@@ -26,13 +126,15 @@ All notable changes to this project are documented here. The format follows
   autoencoder, transformer classifier, Llama-style LM, GRU) to `.onnx` + `.axm` + viewer pages, checked with
   `onnx.checker` and ONNX Runtime.
 
+#### Production features
+
 - **Int8 arithmetic** — `ax.quantization.quantize(model, dtype="int8", mode="dynamic"|"static"|"weight_only")`.
   The dynamic and static modes replace `Linear` layers with `Int8QuantizedLinear` (op `Int8Linear`): int8
   activations (per-row dynamic, or calibrated static scale) × int8 weights with exact int32 accumulation, then
   rescaling. Exports to `.axm` and to ONNX `MatMulInteger`; 1.25–1.7× faster than fp32 in ONNX Runtime. In
   Axyvora's NumPy runtime it is *slower* than fp32 (no int8 GEMM in NumPy; see BENCHMARKS.md).
   `weight_only` is the previous `quantize_dynamic` behaviour.
-- **Runtime-only package** — `tools/build_runtime.py` builds an `axyvora-runtime` wheel (157 kB, NumPy only)
+- **Runtime-only package** — `tools/build_runtime.py` builds an `axyvora-runtime` wheel (243 kB with the newer runtime facets, NumPy only)
   with `load_model` / `InferenceSession`, the graph compiler, serving (HTTP / gRPC), the CLI and ONNX export of
   `.axm` files, without the training packages. Importing an omitted module raises a clear error.
 - **API shortcuts** — `ax.Sequential`, `ax.Linear`, `ax.ReLU`, ... (every `nn` class at the top level),
@@ -40,7 +142,7 @@ All notable changes to this project are documented here. The format follows
   targets and MSE otherwise. `Module.save(path)` writes `.axm` / `.onnx` (input shape inferred from the
   last call) or `.safetensors` / `.axs` weights. `Module.load(path)` reads the weight formats.
 - **ONNX export** — `ax.onnx.export(model_or_program_or_axm, example_inputs, path)` writes ONNX opset 17 with
-  no dependency on the `onnx` package (built-in protobuf codec). 102 Axyvora ops are lowered, dynamic
+  no dependency on the `onnx` package (built-in protobuf codec). Over 100 Axyvora ops are lowered, dynamic
   dimensions become `dim_param`s with run-time `Shape` arithmetic, NumPy dtype promotion is reproduced with
   `Cast`s, int8-quantized weights are kept via `DequantizeLinear`. Custom ops: `ax.onnx.register_op`.
 - **Distributed training** (`ax.distributed`) — TCP process groups, ring all-reduce, broadcast, all-gather,
@@ -106,8 +208,34 @@ All notable changes to this project are documented here. The format follows
 - Example 17 (`examples/17_onnx_interop.py`), `docs/onnx.md`, ONNX benchmarks, `ROADMAP.md`,
   `ARCHITECTURE.md`, `API_REFERENCE.md`, `BENCHMARKS.md`.
 
+### Changed
+
+- `import axyvora` derives its lazy subpackages and the runtime package's exclusions from the facet
+  manifest (same contents as before, plus `plugins` and `scaffold`).
+- `library.load_plugins` reports a plugin that fails to import and skips it, instead of raising.
+- `axyvora info` reports the package flavour (`full` or `runtime`).
+- The test matrix runs Python 3.9 on Ubuntu 24.04, the newest runner image without it; GitHub Actions
+  were updated to their current major versions; the Docs workflow skips deployment, with a notice,
+  while GitHub Pages is not enabled.
+- `import axyvora` no longer imports `nn`, `optim`, `data`, `train` and the other training / research
+  subpackages eagerly; they load on first attribute access (`ax.nn`) or import, unchanged for users.
+
 ### Fixed
 
+- **Drift detection**: the categorical test compared the current sample with the reference
+  *proportions* as if they were exact. That raised false alarms in 13.7% of same-distribution
+  comparisons at α = 0.05 (2,000 vs 800 rows). It is now a chi-square test of homogeneity, equal to
+  `scipy.stats.chi2_contingency(correction=False)`, with a 5.3% false-alarm rate.
+- `dtypes.round_to_bfloat16` failed on 0-d inputs with NumPy 1.x (`uint64 >> int` promoted to float64).
+- The distributed launcher crashed on Windows when a worker exited (`PipeConnection.poll` raises
+  `BrokenPipeError` there instead of reporting end of file).
+- `tools/build_runtime.py` shipped `onnx/importer.py` in the runtime wheel when built on Windows
+  (path separators).
+- Tests that depended on test order or timing: the drift test now has its own random generator (it
+  shared one with a SciPy-only test), the access-log test waits for the server thread, and the codegen
+  test builds its inputs in the right dtype under NumPy 1.x.
+- `func.checkpoint` left the parameters inside the checkpointed function without gradients when no
+  input required a gradient.
 - Files written by `ax.export(...).save`, `ax.onnx.export(path=...)`, `ax.save` and dataset downloads were
   created with mode `0600` (owner only) because of the temporary file used for atomic writes; they now get the
   usual permissions from the umask (e.g. `0644`).
@@ -115,14 +243,6 @@ All notable changes to this project are documented here. The format follows
   advanced it; the generator state is now restored. `test_imported_model_is_trainable_and_matches_gradients`
   relied on that hidden state (it fitted random targets and passed or failed depending on test order); it now
   seeds explicitly and fits a learnable target.
-
-### Changed
-
-- `import axyvora` no longer imports `nn`, `optim`, `data`, `train` and the other training / research
-  subpackages eagerly; they load on first attribute access (`ax.nn`) or import, unchanged for users.
-
-### Fixed
-
 - CIFAR-10 / IMDB MD5 checksums verified against the real archives; the opt-in network test passes.
 - `Trainer.fit` crashed on loaders over iterable (streaming) datasets (called `len()` on them).
 - `DataLoader` ignored `transform` for iterable datasets.
@@ -137,7 +257,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.1.0] - 2026-12-02
 
-First public release.
+First version (not tagged or uploaded to PyPI).
 
 ### Added
 

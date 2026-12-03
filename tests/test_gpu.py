@@ -115,7 +115,8 @@ def test_generated_expression_matches_interpreter(k, dtype):
     prog = PROGRAMS[k]
     n = 1 + max(a[1] for _, _, args in prog for a in args if a[0] == "i")
     shapes = [(3, 4), (4,), ()][:n]
-    xs = [(R.standard_normal(s) * 0.5).astype(dtype) + (1.5 if j else 0) for j, s in enumerate(shapes)]
+    # cast last: under NumPy 1.x promotion, float32 0-d array + Python float gives float64
+    xs = [(R.standard_normal(s) * 0.5 + (1.5 if j else 0)).astype(dtype) for j, s in enumerate(shapes)]
     desc = codegen.build(prog, [x.dtype for x in xs])
     assert desc is not None and desc["c"].startswith("y = ")
     fn = codegen.numpy_function(prog, n)

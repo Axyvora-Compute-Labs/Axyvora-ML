@@ -1,0 +1,109 @@
+"""The facet contract: every subpackage is declared once, in ``_facets.py``, and is complete.
+
+When you add a facet (``python tools/new_facet.py``), these tests tell you what is still missing:
+the manifest entry, the editor-visible import, the API reference, tests, or a guide.
+"""
+
+import ast
+import importlib
+import importlib.util
+import os
+import re
+import sys
+
+import pytest
+
+import axyvora as ax
+from axyvora import _facets
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+SRC = os.path.join(ROOT, "src", "axyvora")
+NAMES = [f.name for f in _facets.FACETS]
+
+
+def _load_tool(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "tools", f"{name}.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_manifest_is_well_formed():
+    assert len(NAMES) == len(set(NAMES)), "a facet is declared twice"
+    for f in _facets.FACETS:
+        assert re.fullmatch(r"[a-z][a-z0-9_]*", f.name), f.name
+        assert f.area in _facets.AREAS, f"{f.name}: unknown area {f.area!r}"
+        assert f.summary and not f.summary.endswith("."), f"{f.name}: one-line summary without a final period"
+        assert all(isinstance(m, str) and why for m, why in f.optional), f.name
+        path = os.path.join(SRC, f.name)
+        assert os.path.isdir(path) or os.path.isfile(path + ".py"), f"{f.name}: no module or package"
+    assert set(_facets.by_area()) == set(_facets.AREAS.values())
+
+
+def test_every_public_module_is_a_facet_or_internal():
+    def is_module(n):
+        return n.endswith(".py") or os.path.isfile(os.path.join(SRC, n, "__init__.py"))
+
+    names = [n for n in os.listdir(SRC) if not n.startswith(("_", ".")) and is_module(n)]
+    found = {n[:-3] if n.endswith(".py") else n for n in names}
+    undeclared = found - set(NAMES) - set(_facets.INTERNAL)
+    assert not undeclared, f"add these to src/axyvora/_facets.py (FACETS or INTERNAL): {sorted(undeclared)}"
+    assert not set(NAMES) & set(_facets.INTERNAL)
+
+
+def test_package_lists_come_from_the_manifest():
+    assert ax._LAZY_SUBPACKAGES == _facets.lazy_names()
+    assert ax.RUNTIME_EXCLUDED == _facets.runtime_excluded()
+    eager = [f.name for f in _facets.FACETS if not f.lazy]
+    assert all(n in sys.modules[ax.__name__].__dict__ for n in eager), "eager facets are imported by axyvora"
+    assert set(_facets.lazy_names()) <= set(dir(ax))
+
+
+def test_editors_see_every_lazy_facet():
+    """``if TYPE_CHECKING: from . import (...)`` in __init__.py is what autocompletion reads."""
+    tree = ast.parse(open(os.path.join(SRC, "__init__.py"), encoding="utf-8").read())
+    block = next(n for n in tree.body if isinstance(n, ast.If) and getattr(n.test, "id", None) == "TYPE_CHECKING")
+    imported = {a.name for n in block.body if isinstance(n, ast.ImportFrom) and n.module is None and n.level == 1
+                for a in n.names}
+    missing = set(_facets.lazy_names()) - imported
+    assert not missing, f"add to the TYPE_CHECKING import in src/axyvora/__init__.py: {sorted(missing)}"
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_facet_imports_and_documents_its_api(name):
+    mod = importlib.import_module(f"axyvora.{name}")
+    assert (mod.__doc__ or "").strip(), f"axyvora.{name} needs a module docstring"
+    assert isinstance(getattr(mod, "__all__", None), (list, tuple)) and mod.__all__, f"axyvora.{name}: __all__"
+    missing = [n for n in mod.__all__ if not hasattr(mod, n)]
+    assert not missing, f"axyvora.{name}.__all__ names missing objects: {missing}"
+
+
+def test_every_facet_is_in_the_api_reference():
+    listed = {m for m, _, _ in _load_tool("gen_api_reference").MODULES}
+    missing = [n for n in NAMES if f"axyvora.{n}" not in listed and n != "ops"]  # ops: documented as `axyvora`
+    assert not missing, f"add to MODULES in tools/gen_api_reference.py: {missing}"
+
+
+def test_every_facet_has_tests():
+    text = "\n".join(open(os.path.join(ROOT, "tests", f), encoding="utf-8").read()
+                     for f in os.listdir(os.path.join(ROOT, "tests")) if f.endswith(".py"))
+    untested = [n for n in NAMES
+                if not re.search(rf"(axyvora\.{n}\b|ax\.{n}\b|from axyvora import [^\n]*\b{n}\b|import axyvora\.{n}\b)",
+                                 text)]
+    assert not untested, f"no test file uses these facets: {untested}"
+
+
+def test_every_facet_has_a_guide_that_mentions_it():
+    for f in _facets.FACETS:
+        assert f.guide, f"{f.name}: set guide= to the docs page that documents it"
+        path = os.path.join(ROOT, "docs", f.guide)
+        assert os.path.isfile(path), f"{f.name}: docs/{f.guide} does not exist"
+        assert f.name in open(path, encoding="utf-8").read(), f"docs/{f.guide} never mentions {f.name!r}"
+
+
+def test_runtime_wheel_follows_the_manifest():
+    build_runtime = _load_tool("build_runtime")
+    for f in _facets.FACETS:
+        rel = f.name if os.path.isdir(os.path.join(SRC, f.name)) else f.name + ".py"
+        assert (rel in build_runtime.EXCLUDE) == (not f.runtime), f.name
+    assert "onnx/importer.py" in build_runtime.EXCLUDE

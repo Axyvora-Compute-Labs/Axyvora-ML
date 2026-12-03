@@ -17,6 +17,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 class _State(threading.local):
     grad_enabled: bool = True
     observer: Any = None  # object with begin()/end() hooks, see Function.apply
+    autocast: Any = None  # active ``amp.autocast`` policy (casts op inputs), see Function.apply
 
 
 STATE = _State()

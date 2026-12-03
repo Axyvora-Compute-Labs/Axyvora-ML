@@ -78,8 +78,26 @@ model.load_state_dict(ax.load("model.axw"))
 ax.save_safetensors(model.state_dict(), "model.safetensors")   # Hugging Face compatible
 ```
 
+## Start a project
+
+`axyvora init` writes a complete project, with a package, tests that check it works, a GitHub
+Actions workflow and a README, from one of four templates:
+
+```bash
+axyvora init my-classifier                    # train, export and serve a classifier
+cd my-classifier
+pip install -e ".[dev]"
+python -m my_classifier.train --epochs 60     # writes artifacts/model.axm
+axyvora serve my-classifier=artifacts/model.axm
+pytest -q
+```
+
+`axyvora init --list` shows the other templates (`llm`, `rag`, `extension`); see
+[Project templates](project-templates.md).
+
 ## Next steps
 
 * [Function transforms](function-transforms.md) for JAX-style programming.
 * [Training](training.md) for the `Trainer`, schedulers and data utilities.
 * [Deployment](deployment.md) to export and serve models.
+* [Extending Axyvora](extending.md) to add your own operators and plugins.

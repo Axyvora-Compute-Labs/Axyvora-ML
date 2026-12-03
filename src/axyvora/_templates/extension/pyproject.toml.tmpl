@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "__PROJECT__"
+version = "0.1.0"
+description = "__TITLE__: custom operators and tools that extend Axyvora ML"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["axyvora-ml>=__AXYVORA_VERSION__"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "ruff>=0.5"]
+onnx = ["onnxruntime>=1.16"]     # lets opcheck run the exported ONNX graph
+
+# Axyvora finds the package through these entry points once it is installed (pip install -e .)
+[project.entry-points."axyvora.ops"]           # imported when a model uses one of its ops
+__PROJECT__ = "__PACKAGE__.ops"
+
+[project.entry-points."axyvora.cli"]           # adds the `axyvora __PROJECT__` command
+__PROJECT__ = "__PACKAGE__.cli:configure"
+
+[project.entry-points."axyvora.plugins"]       # run by axyvora.plugins.load()
+__PROJECT__ = "__PACKAGE__:register"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["UP006", "UP007", "UP035", "UP045"]

@@ -11,6 +11,8 @@ Optimised inference sessions: ``ax.load_model("model.axm", optimize=True)``.
 """
 
 from .api import CompiledModel, ExecutionProfile, compile, optimize_program
+from .autotune import TunedModel, autotune
+from .codegen import triton_source
 from .fused_ops import FusedElementwise, FusedLayerNorm, FusedRMSNorm
 from .passes import (
     DEFAULT_PASSES,
@@ -25,4 +27,5 @@ from .passes import (
 
 __all__ = ["compile", "CompiledModel", "ExecutionProfile", "optimize_program", "optimize_graph", "PASSES",
            "DEFAULT_PASSES", "eliminate_common_subexpressions", "fold_affine_into_linear", "fuse_normalization",
-           "fuse_attention", "fuse_elementwise", "FusedLayerNorm", "FusedRMSNorm", "FusedElementwise"]
+           "fuse_attention", "fuse_elementwise", "FusedLayerNorm", "FusedRMSNorm", "FusedElementwise", "autotune",
+           "TunedModel", "triton_source"]

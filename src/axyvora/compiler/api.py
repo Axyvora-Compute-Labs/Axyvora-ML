@@ -122,7 +122,7 @@ class CompiledModel:
 
 
 def compile(model: Any, *, passes: Sequence[str] = DEFAULT_PASSES, dynamic_batch: bool = True,  # noqa: A001
-            max_cache_size: int = 16) -> CompiledModel:
+            max_cache_size: int = 16, autotune: Any = None) -> Any:
     """Compile ``model`` (an ``nn.Module`` in eval mode, or a function of tensors) for fast inference.
 
     The model is traced on the first call for each input signature (with a
@@ -131,7 +131,16 @@ def compile(model: Any, *, passes: Sequence[str] = DEFAULT_PASSES, dynamic_batch
     convolutions and linear layers, LayerNorm/RMSNorm and attention fusion,
     element-wise fusion — see :mod:`axyvora.compiler.passes`) and executed
     without autograd bookkeeping. For compiled *training* steps use :func:`axyvora.jit`.
+
+    ``autotune=example_inputs`` (a tensor or tuple) measures candidate pass pipelines and
+    kernel parameters on those inputs and returns the fastest as a
+    :class:`~axyvora.compiler.autotune.TunedModel` (see :func:`axyvora.compiler.autotune`).
     """
+    if autotune is not None:
+        from .autotune import autotune as _autotune
+
+        examples = autotune if isinstance(autotune, tuple) else (autotune,)
+        return _autotune(model, *examples, dynamic_batch=dynamic_batch)
     unknown = [p for p in passes if p not in PASSES]
     if unknown:
         raise ValueError(f"unknown compiler passes {unknown}")

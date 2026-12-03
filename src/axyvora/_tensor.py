@@ -153,6 +153,8 @@ class Function:
     @classmethod
     def apply(cls, *inputs: "Tensor", **attrs: Any) -> "Tensor":
         st = STATE
+        if st.autocast is not None:
+            inputs = st.autocast.cast_inputs(cls.op_name, inputs)
         obs = st.observer
         token = obs.begin(cls) if obs is not None else None
         needs_grad = False
@@ -748,6 +750,8 @@ class Tensor:
         return _ops.pow(other, self)
 
     def __matmul__(self, other: Any) -> "Tensor":
+        if getattr(other, "is_sparse_tensor", False):  # dense @ sparse: SparseTensor.__rmatmul__
+            return NotImplemented
         return _ops.matmul(self, other)
 
     def __rmatmul__(self, other: Any) -> "Tensor":

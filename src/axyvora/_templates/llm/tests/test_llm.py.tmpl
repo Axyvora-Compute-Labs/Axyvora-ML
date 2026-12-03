@@ -1,0 +1,53 @@
+"""The model learns, the adapter changes its style, and the engine serves both in one batch."""
+
+import numpy as np
+import pytest
+from axyvora import finetune, llm
+
+from __PACKAGE__ import lm, serve, train
+
+PROMPT = "Axyvora trains small models"
+
+
+def test_tokenizer_round_trip():
+    text = "Grüße, 世界!"
+    assert lm.decode(lm.encode(text)) == text and max(lm.encode(text)) < lm.VOCAB_SIZE
+
+
+@pytest.fixture(scope="module")
+def checkpoints(tmp_path_factory):
+    out = tmp_path_factory.mktemp("checkpoints")
+    summary = train.run(str(out), steps=150)
+    return str(out), summary
+
+
+def test_pretraining_and_adapter_training_reduce_the_loss(checkpoints):
+    _, summary = checkpoints
+    assert summary["base_loss"][1] < 0.2 * summary["base_loss"][0]
+    assert summary["adapter_loss"][1] < 0.3 * summary["adapter_loss"][0]
+    assert summary["trainable_fraction"] < 0.5  # only the LoRA matrices train
+
+
+def test_adapter_switches_style_and_engine_matches_generate(checkpoints):
+    out, _ = checkpoints
+    model = serve.load(out)
+    with finetune.disable_adapters(model):
+        base = lm.complete(model, PROMPT)
+    finetune.set_adapter(model, train.ADAPTER)
+    styled = lm.complete(model, PROMPT)
+    assert base.startswith(PROMPT + " on a laptop") and styled.startswith(PROMPT + ", one byte at a time")
+
+    served = serve.answer(model, [PROMPT])[0]
+    assert served["base"] == base and served["style"] == styled  # one batch, two adapters, same tokens
+
+
+def test_engine_serves_many_prompts_at_once(checkpoints):
+    out, _ = checkpoints
+    model = serve.load(out)
+    prompts = ["Small models", "Axyvora", "clean data"]
+    results = serve.answer(model, prompts, max_new_tokens=8)
+    assert [r["prompt"] for r in results] == prompts
+    with finetune.disable_adapters(model):
+        expected = lm.decode(llm.generate(model, np.asarray(lm.encode(prompts[1])), max_new_tokens=8,
+                                          eos_token_id=None))
+    assert results[1]["base"] == expected

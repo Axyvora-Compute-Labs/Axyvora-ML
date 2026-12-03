@@ -27,6 +27,7 @@ from .lora import (
     mark_only_lora_trainable,
     merge_and_unload,
     merge_lora,
+    multi_adapter_batch,
     save_adapter,
     set_adapter,
     unmerge_lora,
@@ -37,5 +38,5 @@ __all__ = [
     "LoRAConfig", "LoRALinear", "apply_lora", "add_adapter", "delete_adapter", "disable_adapters", "load_adapter",
     "lora_modules", "lora_state_dict", "mark_only_lora_trainable", "merge_and_unload", "merge_lora", "save_adapter",
     "set_adapter", "unmerge_lora", "count_parameters", "freeze", "load_pretrained", "trainable_parameters",
-    "unfreeze",
+    "unfreeze", "multi_adapter_batch",
 ]

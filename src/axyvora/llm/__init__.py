@@ -13,6 +13,7 @@ Example::
 """
 
 from .config import LLMConfig
+from .engine import BlockAllocator, CompletedRequest, LLMEngine, PagedKVCache, RequestOutput, SamplingParams
 from .generation import (
     GenerationConfig,
     apply_repetition_penalty,
@@ -25,9 +26,12 @@ from .generation import (
 )
 from .hf import axyvora_to_hf, from_pretrained, hf_to_axyvora, load_hf_state_dict, save_pretrained
 from .model import CausalLM, DecoderBlock, KVCache, SelfAttention
+from .speculative import speculative_generate
 from .tokenizer import ByteLevelBPETokenizer
 
 __all__ = [
+    "LLMEngine", "SamplingParams", "RequestOutput", "CompletedRequest", "PagedKVCache", "BlockAllocator",
+    "speculative_generate",
     "LLMConfig", "CausalLM", "DecoderBlock", "SelfAttention", "KVCache", "GenerationConfig", "generate",
     "stream_generate", "stream_text", "sample_next", "apply_repetition_penalty", "apply_top_k", "apply_top_p",
     "from_pretrained", "save_pretrained", "load_hf_state_dict", "hf_to_axyvora", "axyvora_to_hf",

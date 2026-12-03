@@ -43,13 +43,18 @@ def test_wheel_contents(runtime_wheel):
     assert "axyvora/_flavor.py" in names and "axyvora/onnx/export.py" in names
     assert "axyvora/viewer/__init__.py" in names and "axyvora/viewer/_template.py" in names
     for absent in ("axyvora/nn/", "axyvora/optim/", "axyvora/data/", "axyvora/train.py", "axyvora/llm/",
-                   "axyvora/quantization.py", "axyvora/onnx/importer.py"):
+                   "axyvora/quantization.py", "axyvora/onnx/importer.py", "axyvora/tune.py",
+                   "axyvora/rl.py", "axyvora/gnn.py", "axyvora/distill.py", "axyvora/federated.py",
+                   "axyvora/scaffold.py", "axyvora/_templates/"):
         assert not any(n.startswith(absent) for n in names), absent
+    for present in ("axyvora/plugins.py", "axyvora/_facets.py", "axyvora/__main__.py", "axyvora/py.typed"):
+        assert present in names, present
     meta = next(n for n in names if n.endswith("METADATA"))
     text = zipfile.ZipFile(runtime_wheel).read(meta).decode()
     assert "Name: axyvora-runtime" in text and "Requires-Dist: numpy" in text
     deps = [ln for ln in text.splitlines() if ln.startswith("Requires-Dist:") and "extra ==" not in ln]
     assert len(deps) == 1, deps
+    assert "License-File: NOTICE" in text and "Project-URL: Source" in text and "Classifier: Typing :: Typed" in text
     ep = next(n for n in names if n.endswith("entry_points.txt"))
     assert "axyvora = axyvora.cli:main" in zipfile.ZipFile(runtime_wheel).read(ep).decode()
 
@@ -80,6 +85,10 @@ with ModelServer({{"m": {path!r}}}, port=0) as srv:
     served = ModelClient(srv.url).predict("m", x[:1])["output"]
 from axyvora.cli import main
 main(["inspect", {path!r}])
+from axyvora.cli import build_parser
+commands = build_parser()._subparsers._group_actions[0].choices
+assert "init" not in commands and "serve" in commands and "view" in commands  # no project templates at runtime
+main(["info", "--facets"])
 from axyvora import onnx
 onnx_bytes = onnx.export({path!r})
 n_onnx = len(onnx_bytes)
@@ -88,7 +97,7 @@ g = load_graph({path!r}, profile=2)
 html = to_html(g) + to_html(load_graph(onnx_bytes, name="m.onnx"))
 viewer = [len(g.nodes), sum("profile_ms" in n for n in g.nodes), html.count("axv-data")]
 errs = []
-for mod in ("axyvora.nn", "axyvora.optim", "axyvora.onnx.importer"):
+for mod in ("axyvora.nn", "axyvora.optim", "axyvora.onnx.importer", "axyvora.tune", "axyvora.scaffold"):
     try:
         __import__(mod)
     except ModuleNotFoundError as e:
@@ -97,6 +106,17 @@ try:
     ax.Linear
 except ModuleNotFoundError as e:
     errs.append(str(e))
+from axyvora import vectordb, watermark, energy, rag
+store = vectordb.VectorStore(4)
+store.add(np.eye(4), ids=list("abcd"))
+assert store.search(np.array([0, 1, 0, 0.1]), 1)[0][0] == "b"
+assert watermark.TextWatermark(100, "k").detect([1, 2, 3, 4])["tokens"] == 3
+with energy.track() as t:
+    sum(range(1000))
+assert t.method in ("estimate", "rapl", "rapl+nvml", "nvml+estimate", "nvml")
+assert rag.chunk_text("a b c. d e f.", 6, 2)
+names = dir(ax)
+assert "load_model" in names and "viewer" in names and not set(["Linear", "Trainer", "tune", "nn"]) & set(names)
 import sys
 print("RESULT" + json.dumps({{"y": np.asarray(y).tolist(), "served": np.asarray(served).tolist(), "n_onnx": n_onnx,
        "viewer": viewer, "errs": errs,
@@ -111,5 +131,6 @@ print("RESULT" + json.dumps({{"y": np.asarray(y).tolist(), "served": np.asarray(
     assert res["n_onnx"] > 0 and "Int8Linear" in proc.stdout
     n_nodes, n_profiled, n_pages = res["viewer"]
     assert n_nodes > 0 and n_profiled == n_nodes and n_pages >= 2
-    assert len(res["errs"]) == 4 and all("axyvora-runtime" in e and "axyvora-ml" in e for e in res["errs"])
+    assert len(res["errs"]) == 6 and all("axyvora-runtime" in e and "axyvora-ml" in e for e in res["errs"])
+    assert "(runtime package)" in proc.stdout and "not in the runtime package" in proc.stdout
     assert not any(m.split(".")[1] in ("nn", "optim", "data", "train") for m in res["loaded"])

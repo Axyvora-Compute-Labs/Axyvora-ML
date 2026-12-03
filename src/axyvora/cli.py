@@ -1,6 +1,7 @@
-"""Command line interface: ``axyvora {info,serve,inspect,view,predict,benchmark,convert}``.
+"""Command line interface: ``axyvora {info,init,serve,inspect,view,predict,benchmark,convert}``.
 
-Every command that reads a model accepts ``.axm`` and ``.onnx`` files.
+Every command that reads a model accepts ``.axm`` and ``.onnx`` files. Installed packages can add
+commands through the ``axyvora.cli`` entry-point group (see :mod:`axyvora.plugins`).
 """
 
 from __future__ import annotations
@@ -33,8 +34,70 @@ def _cmd_info(args: argparse.Namespace) -> int:
         "scipy_erf": _scipy_erf is not None,
         "cuda_backend": is_cuda_available(),
         "default_dtype": str(ax.get_default_dtype()),
+        "flavor": ax.FLAVOR,
     }
+    if getattr(args, "facets", False):
+        print(_facets_report(info))
+        return 0
     print(json.dumps(info, indent=2))
+    return 0
+
+
+def _facets_report(info: dict) -> str:
+    """The capability map: every facet by area, whether it is installed, and its optional extras."""
+    import importlib.util
+
+    import axyvora as ax
+
+    from . import _facets, plugins
+
+    found: dict = {}
+
+    def have(module: str) -> bool:
+        if module not in found:
+            try:
+                found[module] = importlib.util.find_spec(module) is not None
+            except (ImportError, ValueError):
+                found[module] = False
+        return found[module]
+
+    lines = [f"Axyvora ML {info['axyvora']} ({info['flavor']} package) on Python {info['python']}, "
+             f"NumPy {info['numpy']}", ""]
+    for title, facets in _facets.by_area().items():
+        lines.append(title)
+        for f in facets:
+            available = not (ax.FLAVOR == "runtime" and f.name in ax.RUNTIME_EXCLUDED)
+            extras = ", ".join(f"{mod} {'yes' if have(mod) else 'no'} ({why})" for mod, why in f.optional)
+            mark = "  " if available else "- "
+            lines.append(f"  {mark}{f.name:14s} {f.summary}" + (f"\n{'':19s}optional: {extras}" if extras else ""))
+        lines.append("")
+    if ax.FLAVOR == "runtime":
+        lines.append("'-': not in the runtime package (pip install axyvora-ml for training APIs)")
+    found_plugins = [(g, p) for g, ps in plugins.discover().items() for p in ps]
+    lines.append("Plugins: " + (", ".join(f"{p['name']} ({g}, {p['package'] or p['value']})"
+                                          for g, p in found_plugins) if found_plugins else "none installed"))
+    return "\n".join(lines)
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    from . import scaffold
+
+    if args.list or not args.path:
+        width = max(map(len, scaffold.TEMPLATES))
+        print("Templates (axyvora init PATH --template NAME):")
+        for name, about in scaffold.templates().items():
+            default = " (default)" if name == scaffold.DEFAULT_TEMPLATE else ""
+            print(f"  {name:{width}s}  {about}{default}")
+        return 0 if args.list else 2
+    try:
+        written = scaffold.create(args.template, args.path, name=args.name, force=args.force)
+    except scaffold.ScaffoldError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    names = scaffold.project_names(args.name or os.path.basename(os.path.abspath(args.path).rstrip(os.sep)))
+    print(f"Created {names['project']} ({args.template} template) in {args.path}: {len(written)} files")
+    print(f"\n  cd {args.path}\n  python -m venv .venv && source .venv/bin/activate\n"
+          f"  pip install -e \".[dev]\"\n  pytest -q\n\nThen read README.md.")
     return 0
 
 
@@ -238,7 +301,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="store_true", help="print the version and exit")
     sub = p.add_subparsers(dest="cmd")
 
-    sub.add_parser("info", help="print environment information")
+    info = sub.add_parser("info", help="print environment information")
+    info.add_argument("--facets", action="store_true",
+                      help="list every subpackage by area, its optional dependencies, and installed plugins")
+
+    from . import FLAVOR
+
+    if FLAVOR != "runtime":  # templates are training projects: not part of the runtime package
+        from .scaffold import DEFAULT_TEMPLATE, TEMPLATES
+
+        init = sub.add_parser("init", help="create a new project from a template (--list shows them)",
+                              description="Create a project with tests, CI and a README from a template.")
+        init.add_argument("path", nargs="?", help="directory to create (must be new or empty)")
+        init.add_argument("--template", "-t", default=DEFAULT_TEMPLATE, choices=sorted(TEMPLATES),
+                          help=f"project template (default: {DEFAULT_TEMPLATE})")
+        init.add_argument("--name", help="project name (default: the directory name)")
+        init.add_argument("--force", action="store_true", help="write into a non-empty directory")
+        init.add_argument("--list", action="store_true", help="list the templates and exit")
 
     s = sub.add_parser("serve", help="serve .axm / .onnx models over HTTP (and gRPC)",
                        description="API keys are read from $AXYVORA_API_KEYS / $AXYVORA_ADMIN_KEYS "
@@ -293,7 +372,37 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("source", help="input model (.axm or .onnx)")
     c.add_argument("dest", help="output model (.onnx or .axm)")
     c.add_argument("--dim", action="append", help="tracing size for a dynamic ONNX dimension, e.g. --dim seq=16")
+    p.set_defaults(_plugin_handlers=_add_plugin_commands(sub))
     return p
+
+
+_BUILTIN = {"info": _cmd_info, "init": _cmd_init, "serve": _cmd_serve, "inspect": _cmd_inspect, "view": _cmd_view,
+            "predict": _cmd_predict, "benchmark": _cmd_benchmark, "convert": _cmd_convert}
+
+
+def _add_plugin_commands(sub: argparse._SubParsersAction) -> dict:
+    """Add the subcommands of ``axyvora.cli`` entry-point plugins; returns ``{name: handler}``.
+
+    A plugin that fails to load or configure is reported on stderr and left out: it never breaks
+    the built-in commands."""
+    from . import plugins
+
+    handlers = {}
+    for name, configure in plugins.cli_commands().items():
+        if name in _BUILTIN:
+            print(f"warning: plugin command {name!r} ignored: it would replace a built-in command", file=sys.stderr)
+            continue
+        parser = sub.add_parser(name, help=plugins._help_line(configure) or f"(plugin) {name}")
+        try:
+            handler = configure(parser)
+        except Exception as e:  # noqa: BLE001 - a broken plugin must not break the CLI
+            print(f"warning: plugin command {name!r} could not be configured: {e}", file=sys.stderr)
+            continue
+        if callable(handler):
+            handlers[name] = handler
+        else:
+            print(f"warning: plugin command {name!r}: configure() must return a handler", file=sys.stderr)
+    return handlers
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -304,13 +413,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         print(__version__)
         return 0
-    handlers = {"info": _cmd_info, "serve": _cmd_serve, "inspect": _cmd_inspect, "view": _cmd_view,
-                "predict": _cmd_predict,
-                "benchmark": _cmd_benchmark, "convert": _cmd_convert}
-    if args.cmd not in handlers:
+    handler = _BUILTIN.get(args.cmd) or args._plugin_handlers.get(args.cmd)
+    if handler is None:
         parser.print_help()
         return 1
-    return handlers[args.cmd](args)
+    result = handler(args)
+    return int(result or 0)
 
 
 if __name__ == "__main__":  # pragma: no cover

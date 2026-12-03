@@ -1,13 +1,29 @@
 # Contributing to Axyvora ML
 
-Thanks for your interest in improving Axyvora ML! Bug reports, documentation, examples, new operators,
-performance work and reviews are all valuable contributions.
+Thanks for your interest in improving Axyvora ML. Bug reports, documentation, examples, new
+operators, performance work and reviews are all valuable contributions.
 
 ## Ground rules
 
-* Be kind and constructive — see the [Code of Conduct](CODE_OF_CONDUCT.md).
+* Be kind and constructive: see the [Code of Conduct](CODE_OF_CONDUCT.md).
 * Open an issue before large changes (new subsystems, API changes) so we can agree on the design first.
-* Security problems: please report privately, see [SECURITY.md](SECURITY.md).
+* Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+
+## How a change flows
+
+```mermaid
+flowchart LR
+    issue(["issue or idea"]) --> branch["branch from main"]
+    branch --> code["code + tests + docs<br/>+ CHANGELOG entry"]
+    code --> local["make ci<br/>(or make lint test)"]
+    local --> pr["pull request"]
+    pr --> ci{"CI passed?"}
+    ci -- no --> code
+    ci -- yes --> review["review"]
+    review -- changes requested --> code
+    review -- approved --> merge["merge to main"]
+    merge --> release(["released with the next tag<br/>see RELEASING.md"])
+```
 
 ## Development setup
 
@@ -15,33 +31,53 @@ performance work and reviews are all valuable contributions.
 git clone https://github.com/vishwas1234567/Axyvora-ML.git
 cd Axyvora-ML
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-pip install -e ".[onnx]"      # optional: run the ONNX tests against onnx.checker and ONNX Runtime
-pre-commit install            # optional: run ruff automatically on commit
+make install                  # pip install -e ".[dev]"
+pip install -e ".[onnx]"      # optional: ONNX tests against onnx.checker and ONNX Runtime
+pip install -e ".[docs]"      # optional: build the documentation site
+pip install pre-commit && pre-commit install   # optional: ruff and file checks on every commit
 ```
 
-Useful commands (see the `Makefile`):
+`make help` lists every target. The ones you will use most:
 
-```bash
-make test          # unit tests (~10 s)
-make lint          # ruff
-make examples      # run every example; each asserts that it learned something
-make bench         # micro-benchmarks
-make docs          # build the documentation site (needs ".[docs]")
-```
+| Command | Runs | CI job |
+|---|---|---|
+| `make lint` | ruff, and the release-metadata check | `lint` |
+| `make test` | the test suite (a few minutes) | `test` |
+| `make examples` | every example; each asserts it learned something | `examples` |
+| `make docs` | `mkdocs build --strict` | `docs` |
+| `make check-dist` | builds both packages, `twine check`, contents check | `package` |
+| `make ci` | all of the above except examples | (the whole CI) |
 
-PyTorch parity tests run automatically when `torch` is installed (`pip install torch`); network tests run with
-`AXYVORA_TEST_DOWNLOADS=1`.
+PyTorch parity tests run automatically when `torch` is installed; network tests run with
+`AXYVORA_TEST_DOWNLOADS=1`. Long tests carry `@pytest.mark.slow` (`pytest -m "not slow"` skips them
+locally; CI runs everything). [docs/ci-cd.md](docs/ci-cd.md) describes every CI job.
+
+## Adding things
+
+| You want to add | Start here |
+|---|---|
+| a differentiable primitive | a `Function` in `src/axyvora/ops/`: see [Adding a new primitive](docs/architecture.md#adding-a-new-primitive) |
+| a custom op outside the core | `ax.library.custom_op` + `opcheck`: see [Extending](docs/extending.md#custom-operators) |
+| a new subpackage (facet) | `python tools/new_facet.py NAME --area AREA --summary "..."`: see [Adding a facet](docs/extending.md#adding-a-facet-to-axyvora) |
+| a project template for `axyvora init` | `src/axyvora/_templates/<name>/`: see [Project templates](docs/project-templates.md#writing-a-template) |
+| a plugin in your own package | `axyvora init my-ext --template extension`: see [Plugins](docs/extending.md#plugins) |
+| an example | `examples/NN_name.py` that asserts it learned something, plus a row in the README |
+
+`tests/test_facets.py` checks every subpackage is complete (manifest entry, docstring, `__all__`,
+tests, a guide, the API reference, the README), and tells you what is missing.
 
 ## Pull request checklist
 
 * [ ] Tests added or updated. New differentiable ops need `gradcheck` (and `gradgradcheck` if twice
-      differentiable) tests in `tests/test_autograd_ops.py`; a PyTorch parity test if PyTorch has the op.
+      differentiable) tests in `tests/test_autograd_ops.py`, and a PyTorch parity test if PyTorch has the op.
 * [ ] `make lint test` passes.
-* [ ] Public APIs have docstrings; user-facing changes are reflected in `docs/` and `CHANGELOG.md`.
-* [ ] No new required dependencies (NumPy is the only one). Optional extras need a good reason.
-* [ ] Performance-sensitive changes include before/after numbers from `benchmarks/run_benchmarks.py` or the
-      profiler (`ax.utils.profile()`).
+* [ ] Public APIs have docstrings and are in `__all__`; `python tools/gen_api_reference.py` if the
+      public API changed.
+* [ ] User-facing changes are described in `docs/` and under `## [Unreleased]` in `CHANGELOG.md`.
+* [ ] No new required dependencies (NumPy is the only one). Optional extras need a good reason and
+      a lazy import.
+* [ ] Performance claims come with before/after numbers from `benchmarks/` or the profiler
+      (`ax.utils.profile()`), including when the result is "no faster".
 
 ## Design principles
 
@@ -50,14 +86,15 @@ PyTorch parity tests run automatically when `torch` is installed (`pip install t
    profile shows the clever version is needed.
 3. **NumPy semantics, PyTorch ergonomics, JAX transforms.** When conventions conflict, follow NumPy/JAX for
    functions and document the difference.
-4. **Production paths are explicit.** Tracing and export must fail loudly rather than silently produce a
-   different computation.
+4. **Fail loudly.** Tracing, export and plugin loading report problems instead of silently producing
+   something different.
+5. **Measure honestly.** Benchmarks record what did not help as well as what did.
 
-See [docs/architecture.md](docs/architecture.md) for how the engine works and how to add an operator.
+[ARCHITECTURE.md](ARCHITECTURE.md) is the map of the code base.
 
 ## Commit messages and releases
 
-Use clear, imperative commit messages ("Add GroupNorm parity test"). Maintainers follow
-[RELEASING.md](RELEASING.md) to cut releases; versions follow [Semantic Versioning](https://semver.org).
+Use clear, imperative commit messages ("Add GroupNorm parity test"). Maintainers cut releases as
+[RELEASING.md](RELEASING.md) describes; versions follow [Semantic Versioning](https://semver.org).
 
 By contributing you agree that your contributions are licensed under the Apache License 2.0.

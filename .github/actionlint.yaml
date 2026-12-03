@@ -1,0 +1,5 @@
+# Configuration for actionlint, which the lint job of ci.yml runs on every workflow.
+self-hosted-runner:
+  # labels of the self-hosted runner that gpu.yml targets
+  labels:
+    - gpu

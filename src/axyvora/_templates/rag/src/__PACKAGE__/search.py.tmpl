@@ -1,0 +1,64 @@
+"""The knowledge base: load documents, split them into chunks, retrieve, and answer with citations.
+
+Retrieval is hybrid: BM25 (exact words) and dense vectors (similar wording) are fused with
+reciprocal rank fusion. The default embedder hashes words and word pairs, so it needs no model
+and no download. For semantic search, pass ``embedder=``: any function that maps a list of
+strings to an ``(n, d)`` array, such as a sentence-embedding model.
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+import re
+from typing import Callable, Optional, Sequence
+
+from axyvora import rag
+
+PROMPT_TEMPLATE = rag.DEFAULT_TEMPLATE
+
+
+class KnowledgeBase:
+    """Chunks of a document collection plus a hybrid retriever over them."""
+
+    def __init__(self, documents: Sequence[rag.Document], chunk_size: int = 500, overlap: int = 80,
+                 embedder: Optional[Callable] = None) -> None:
+        if not documents:
+            raise ValueError("no documents to index")
+        self.documents = list(documents)
+        self.chunks = rag.chunk_documents(self.documents, chunk_size, overlap)
+        self.retriever = rag.HybridRetriever(self.chunks, embedder=embedder)
+
+    @classmethod
+    def from_directory(cls, path: str, patterns: Sequence[str] = ("*.md", "*.txt"), **kwargs) -> KnowledgeBase:
+        """Index every file in ``path`` (recursively) that matches one of ``patterns``."""
+        files = sorted({f for p in patterns for f in glob.glob(os.path.join(path, "**", p), recursive=True)})
+        return cls(rag.load_documents(files), **kwargs)
+
+    def search(self, query: str, k: int = 3) -> list:
+        """``[(chunk, score)]``, best first."""
+        return [(self.chunks[i], score) for i, score in self.retriever.search(query, k)]
+
+    def ask(self, question: str, k: int = 3, generator: Optional[Callable[[str], str]] = None) -> dict:
+        """Answer ``question`` from the top ``k`` chunks; ``{"answer", "sources", "prompt"}``.
+
+        With a ``generator`` (prompt -> text, for example ``rag.llm_generator(model, tokenizer)``),
+        the answer is generated from the cited sources. Without one, it is the most relevant
+        sentences of the best source, cited as ``[1]``.
+        """
+        pipeline = rag.RAGPipeline(self.retriever, generator or (lambda prompt: ""), template=PROMPT_TEMPLATE)
+        prompt, sources = pipeline.build_prompt(question, k)
+        answer = generator(prompt) if generator else extract_answer(question, sources)
+        return {"answer": answer, "sources": [c.doc_id for c in sources], "prompt": prompt}
+
+
+def extract_answer(question: str, sources: Sequence[rag.Chunk], max_sentences: int = 2) -> str:
+    """The sentences of the best source that share the most words with the question, cited as [1]."""
+    if not sources:
+        return "The documents do not answer this question."
+    words = set(rag.tokenize(question))
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", sources[0].text) if s.strip()]
+    sentences = [s for s in sentences if not s.startswith("#")] or sentences
+    ranked = sorted(sentences, key=lambda s: -len(words & set(rag.tokenize(s))))
+    best = [s for s in sentences if s in ranked[:max_sentences]]  # keep document order
+    return " ".join(best) + " [1]"

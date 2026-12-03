@@ -20,6 +20,8 @@ from __future__ import annotations
 import threading
 from typing import Any, Optional
 
+import numpy as np
+
 from .._state import STATE
 from .._tensor import Tensor
 
@@ -72,6 +74,11 @@ class Tracer:
         self.inputs: list[int] = []
         self.traced: set[int] = set()
         self._next = 0
+        #: with ``allow_guards`` a traced value read by Python (``bool()``, ``.item()``, ...) is
+        #: recorded as a guard ``(value id, concrete array)`` instead of raising: the graph is then a
+        #: specialisation that is valid only while every guard value repeats (see ``ax.jit``).
+        self.allow_guards = False
+        self.guards: list[tuple[int, Any]] = []
 
     # -- value bookkeeping -------------------------------------------------- #
     def _new(self, t: Tensor) -> int:
@@ -111,6 +118,11 @@ class Tracer:
         self.nodes.append(Node(fn.op_name, fn, in_ids, attrs, v, stack[-1] if stack else ""))
 
     def concretize(self, t: Tensor) -> None:
+        if self.is_traced(t) and self.allow_guards:
+            v = self.vid[id(t)]
+            if not any(g == v for g, _ in self.guards):
+                self.guards.append((v, np.array(t.data, copy=True)))
+            return
         if self.is_traced(t):
             raise ConcretizationError(
                 "a value that depends on the function's inputs was converted to a Python value "

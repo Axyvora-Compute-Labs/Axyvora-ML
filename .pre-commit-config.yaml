@@ -1,14 +1,17 @@
+# pip install pre-commit && pre-commit install    (then the hooks run on every `git commit`)
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.6.0
+    rev: v6.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
       - id: check-yaml
+        args: [--unsafe]  # mkdocs.yml uses a !!python/name tag to render Mermaid diagrams
       - id: check-toml
+      - id: check-merge-conflict
       - id: check-added-large-files
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.6.9
+    rev: v0.17.6  # the ruff version the code base is checked with
     hooks:
       - id: ruff
         args: [--fix]

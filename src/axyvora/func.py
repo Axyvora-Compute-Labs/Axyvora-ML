@@ -28,7 +28,7 @@ from .tree import tree_flatten, tree_map, tree_unflatten
 
 __all__ = [
     "grad", "value_and_grad", "vjp", "jvp", "jacrev", "jacfwd", "jacobian", "hessian", "vmap",
-    "checkpoint", "functional_call", "stop_gradient",
+    "checkpoint", "checkpoint_sequential", "functional_call", "stop_gradient",
 ]
 
 ArgNums = Union[int, Sequence[int]]
@@ -456,7 +456,46 @@ def checkpoint(fn: Callable[..., Tensor], *args: Tensor) -> Tensor:
     tensors = [a if isinstance(a, Tensor) else tensor(a) for a in args]
     if STATE.observer is not None:  # tracing: just inline the computation
         return fn(*tensors)
+    if is_grad_enabled() and not any(t.requires_grad for t in tensors):
+        # No input needs a gradient, but parameters inside ``fn`` may: make the node part of the
+        # autograd graph anyway (through a detached copy of the first input), or their
+        # gradients would never be computed.
+        for i, t in enumerate(tensors):
+            if t.data.dtype.kind == "f":
+                tensors[i] = _ops.stop_gradient(t)
+                tensors[i].requires_grad = True
+                break
     return _Checkpoint.apply(*tensors, fn=fn, n_tensors=len(tensors))
+
+
+def checkpoint_sequential(functions: Any, segments: int, x: Tensor) -> Tensor:
+    """Run ``functions`` (a sequence of callables or an ``nn.Sequential``) in ``segments`` checkpointed chunks.
+
+    Only the activations at the ``segments`` boundaries are kept for backward; everything inside a
+    chunk is recomputed. With ``n`` layers, ``segments ~ sqrt(n)`` minimises memory
+    (Chen et al. 2016). Without gradients (or while tracing) the functions simply run in order.
+    """
+    fns = list(functions)
+    if not fns:
+        return x
+    segments = max(1, min(int(segments), len(fns)))
+    if not is_grad_enabled() or STATE.observer is not None:
+        for f in fns:
+            x = f(x)
+        return x
+    bounds = [round(i * len(fns) / segments) for i in range(segments + 1)]
+
+    def run(chunk: list) -> Callable[[Tensor], Tensor]:
+        def go(h: Tensor) -> Tensor:
+            for f in chunk:
+                h = f(h)
+            return h
+
+        return go
+
+    for a, b in zip(bounds, bounds[1:]):
+        x = checkpoint(run(fns[a:b]), x)
+    return x
 
 
 # --------------------------------------------------------------------------- #

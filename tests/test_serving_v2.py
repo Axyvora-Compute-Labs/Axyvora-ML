@@ -268,10 +268,17 @@ def test_api_key_validation():
 
 def test_access_log_and_version_metrics(artifacts, caplog):
     _, paths = artifacts
+    def access_records():
+        return [json.loads(r.getMessage()) for r in caplog.records if r.name == "axyvora.serving.access"]
+
     with ModelServer({"clf": paths[1]}, port=0, auth=APIKeyAuth(KEYS)) as server:
         with caplog.at_level(logging.INFO, logger="axyvora.serving.access"):
             ModelClient(server.url, api_key="predict-key-123").predict("clf", X)
-        rec = [json.loads(r.getMessage()) for r in caplog.records if r.name == "axyvora.serving.access"][-1]
+            # the server writes the access log after sending the response, from its own thread
+            deadline = time.monotonic() + 5.0
+            while not access_records() and time.monotonic() < deadline:
+                time.sleep(0.01)
+        rec = access_records()[-1]
         assert rec["status"] == 200 and rec["model"] == "clf" and rec["version"] == "1" and rec["rows"] == 3
         assert rec["principal"] == "key-1" and "predict-key-123" not in json.dumps(rec)
         m = server.metrics.render()

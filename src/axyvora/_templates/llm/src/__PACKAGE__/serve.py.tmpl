@@ -1,0 +1,49 @@
+"""Serve the base model and its adapter together with the batching ``LLMEngine``.
+
+    python -m __PACKAGE__.serve --checkpoints checkpoints "Axyvora trains small models"
+
+Every prompt is answered twice in one batch: by the base model and through the ``style`` adapter.
+The engine schedules requests continuously (finished sequences leave, waiting ones join), keeps
+the KV cache in shared blocks and reuses common prompt prefixes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from typing import Optional, Sequence
+
+from axyvora import finetune, llm
+
+from . import lm
+from .train import ADAPTER
+
+
+def load(checkpoints: str) -> llm.CausalLM:
+    model = llm.from_pretrained(os.path.join(checkpoints, "base"))
+    return finetune.load_adapter(model, os.path.join(checkpoints, "adapter"), adapter_name=ADAPTER)
+
+
+def answer(model: llm.CausalLM, prompts: Sequence[str], max_new_tokens: int = 24) -> list:
+    """``[{"prompt", "base", "style"}]``: each prompt completed without and with the adapter, in one batch."""
+    engine = llm.LLMEngine(model, max_num_seqs=2 * len(prompts))
+    ids = [lm.encode(p) for p in prompts]
+    outs = engine.generate(ids + ids, llm.SamplingParams(max_new_tokens=max_new_tokens, eos_token_id=None),
+                           adapters=[None] * len(ids) + [ADAPTER] * len(ids))
+    texts = [p + lm.decode(o.output_ids) for p, o in zip(list(prompts) * 2, outs)]
+    return [{"prompt": p, "base": texts[i], "style": texts[len(prompts) + i]} for i, p in enumerate(prompts)]
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Complete prompts with the __TITLE__ model and its adapter.")
+    parser.add_argument("prompts", nargs="+")
+    parser.add_argument("--checkpoints", default="checkpoints")
+    parser.add_argument("--max-new-tokens", type=int, default=24)
+    args = parser.parse_args(argv)
+    print(json.dumps(answer(load(args.checkpoints), list(args.prompts), args.max_new_tokens), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

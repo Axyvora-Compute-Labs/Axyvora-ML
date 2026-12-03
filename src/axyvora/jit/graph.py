@@ -170,7 +170,14 @@ def resolve_function(op: str) -> type[Function]:
             fn = OP_REGISTRY.get(op)
             module = module.rsplit(".", 1)[0] if "." in module else ""
     if fn is None:
-        raise KeyError(f"unknown operator {op!r}; import the module that defines it before loading")
+        from .. import library
+
+        if not library._plugins_loaded():  # custom ops shipped as `axyvora.ops` entry-point plugins
+            library.load_plugins()
+            fn = OP_REGISTRY.get(op)
+    if fn is None:
+        raise KeyError(f"unknown operator {op!r}; import the module that defines it (e.g. the module that "
+                       "calls ax.library.custom_op) before loading, or install its `axyvora.ops` plugin")
     return fn
 
 
@@ -258,6 +265,15 @@ class _NullCtx:
 NULL_CTX = _NullCtx()
 
 
+class GuardFailure(Exception):
+    """A guard recorded while tracing did not hold for this call (the specialisation does not apply)."""
+
+
+def _guard_ok(value: Any, expected: Any) -> bool:
+    value = value.get() if hasattr(value, "get") and not isinstance(value, np.ndarray) else value
+    return value.shape == expected.shape and bool(np.array_equal(value, expected))
+
+
 class Executor:
     """Runs a :class:`Graph` on raw arrays with liveness-based buffer freeing."""
 
@@ -280,8 +296,12 @@ class Executor:
         self.has_random = any(n.op in RANDOM_OPS for n in graph.nodes)
 
     def run(self, inputs: Sequence[Any], constants: dict[int, Any], dims: Optional[dict[str, int]] = None,
-            profile: Optional[list] = None) -> list:
-        """Execute the plan. With ``profile`` (a list of ``len(plan)`` floats), add each node's seconds to it."""
+            profile: Optional[list] = None, guards: Optional[dict[int, Any]] = None) -> list:
+        """Execute the plan. With ``profile`` (a list of ``len(plan)`` floats), add each node's seconds to it.
+
+        ``guards`` maps value ids to the arrays they must equal (see ``ax.jit``): each is checked as
+        soon as it is computed, and :class:`GuardFailure` is raised (stopping early) on a mismatch.
+        """
         env: list[Any] = [None] * self.n_values
         for v, a in zip(self.graph.inputs, inputs):
             env[v] = a
@@ -290,6 +310,22 @@ class Executor:
         ndarray = np.ndarray
         if profile is not None:
             return self._run_profiled(env, dims, profile)
+        if guards:
+            for v, expected in guards.items():  # a guard on an input or constant
+                if env[v] is not None and not _guard_ok(env[v], expected):
+                    raise GuardFailure(v)
+            for fwd, ins, attrs, out, free, sym in self.plan:
+                if sym:
+                    attrs = resolve(attrs, dims or {})
+                r = fwd(NULL_CTX, *[env[i] for i in ins], **attrs)
+                if type(r) is not ndarray:
+                    r = r if hasattr(r, "__cuda_array_interface__") else np.asarray(r)
+                env[out] = r
+                if out in guards and not _guard_ok(r, guards[out]):
+                    raise GuardFailure(out)
+                for f in free:
+                    env[f] = None
+            return [env[o] for o in self.graph.outputs]
         for fwd, ins, attrs, out, free, sym in self.plan:
             if sym:
                 attrs = resolve(attrs, dims or {})

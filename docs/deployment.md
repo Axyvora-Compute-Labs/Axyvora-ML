@@ -3,6 +3,20 @@
 The production path is: **train → (optionally quantize) → export to `.axm` or ONNX → run with
 `InferenceSession`, serve over HTTP, or hand the ONNX file to any ONNX runtime**.
 
+```mermaid
+flowchart LR
+    model["trained model"] --> quant["quantize<br/>(optional, int8)"]
+    quant --> export["ax.export"]
+    model --> export
+    export --> axm[".axm<br/>graph + weights"]
+    export --> onnx[".onnx"]
+    axm --> sess["InferenceSession<br/>NumPy only"]
+    axm --> server["axyvora serve<br/>HTTP, gRPC, batching,<br/>versions, auth, metrics"]
+    onnx --> ort["ONNX Runtime, TensorRT,<br/>OpenVINO, browsers"]
+    onnx --> server
+    runtime["axyvora-runtime<br/>243 kB wheel"] -. "runs" .-> sess & server
+```
+
 ## Export
 
 ```python
@@ -109,7 +123,7 @@ ONNX Runtime they are faster (BENCHMARKS.md, run 3). The int8 modes are inferenc
 To run or serve exported models on a machine that never trains, build the inference-only wheel:
 
 ```bash
-python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (157 kB)
+python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (243 kB)
 pip install dist/axyvora_runtime-*.whl           # depends on numpy only; extras: [grpc], [cuda]
 axyvora serve m=model.axm                         # same CLI
 ```
@@ -186,6 +200,17 @@ client.health(); client.models(); client.predict("digits", images)["probs"]
 ### Versions, A/B tests and canaries
 
 Serve several versions of a model and split traffic between them:
+
+```mermaid
+flowchart LR
+    client(["POST /v1/models/digits:predict"]) --> auth["API key and role check"]
+    auth --> router{"traffic split<br/>90 / 10"}
+    router -- "90%" --> v1["version 1<br/>v1.axm"]
+    router -- "10%" --> v2["version 2<br/>v2.onnx (canary)"]
+    v1 & v2 --> batch["micro-batching queue<br/>per version"]
+    batch --> resp(["response with<br/>X-Model-Version"])
+    v1 & v2 -.-> metrics[("Prometheus metrics<br/>per version and code")]
+```
 
 ```python
 server = ModelServer({"digits": {"1": "v1.axm", "2": "v2.onnx"}}, port=8080)

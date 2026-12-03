@@ -1,10 +1,25 @@
 version: 2
 updates:
+  # One weekly pull request that updates every GitHub Action together.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+
+  # pyproject.toml declares lower bounds only (a library must not pin); raise them only when a
+  # new release falls outside the allowed range.
   - package-ecosystem: pip
     directory: /
     schedule:
       interval: weekly
+    versioning-strategy: increase-if-necessary
+    groups:
+      python:
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps"

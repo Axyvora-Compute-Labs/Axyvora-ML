@@ -284,6 +284,29 @@ class Module:
             m.__dict__["training"] = bool(mode)
         return self
 
+    def gradient_checkpointing_enable(self, segments: Optional[int] = None) -> "Module":
+        """Recompute activations in backward instead of storing them (less memory, ~1 extra forward).
+
+        Honoured by stacks of layers that know how to checkpoint themselves (``nn.Sequential``,
+        ``nn.TransformerEncoder``/``Decoder``, ``llm.CausalLM``): each layer, or each of
+        ``segments`` chunks, becomes one :func:`axyvora.func.checkpoint` region during training.
+        """
+        for m in self.modules():
+            m.__dict__["gradient_checkpointing"] = True
+            m.__dict__["checkpoint_segments"] = segments
+        return self
+
+    def gradient_checkpointing_disable(self) -> "Module":
+        for m in self.modules():
+            m.__dict__["gradient_checkpointing"] = False
+        return self
+
+    def _checkpointing(self) -> bool:
+        from ..._state import STATE, is_grad_enabled
+
+        return bool(self.__dict__.get("gradient_checkpointing")) and self.training and is_grad_enabled() \
+            and STATE.observer is None
+
     def eval(self) -> "Module":
         return self.train(False)
 
@@ -513,6 +536,12 @@ class Sequential(Module):
                 self.add_module(str(i), mod)
 
     def forward(self, x: Any) -> Any:
+        if isinstance(x, Tensor) and self._checkpointing() and len(self._modules) > 1:
+            from ...func import checkpoint_sequential
+
+            mods = list(self._modules.values())
+            segs = self.__dict__.get("checkpoint_segments") or max(1, round(len(mods) ** 0.5))
+            return checkpoint_sequential(mods, segs, x)
         for mod in self._modules.values():
             x = mod(x)
         return x

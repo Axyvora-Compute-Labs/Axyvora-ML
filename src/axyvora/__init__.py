@@ -17,9 +17,12 @@ Quick start::
     opt.step()
 """
 
+from typing import TYPE_CHECKING
+
 # core ---------------------------------------------------------------------- #
 # subpackages ----------------------------------------------------------------- #
 from . import (
+    _facets,
     autograd,
     backend,
     deploy,
@@ -64,11 +67,178 @@ from .ops import *  # noqa: F401,F403  (functional tensor API: ax.exp, ax.matmul
 from .random import manual_seed, seed_everything
 from .serialization import load, load_safetensors, save, save_safetensors
 
-_LAZY_SUBPACKAGES = ("nn", "optim", "data", "train", "ml", "metrics", "quantization", "utils", "serving", "onnx",
-                     "llm", "finetune", "amp", "compiler", "gpu", "tracking", "distributions", "ode", "explain",
-                     "privacy", "distributed", "recommender", "viewer")
+#: subpackages imported on first use; the facet manifest (``_facets.py``) is the source of truth
+_LAZY_SUBPACKAGES = _facets.lazy_names()
 _TRAIN_NAMES = ("Trainer", "Callback", "EarlyStopping", "ModelCheckpoint", "CSVLogger", "History", "LambdaCallback",
-                "TerminateOnNaN")
+                "TerminateOnNaN", "TrainingCheckpoint", "WeightAveraging")
+
+
+#: ``nn`` layers, losses and containers also available at the top level (``ax.Linear``, ``ax.Sequential``)
+_NN_NAMES = (
+    "Module", "ModuleDict", "ModuleList", "ParameterDict", "ParameterList", "Sequential", "RNN", "LSTM", "GRU",
+    "RNNCell", "LSTMCell", "GRUCell", "MLP", "MultiheadAttention", "PositionalEncoding", "Transformer",
+    "TransformerDecoder", "TransformerDecoderLayer", "TransformerEncoder", "TransformerEncoderLayer", "MoE",
+    "Identity", "Linear", "Bilinear", "Flatten", "Unflatten", "Conv1d", "Conv2d", "ConvTranspose1d",
+    "ConvTranspose2d", "MaxPool1d", "MaxPool2d", "AvgPool1d", "AvgPool2d", "AdaptiveAvgPool1d", "AdaptiveAvgPool2d",
+    "GlobalAvgPool2d", "Upsample", "PixelShuffle", "BatchNorm1d", "BatchNorm2d", "LayerNorm", "GroupNorm",
+    "RMSNorm", "InstanceNorm2d", "Dropout", "Dropout2d", "Embedding", "ReLU", "ReLU6", "LeakyReLU", "ELU", "SELU",
+    "CELU", "GELU", "SiLU", "Swish", "Mish", "Softplus", "Softsign", "Sigmoid", "Tanh", "Hardtanh", "Hardsigmoid",
+    "Hardswish", "LogSigmoid", "Softmax", "LogSoftmax", "Softmin", "GLU", "PReLU", "Threshold", "MSELoss", "L1Loss",
+    "SmoothL1Loss", "HuberLoss", "CrossEntropyLoss", "NLLLoss", "BCELoss", "BCEWithLogitsLoss", "KLDivLoss",
+    "CosineEmbeddingLoss", "MarginRankingLoss", "TripletMarginLoss", "HingeEmbeddingLoss", "GaussianNLLLoss",
+    "PoissonNLLLoss", "FocalLoss",
+)
+
+if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names visible for autocompletion
+    from . import (
+        amp,
+        compiler,
+        data,
+        distill,
+        distributed,
+        distributions,
+        energy,
+        explain,
+        federated,
+        finetune,
+        gnn,
+        gpu,
+        hardware,
+        library,
+        llm,
+        memory,
+        metrics,
+        ml,
+        multimodal,
+        nas,
+        nn,
+        ode,
+        online,
+        onnx,
+        optim,
+        plugins,
+        privacy,
+        prune,
+        quantization,
+        rag,
+        recommender,
+        rl,
+        scaffold,
+        serving,
+        sparse,
+        synthetic,
+        timeseries,
+        tracking,
+        train,
+        tune,
+        utils,
+        vectordb,
+        viewer,
+        watermark,
+    )
+    from .compiler import compile  # noqa: A004
+    from .nn import (
+        CELU,
+        ELU,
+        GELU,
+        GLU,
+        GRU,
+        LSTM,
+        MLP,
+        RNN,
+        SELU,
+        AdaptiveAvgPool1d,
+        AdaptiveAvgPool2d,
+        AvgPool1d,
+        AvgPool2d,
+        BatchNorm1d,
+        BatchNorm2d,
+        BCELoss,
+        BCEWithLogitsLoss,
+        Bilinear,
+        Conv1d,
+        Conv2d,
+        ConvTranspose1d,
+        ConvTranspose2d,
+        CosineEmbeddingLoss,
+        CrossEntropyLoss,
+        Dropout,
+        Dropout2d,
+        Embedding,
+        Flatten,
+        FocalLoss,
+        GaussianNLLLoss,
+        GlobalAvgPool2d,
+        GroupNorm,
+        GRUCell,
+        Hardsigmoid,
+        Hardswish,
+        Hardtanh,
+        HingeEmbeddingLoss,
+        HuberLoss,
+        Identity,
+        InstanceNorm2d,
+        KLDivLoss,
+        L1Loss,
+        LayerNorm,
+        LeakyReLU,
+        Linear,
+        LogSigmoid,
+        LogSoftmax,
+        LSTMCell,
+        MarginRankingLoss,
+        MaxPool1d,
+        MaxPool2d,
+        Mish,
+        Module,
+        ModuleDict,
+        ModuleList,
+        MoE,
+        MSELoss,
+        MultiheadAttention,
+        NLLLoss,
+        ParameterDict,
+        ParameterList,
+        PixelShuffle,
+        PoissonNLLLoss,
+        PositionalEncoding,
+        PReLU,
+        ReLU,
+        ReLU6,
+        RMSNorm,
+        RNNCell,
+        Sequential,
+        Sigmoid,
+        SiLU,
+        SmoothL1Loss,
+        Softmax,
+        Softmin,
+        Softplus,
+        Softsign,
+        Swish,
+        Tanh,
+        Threshold,
+        Transformer,
+        TransformerDecoder,
+        TransformerDecoderLayer,
+        TransformerEncoder,
+        TransformerEncoderLayer,
+        TripletMarginLoss,
+        Unflatten,
+        Upsample,
+    )
+    from .train import (
+        Callback,
+        CSVLogger,
+        EarlyStopping,
+        History,
+        LambdaCallback,
+        ModelCheckpoint,
+        TerminateOnNaN,
+        Trainer,
+        TrainingCheckpoint,
+        WeightAveraging,
+    )
 
 
 try:  # the runtime-only wheel (tools/build_runtime.py) ships an `_flavor` module; the full package does not
@@ -76,10 +246,8 @@ try:  # the runtime-only wheel (tools/build_runtime.py) ships an `_flavor` modul
 except ImportError:
     FLAVOR = "full"
 
-#: training / research subpackages left out of the runtime-only package
-RUNTIME_EXCLUDED = ("nn", "optim", "data", "train", "ml", "metrics", "quantization", "utils", "llm", "finetune",
-                    "amp", "tracking", "distributions", "ode", "explain", "privacy", "distributed", "recommender",
-                    "onnx.importer")
+#: training / research modules left out of the runtime-only package (from the facet manifest)
+RUNTIME_EXCLUDED = _facets.runtime_excluded()
 
 
 class _RuntimeOnlyFinder:
@@ -114,9 +282,17 @@ def __getattr__(name: str):  # lazy: the HTTP server and ONNX tools are only imp
         from . import train as _train
 
         return getattr(_train, name)
-    if name[:1].isupper():  # nn layers / losses / containers at the top level: ax.Linear, ax.Sequential, ...
+    if name in _NN_NAMES:  # nn layers / losses / containers at the top level: ax.Linear, ax.Sequential, ...
         from . import nn as _nn
 
-        if name in _nn.__all__:
-            return getattr(_nn, name)
+        return getattr(_nn, name)
     raise AttributeError(f"module 'axyvora' has no attribute {name!r}")
+
+
+def __dir__() -> list:  # tab completion in REPLs / Jupyter includes the lazily imported names
+    lazy = set(_LAZY_SUBPACKAGES) | set(_TRAIN_NAMES) | {"compile"}
+    if FLAVOR == "runtime":
+        lazy -= set(RUNTIME_EXCLUDED) | set(_TRAIN_NAMES)
+    else:
+        lazy |= set(_NN_NAMES)
+    return sorted(set(globals()) | lazy)

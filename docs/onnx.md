@@ -12,6 +12,21 @@ ONNX Runtime or validate them with the official checker:
 pip install "axyvora-ml[onnx]"     # onnx + onnxruntime (optional)
 ```
 
+```mermaid
+flowchart LR
+    subgraph exp["Export"]
+        m["nn.Module"] --> prog["ExportedProgram<br/>(the graph inside .axm)"]
+        prog --> lower["per-op translators,<br/>Cast insertion,<br/>symbolic Shape arithmetic"]
+        lower --> file[("model.onnx<br/>opset 17")]
+    end
+    subgraph imp["Import"]
+        file2[("any model.onnx")] --> om["OnnxModel<br/>trainable nn.Module"]
+        om --> retrace["ax.export re-traces it,<br/>recovering dynamic dims"]
+        retrace --> sess["InferenceSession"]
+    end
+    file -. "round trip" .-> file2
+```
+
 ## Exporting
 
 ```python

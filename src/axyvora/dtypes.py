@@ -114,6 +114,8 @@ def round_to_bfloat16(x: Any) -> np.ndarray:
     """
     a = np.asarray(x, dtype=np.float32)
     bits = a.view(np.uint32).astype(np.uint64)
-    rounded = ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16 << 16).astype(np.uint32)
+    # unsigned constants: NumPy 1.x promotes uint64 with a Python int to float64 for 0-d arrays
+    one, half, shift = np.uint64(1), np.uint64(0x7FFF), np.uint64(16)
+    rounded = (((bits + half + ((bits >> shift) & one)) >> shift) << shift).astype(np.uint32)
     out = rounded.view(np.float32)
     return np.where(np.isnan(a), a, out)
