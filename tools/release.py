@@ -21,7 +21,7 @@ import sys
 from typing import Optional
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-VERSION_FILE = os.path.join("src", "axyvora", "_version.py")
+VERSION_FILE = "src/axyvora/_version.py"  # "/"-separated on every OS: these paths are also reported to the user
 #: public PEP 440 versions this project uses: 1.2.3, 1.2.3rc1, 1.2.3.post1, 1.2.3.dev4
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?$")
 PLACEHOLDERS = {"CODE_OF_CONDUCT.md": "[INSERT CONTACT EMAIL]"}
@@ -31,13 +31,17 @@ class ReleaseError(Exception):
     """The repository is not ready for this release."""
 
 
+def _path(root: str, rel: str) -> str:
+    return os.path.join(root, *rel.split("/"))
+
+
 def _read(root: str, rel: str) -> str:
-    with open(os.path.join(root, rel), encoding="utf-8") as f:
+    with open(_path(root, rel), encoding="utf-8") as f:
         return f.read()
 
 
 def _write(root: str, rel: str, text: str) -> None:
-    with open(os.path.join(root, rel), "w", encoding="utf-8", newline="\n") as f:
+    with open(_path(root, rel), "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 
@@ -101,10 +105,10 @@ def check(root: str = ROOT, tag: Optional[str] = None, strict: bool = False) -> 
     if not cff or cff.group(1).strip("\"'") != base:
         errors.append(f"CITATION.cff: version {cff.group(1) if cff else '(missing)'} != {base}")
     for rel, token in PLACEHOLDERS.items():
-        if os.path.exists(os.path.join(root, rel)) and token in _read(root, rel):
+        if os.path.exists(_path(root, rel)) and token in _read(root, rel):
             (errors if strict else warnings).append(f"{rel}: replace the placeholder {token}")
     series = ".".join(base.split(".")[:2]) + ".x"
-    if os.path.exists(os.path.join(root, "SECURITY.md")) and series not in _read(root, "SECURITY.md"):
+    if os.path.exists(_path(root, "SECURITY.md")) and series not in _read(root, "SECURITY.md"):
         (errors if strict else warnings).append(f"SECURITY.md: the supported-versions table does not list {series}")
     if errors:
         raise ReleaseError("\n".join(errors))
@@ -139,7 +143,7 @@ def bump(new: str, root: str = ROOT, date: Optional[str] = None) -> list:
     _write(root, "CITATION.cff", cff)
     changed.append("CITATION.cff")
 
-    if os.path.exists(os.path.join(root, "SECURITY.md")):
+    if os.path.exists(_path(root, "SECURITY.md")):
         series = ".".join(new.split(".")[:2])
         sec = _read(root, "SECURITY.md")
         table = re.search(r"^\| Version \| Supported \|\n\|[-| ]+\|\n(?:\|.*\|\n?)*", sec, flags=re.M)
