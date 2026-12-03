@@ -1,0 +1,137 @@
+"""Research: walk-forward validation with purging, then a final model, a backtest and an export.
+
+    python -m __PACKAGE__.research --out artifacts
+    axyvora hft latency artifacts/model.axm             # per-call latency percentiles
+    axyvora firmware build artifacts/model.axm -o artifacts/c --target host --verify   # the same model in C
+
+Every number this prints is measured out of sample: each fold trains only on data before its
+test block, minus a gap of ``HORIZON`` rows whose labels overlap the test block.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from typing import Optional, Sequence
+
+import axyvora as ax
+import numpy as np
+
+from . import data
+from . import model as model_lib
+
+
+def standardize(x_train: np.ndarray, *others: np.ndarray) -> tuple:
+    """Scale with statistics of the training rows only (no look-ahead)."""
+    mu, sd = x_train.mean(axis=0), x_train.std(axis=0) + 1e-6
+    return mu, sd, [(a - mu) / sd for a in (x_train,) + others]
+
+
+def fit(x: np.ndarray, y: np.ndarray, epochs: int = 8, lr: float = 3e-3, seed: int = 0) -> ax.nn.Module:
+    ax.manual_seed(seed)
+    net = model_lib.build(x.shape[1])
+    opt = ax.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-4)
+    loss_fn = ax.CrossEntropyLoss()
+    rng = np.random.default_rng(seed)
+    net.train()
+    for _ in range(epochs):
+        order = rng.permutation(len(x))
+        for i in range(0, len(x), 256):
+            idx = order[i:i + 256]
+            opt.zero_grad()
+            loss = loss_fn(net(ax.tensor(x[idx])), ax.tensor(y[idx]))
+            loss.backward()
+            opt.step()
+    net.eval()
+    return net
+
+
+def predict_classes(net: ax.nn.Module, x: np.ndarray) -> np.ndarray:
+    with ax.no_grad():
+        return net(ax.tensor(x)).numpy().argmax(axis=1)
+
+
+def walk_forward(md: ax.hft.MarketData, n_splits: int = 4, epochs: int = 8, seed: int = 0) -> dict:
+    """Out-of-sample accuracy per fold, next to the majority-class baseline of the same fold."""
+    x, y, _ = data.dataset(md)
+    folds = []
+    for train_idx, test_idx in ax.hft.purged_splits(len(x), n_splits, horizon=data.HORIZON):
+        _, _, (xtr, xte) = standardize(x[train_idx], x[test_idx])
+        net = fit(xtr, y[train_idx], epochs=epochs, seed=seed)
+        pred = predict_classes(net, xte)
+        majority = np.bincount(y[train_idx], minlength=3).argmax()
+        folds.append({"train": len(train_idx), "test": len(test_idx),
+                      "accuracy": float((pred == y[test_idx]).mean()),
+                      "baseline": float((y[test_idx] == majority).mean())})
+    return {"folds": folds, "accuracy": float(np.mean([f["accuracy"] for f in folds])),
+            "baseline": float(np.mean([f["baseline"] for f in folds]))}
+
+
+class Standardized(ax.nn.Module):
+    """The deployed model: feature scaling baked in, so live code passes raw features."""
+
+    def __init__(self, net: ax.nn.Module, mu: np.ndarray, sd: np.ndarray) -> None:
+        super().__init__()
+        n = len(mu)
+        scale = ax.Linear(n, n)  # x -> (x - mu) / sd as one Linear layer (compiles to C like the rest)
+        scale.weight.data[...] = np.diag(1.0 / sd).astype(np.float32)
+        scale.bias.data[...] = (-mu / sd).astype(np.float32)
+        self.body = ax.Sequential(scale, *list(net))
+
+    def forward(self, x):
+        return self.body(x)
+
+
+def train_final(md: ax.hft.MarketData, test_fraction: float = 0.3, epochs: int = 8, seed: int = 0) -> tuple:
+    """Train on the first part, return ``(deployable model, test MarketData slice, test signal)``."""
+    x_all, names = ax.hft.feature_matrix(md)
+    x, y, _ = data.dataset(md)
+    cut = int(len(x) * (1 - test_fraction))
+    train_end = cut - data.HORIZON
+    mu, sd, (xtr,) = standardize(x[:train_end])
+    net = Standardized(fit(xtr, y[:train_end], epochs=epochs, seed=seed), mu, sd)
+    net.eval()
+    with ax.no_grad():
+        probs = ax.softmax(net(ax.tensor(x_all[cut:])), axis=-1).numpy()
+    signal = probs[:, 2] - probs[:, 0]  # P(up) - P(down)
+    return net, md.slice(cut, len(md)), signal
+
+
+def research(n: int = 30_000, seed: int = 0, signal: float = 0.6, out: Optional[str] = "artifacts",
+             epochs: int = 8, threshold: float = 0.5, exit_threshold: float = 0.0) -> dict:
+    md = data.load(n, seed=seed, signal=signal)
+    report = {"walk_forward": walk_forward(md, epochs=epochs, seed=seed)}
+    net, test_md, sig = train_final(md, epochs=epochs, seed=seed)
+    # Thresholds are a starting point: choose yours on a validation block, never on the test block.
+    bt = ax.hft.backtest(sig, test_md, latency=1, threshold=threshold, exit_threshold=exit_threshold)
+    report["backtest"] = {**bt.stats, "trades": bt.trades, "spread_cost": bt.spread_cost}
+    if out:
+        os.makedirs(out, exist_ok=True)
+        x_all, names = ax.hft.feature_matrix(md)
+        path = os.path.join(out, "model.axm")
+        ax.export(net, x_all[:1], path, metadata={"features": names, "horizon": data.HORIZON})
+        report["model"] = path
+        with open(os.path.join(out, "report.json"), "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=2)
+    return report
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Walk-forward research, backtest and export for __TITLE__.")
+    parser.add_argument("--n", type=int, default=30_000, help="snapshots to simulate")
+    parser.add_argument("--signal", type=float, default=0.6, help="simulated signal strength (0: unpredictable)")
+    parser.add_argument("--epochs", type=int, default=8)
+    parser.add_argument("--threshold", type=float, default=0.5, help="enter when |P(up) - P(down)| exceeds this")
+    parser.add_argument("--exit-threshold", type=float, default=0.0,
+                        help="hold until the edge in the position's direction falls below this")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--out", default="artifacts")
+    args = parser.parse_args(argv)
+    print(json.dumps(research(args.n, args.seed, args.signal, args.out, args.epochs, args.threshold,
+                                     args.exit_threshold), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

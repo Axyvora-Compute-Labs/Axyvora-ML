@@ -35,7 +35,9 @@ flowchart TB
 
 | Guide | Contents |
 |---|---|
-| [Project templates](project-templates.md) | `axyvora init`: classifier, LLM, RAG and extension projects with tests and CI |
+| [Suites](suite.md) | curated toolkits for research, production, enterprise, HFT, edge and GenAI teams; doctor checks and environment files |
+| [Project templates](project-templates.md) | `axyvora init`: classifier, LLM, RAG, extension, HFT and edge projects with tests and CI |
+| [HFT toolkit](hft.md) | order books, microstructure features, purged walk-forward validation, latency-aware backtests, allocation-free inference, risk gate |
 | [LLM inference and fine-tuning](llm.md) | decoder models, KV cache, sampling, Hugging Face checkpoints, LoRA |
 | [Advanced capabilities](advanced.md) | the thirty newest features: dynamic `jit`, autocast, LLM serving engine, tensor parallelism, distillation, pruning, NAS, federated learning, GNNs, forecasting, RL, RAG, vector search, watermarks, energy |
 | [Research tools](research.md) | Mixture-of-Experts, hyperparameter search, EMA and SWA, exact resume |
@@ -53,6 +55,7 @@ flowchart TB
 | [ONNX interoperability](onnx.md) | export to and import from ONNX without the `onnx` package |
 | [Compiler, profiling and GPU](compiler-and-gpu.md) | graph passes, fused kernels, profiling, the CuPy backend |
 | [Model graph viewer](viewer.md) | `axyvora view` |
+| [Firmware](firmware.md) | compile models to C99 for microcontrollers: int8, memory budgets, host verification, signed OTA bundles |
 | [Performance](performance.md) | benchmarks, profiling, tuning |
 
 ## Develop

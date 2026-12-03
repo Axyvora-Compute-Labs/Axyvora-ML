@@ -1,0 +1,77 @@
+"""The live loop: features -> model -> risk gate -> order, one market update at a time.
+
+    python -m __PACKAGE__.live artifacts/model.axm
+
+This replays synthetic snapshots through the same path a production loop would take and
+reports the per-update decision latency. Connect :func:`on_update` to your market-data feed
+and order gateway; the risk gate must stay between the model and the gateway.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from typing import Optional, Sequence
+
+import axyvora as ax
+import numpy as np
+
+from . import data
+
+
+class Strategy:
+    """Turns a model's class probabilities into risk-checked orders."""
+
+    def __init__(self, model_path: str, limits: Optional[ax.hft.RiskLimits] = None, threshold: float = 0.5,
+                 exit_threshold: float = 0.0, size: float = 1.0) -> None:
+        self.model = ax.hft.FastPredictor(model_path)
+        self.gate = ax.hft.RiskGate(limits or ax.hft.RiskLimits(max_position=5, max_order_size=2,
+                                                                 max_orders_per_second=1000))
+        self.threshold, self.exit_threshold, self.size = threshold, exit_threshold, size
+        self.target = 0.0
+        self._logits = np.zeros(self.model.output_size, dtype=np.float32)
+
+    def edge(self, features: np.ndarray) -> float:
+        """P(up) - P(down) for one feature vector."""
+        z = self.model.predict_into(features, self._logits)
+        e = np.exp(z - z.max())
+        return float((e[2] - e[0]) / e.sum())
+
+    def on_update(self, features: np.ndarray, now_ns: int) -> float:
+        """One decision: returns the signed quantity to send (0 for no order)."""
+        edge = self.edge(features)
+        if abs(edge) > self.threshold:
+            self.target = self.size if edge > 0 else -self.size
+        elif self.target and edge * np.sign(self.target) < self.exit_threshold:
+            self.target = 0.0
+        qty = self.target - self.gate.position
+        if qty == 0:
+            return 0.0
+        ok, _ = self.gate.check(qty, now_ns)
+        if not ok:
+            return 0.0
+        self.gate.on_fill(qty)  # replay: assume the order fills; a live gateway reports fills instead
+        return qty
+
+
+def replay(model_path: str, n: int = 5_000, seed: int = 1) -> dict:
+    md = data.load(n, seed=seed)
+    x, _ = ax.hft.feature_matrix(md)
+    strat = Strategy(model_path)
+    orders = [strat.on_update(x[t], int(md.ts_ns[t])) for t in range(len(x))]
+    latency = ax.hft.measure_latency(lambda row: strat.model.predict_into(row, strat._logits), list(x[:256]))
+    return {"updates": len(x), "orders": int(np.count_nonzero(orders)), "final_position": strat.gate.position,
+            "rejections": strat.gate.rejections, "model_latency": str(latency)}
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Replay market data through the __TITLE__ live loop.")
+    parser.add_argument("model", help="model.axm written by the research step")
+    parser.add_argument("--n", type=int, default=5_000)
+    args = parser.parse_args(argv)
+    print(json.dumps(replay(args.model, args.n), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

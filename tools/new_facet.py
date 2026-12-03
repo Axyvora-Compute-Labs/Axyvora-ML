@@ -126,9 +126,12 @@ def create(name: str, area: str, summary: str, root: str = ROOT, package: bool =
     # 1. the manifest
     if MARKER not in facets_src:
         raise RuntimeError(f"src/axyvora/_facets.py: marker line not found: {MARKER.strip()!r}")
-    quoted = json.dumps(summary, ensure_ascii=False)  # a double-quoted Python string literal
     flags = ", runtime=True" if runtime else ""
-    entry = f'    Facet("{name}", "{area}", {quoted}{flags}, guide="{name}.md"),\n'
+    entry = f'    Facet("{name}", "{area}", {json.dumps(summary, ensure_ascii=False)}{flags}, guide="{name}.md"),\n'
+    if len(entry) > LINE_LENGTH + 1:  # keep ruff's line length: one string literal per line
+        literal = _literal_lines(summary, " " * 10, LINE_LENGTH - 1)
+        options = ("runtime=True, " if runtime else "") + f'guide="{name}.md"'
+        entry = f'    Facet("{name}", "{area}",\n{literal},\n          {options}),\n'
     _write(root, "src/axyvora/_facets.py", facets_src.replace(MARKER, entry + MARKER, 1))
     changed.append("src/axyvora/_facets.py")
 
@@ -147,7 +150,10 @@ def create(name: str, area: str, summary: str, root: str = ROOT, package: bool =
     end = re.search(r"^MODULES = \[\n.*?^\]", gen, flags=re.M | re.S)
     if not end:
         raise RuntimeError("tools/gen_api_reference.py: MODULES list not found")
-    line = f'    ("axyvora.{name}", {json.dumps(summary[:1].upper() + summary[1:], ensure_ascii=False)}, None),\n'
+    upper = summary[:1].upper() + summary[1:]
+    line = f'    ("axyvora.{name}", {json.dumps(upper, ensure_ascii=False)}, None),\n'
+    if len(line) > LINE_LENGTH + 1:
+        line = f'    ("axyvora.{name}",\n{_literal_lines(upper, " " * 5, LINE_LENGTH - 1)},\n     None),\n'
     _write(root, "tools/gen_api_reference.py", gen[:end.end() - 1] + line + gen[end.end() - 1:])
     changed.append("tools/gen_api_reference.py")
 
@@ -165,6 +171,23 @@ def create(name: str, area: str, summary: str, root: str = ROOT, package: bool =
                        capture_output=True, cwd=root)
         changed.append("API_REFERENCE.md")
     return changed
+
+
+LINE_LENGTH = 120  # ruff's line-length for this repository
+
+
+def _literal_lines(text: str, indent: str, width: int) -> str:
+    """``text`` as adjacent double-quoted string literals, one per line, each line at most ``width`` long."""
+    lines, current = [], ""
+    for word in text.split(" "):
+        candidate = f"{current} {word}" if current else word
+        if current and len(indent) + len(json.dumps(candidate + " ", ensure_ascii=False)) > width:
+            lines.append(current + " ")
+            current = word
+        else:
+            current = candidate
+    lines.append(current)
+    return "\n".join(indent + json.dumps(part, ensure_ascii=False) for part in lines)
 
 
 def main(argv: Optional[list] = None) -> int:

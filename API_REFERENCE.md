@@ -70,6 +70,9 @@ Generated from the code by `python tools/gen_api_reference.py` — every public 
 * [`axyvora.utils`](#axyvorautils) — Profiling and model summaries
 * [`axyvora.backend`](#axyvorabackend) — Devices and array backends
 * [`axyvora.dtypes`](#axyvoradtypes) — Data types
+* [`axyvora.firmware`](#axyvorafirmware) — C99 firmware for microcontrollers: int8, budgets, host verification, bundles
+* [`axyvora.hft`](#axyvorahft) — High-frequency trading: order books, features, backtests, fast inference, risk
+* [`axyvora.suite`](#axyvorasuite) — Suites: curated toolkits per team, doctor checks and environment files
 
 ## axyvora
 
@@ -1090,7 +1093,7 @@ Attributions and adversarial robustness.
 | Name | Signature | Summary |
 |---|---|---|
 | `attribution_heatmap` | `attribution_heatmap(attr: Any, image: Any = None, alpha: float = 0.6) -> np.ndarray` | RGB ``uint8`` heatmap ``(H, W, 3)`` of a 2-D attribution (optionally blended over a grey/RGB image). |
-| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10c17e7a0>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
+| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x1081ea8e0>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
 | `input_x_gradient` | `input_x_gradient(model: Model, x: Any, target: Any = None) -> Tensor` |  |
 | `integrated_gradients` | `integrated_gradients(model: Model, x: Any, target: Any = None, baseline: Any = None, steps: int = 50, batch_size: int = 512, re...)` | Integrated gradients with the trapezoidal rule over ``steps`` intervals. |
 | `pgd` | `pgd(model: Model, x: Any, y: Any, eps: float, alpha: Optional[float] = None, steps: int = 10, norm: str = linf...)` | Projected gradient descent attack within an ``eps`` ball (``norm="linf"`` or ``"l2"``). |
@@ -1580,3 +1583,63 @@ Data types.
 | `set_default_dtype` | `set_default_dtype(dtype: Any) -> None` | Set the default floating point dtype (must be a floating type). |
 | `to_dtype` | `to_dtype(dtype: Any) -> np.dtype` | Normalise anything dtype-like (string, NumPy type, ...) to ``np.dtype``. |
 | `uint8` | `uint8(/, *args, **kwargs)` | Unsigned integer type, compatible with C ``unsigned char``. |
+
+## axyvora.firmware
+
+C99 firmware for microcontrollers: int8, budgets, host verification, bundles.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `build` | `build(model: Any, directory: str, *, example_inputs: Any = None, target: Union[str, Target] = cortex-m4f, quanti...)` | Compile ``model`` into C99 files in ``directory`` and return what was built. |
+| `bundle` | `bundle(build_or_dir: Union[FirmwareBuild, str], path: str, key: Optional[bytes] = None, version: str = 1.0.0) -> str` | Pack a build into a ``.axfw`` zip (for OTA updates); returns ``path``. |
+| `find_compiler` | `find_compiler() -> Optional[str]` | The C compiler :func:`verify` uses: ``$CC``, else the first of cc, gcc, clang on PATH. |
+| `FirmwareBuild` | `FirmwareBuild(directory: str, name: str, target: Target, quantize: Optional[str], files: list, flash_bytes: int, ram_byt...)` | What :func:`build` wrote and the memory it needs. |
+| `FirmwareError` | `FirmwareError(/, *args, **kwargs)` | A model cannot be compiled, does not fit its target, or a build or bundle failed a check. |
+| `simulate` | `simulate(model: Any, inputs: Any, quantize: Optional[str] = None, example_inputs: Any = None) -> np.ndarray` | The outputs the firmware computes for ``inputs`` (``(batch, ...)``), in NumPy. |
+| `Target` | `Target(name: str, description: str, flash_bytes: Optional[int], ram_bytes: Optional[int], fpu: bool = True) -> None` | A class of device: the memory a model may use and whether it has a hardware FPU. |
+| `TARGETS` | `TARGETS` |  |
+| `targets` | `targets() -> list` | Every :class:`Target` in :data:`TARGETS`, smallest flash budget first (host last). |
+| `verify` | `verify(build_or_dir: Union[FirmwareBuild, str], cc: Optional[str] = None, timeout: float = 120.0) -> dict` | Compile the build's host test with a C compiler, run it and return its report. |
+| `verify_bundle` | `verify_bundle(path: str, key: Optional[bytes] = None) -> dict` | Check a ``.axfw`` bundle's file hashes (and its signature when ``key`` is given); returns its manifest. |
+
+## axyvora.hft
+
+High-frequency trading: order books, features, backtests, fast inference, risk.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `backtest` | `backtest(signal: np.ndarray, md: MarketData, *, latency: int = 1, threshold: float = 0.0, exit_threshold: Optional[...)` | Trade ``signal`` against ``md`` with marketable orders and return the result. |
+| `BacktestResult` | `BacktestResult(pnl: np.ndarray, position: np.ndarray, trades: int, traded_volume: float, fees: float, spread_cost: float,...)` | BacktestResult(pnl: 'np.ndarray', position: 'np.ndarray', trades: 'int', traded_volume: 'float', fees: 'float', spread_cost: 'float', stats: 'dict' = <factory>) |
+| `direction_labels` | `direction_labels(price: np.ndarray, horizon: int, threshold: float = 0.0) -> tuple` | ``(labels, valid)``: 1 up, 0 flat, -1 down over ``horizon`` steps (moves within ``threshold`` are flat). |
+| `FastPredictor` | `FastPredictor(model: Any, example_inputs: Any = None) -> None` | Run an exported MLP on one feature vector at a time with no per-call allocation. |
+| `feature_matrix` | `feature_matrix(md: MarketData, windows: Sequence[int] = (5, 20)) -> tuple` | ``(X, names)``: causal features for every snapshot (row t uses data up to t only). |
+| `forward_return` | `forward_return(price: np.ndarray, horizon: int) -> np.ndarray` | ``price[t + horizon] - price[t]``; NaN for the last ``horizon`` rows. |
+| `imbalance` | `imbalance(md: MarketData, levels: int = 1) -> np.ndarray` | ``(bid size - ask size) / (bid size + ask size)`` over the best ``levels``, in [-1, 1]. |
+| `LatencyStats` | `LatencyStats(n: int, mean_us: float, p50_us: float, p90_us: float, p99_us: float, p999_us: float, max_us: float) -> None` | Per-call latency in microseconds, measured with ``time.perf_counter_ns``. |
+| `MarketData` | `MarketData(ts_ns: np.ndarray, bid_px: np.ndarray, bid_sz: np.ndarray, ask_px: np.ndarray, ask_sz: np.ndarray, trade_s...)` | Level-2 snapshots: ``*_px`` / ``*_sz`` are ``(n, depth)`` with level 0 the best price. |
+| `measure_latency` | `measure_latency(fn: Callable[[Any], Any], inputs: Sequence[Any], n: int = 2000, warmup: int = 200) -> LatencyStats` | Call ``fn(inputs[i % len(inputs)])`` ``warmup + n`` times and summarise the last ``n`` call times. |
+| `microprice` | `microprice(md: MarketData) -> np.ndarray` | Size-weighted mid: leans towards the side with less resting size (where the price is likely to go). |
+| `mid` | `mid(md: MarketData) -> np.ndarray` | ``(best bid + best ask) / 2``. |
+| `order_flow_imbalance` | `order_flow_imbalance(md: MarketData) -> np.ndarray` | Level-1 order-flow imbalance between consecutive snapshots (0 for the first). |
+| `OrderBook` | `OrderBook(tick: float = 0.01) -> None` | An incremental level-2 order book: the total size resting at each price on each side. |
+| `purged_splits` | `purged_splits(n: int, n_splits: int = 5, horizon: int = 0, embargo: int = 0, min_train: Optional[int] = None) -> list` | Walk-forward ``(train_idx, test_idx)`` folds that never leak the future. |
+| `RiskGate` | `RiskGate(limits: RiskLimits) -> None` | Pre-trade checks for every order: call :meth:`check` before sending and :meth:`on_fill` after. |
+| `RiskLimits` | `RiskLimits(max_position: float = 100.0, max_order_size: float = 10.0, max_orders_per_second: float = 50.0, max_drawdo...)` | RiskLimits(max_position: 'float' = 100.0, max_order_size: 'float' = 10.0, max_orders_per_second: 'float' = 50.0, max_drawdown: 'float' = inf) |
+| `rolling_volatility` | `rolling_volatility(x: np.ndarray, window: int = 20) -> np.ndarray` | Standard deviation of the one-step changes of ``x`` over the trailing ``window`` (causal). |
+| `simulate` | `simulate(n: int = 10000, depth: int = 5, tick: float = 0.01, start_price: float = 100.0, signal: float = 0.6, persi...)` | Synthetic level-2 data with a known, weak predictive signal. |
+| `spread` | `spread(md: MarketData) -> np.ndarray` | ``best ask - best bid``. |
+
+## axyvora.suite
+
+Suites: curated toolkits per team, doctor checks and environment files.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Check` | `Check(/, *args, **kwargs)` | One line of a :func:`doctor` report. ``status`` is ``ok``, ``missing`` (optional) or ``error``. |
+| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x106e874c0>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
+| `environment` | `environment(name: str, fmt: str = conda, package: str = axyvora-ml, python: str = 3.12) -> str` | An environment file for suite ``name``. |
+| `get` | `get(name: str) -> Suite` | The suite called ``name``. |
+| `report` | `report(name: Optional[str] = None, rows: Optional[list] = None) -> str` | :func:`doctor` as text (ASCII only, so it prints on any console). |
+| `Suite` | `Suite(/, *args, **kwargs)` | One curated toolkit. |
+| `SUITES` | `SUITES` |  |
+| `suites` | `suites() -> list` | Every :class:`Suite`. |

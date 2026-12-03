@@ -173,7 +173,7 @@ imports, or a runtime flag that disagrees with the wheel.
 
 ### Conventions
 
-- **Areas.** `core`, `modeling`, `research`, `paradigms`, `llm`, `deploy`, `systems`, `mlops`, `platform`.
+- **Areas.** `core`, `modeling`, `research`, `paradigms`, `llm`, `domains`, `deploy`, `systems`, `mlops`, `platform`.
 - **Public API.** A module docstring with a short example, `__all__`, and docstrings on public names.
   `API_REFERENCE.md` is generated from `__all__` (`python tools/gen_api_reference.py`).
 - **Dependencies.** NumPy only. Import optional packages inside the functions that need them, and

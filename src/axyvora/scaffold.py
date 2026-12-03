@@ -51,6 +51,8 @@ TEMPLATES = {
     "llm": "train a small language model, adapt it with LoRA and serve it with the batching LLMEngine",
     "rag": "question answering over your own documents: chunking, hybrid retrieval, cited answers",
     "extension": "a package that extends Axyvora: a custom op, an `axyvora` CLI command, entry-point plugins",
+    "hft": "high-frequency trading: order-book features, walk-forward validation, backtest, live loop with risk gate",
+    "edge": "a model for a microcontroller: train, quantize to int8, compile to C99 firmware and verify it",
 }
 DEFAULT_TEMPLATE = "classifier"
 

@@ -125,6 +125,16 @@ def test_new_facet_tool_wires_a_facet_in_everywhere(tmp_path):
 
     made = run("tools/new_facet.py", "anomaly", "--area", "paradigms", "--summary", "anomaly detection: it's scores")
     assert made.returncode == 0, made.stderr
+    long_summary = "a facet whose summary is far longer than one line of code, " * 4 + "with \"quotes\" and it's fine"
+    made = run("tools/new_facet.py", "longsum", "--area", "deploy", "--summary", long_summary, "--runtime")
+    assert made.returncode == 0, made.stderr
+    manifest = run("-c", "from axyvora import _facets; f = _facets.get('longsum'); print(f.summary == "
+                   f"{long_summary!r} and f.runtime and f.area == 'deploy')")
+    assert manifest.stdout.strip() == "True", manifest.stderr
+    if shutil.which("ruff"):  # generated lines respect the repository's line length
+        lint = subprocess.run(["ruff", "check", "--select", "E501", "--line-length", "120", "src/axyvora/_facets.py",
+                               "tools/gen_api_reference.py"], cwd=copy, capture_output=True, text=True)
+        assert lint.returncode == 0, lint.stdout
     for rel in ("src/axyvora/anomaly.py", "tests/test_anomaly.py", "docs/anomaly.md"):
         assert (copy / rel).is_file(), rel
     assert "      - Anomaly: anomaly.md" in (copy / "mkdocs.yml").read_text(encoding="utf-8")

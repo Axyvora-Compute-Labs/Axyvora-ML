@@ -35,6 +35,12 @@ flowchart LR
 * Hugging Face Hub helpers for pushing and pulling safetensors weights.
 * FAISS, Chroma and Qdrant adapters for `ax.vectordb`.
 
+## Domain toolkits
+
+* Firmware: `Conv1d` and folded `BatchNorm`, int8 activations, latency measured on real boards.
+* HFT: a compiled order book, queue-position and partial-fill models in the backtest, a replay format.
+* Ed25519-signed firmware bundles; a model-server audit log for enterprise deployments.
+
 ## Algorithms
 
 * Expert parallelism across processes.
@@ -44,6 +50,9 @@ flowchart LR
 
 ## Done recently
 
+* ✅ Suites for research, production, enterprise, HFT, edge and GenAI teams ([Suites](suite.md)); the
+  [HFT toolkit](hft.md); compiling models to [microcontroller firmware](firmware.md); `hft` and `edge`
+  project templates.
 * ✅ Developer platform: the facet manifest, entry-point plugins, `axyvora init` project templates,
   and a release pipeline with trusted publishing ([CI/CD](ci-cd.md), [Extending](extending.md)).
 * ✅ Thirty advanced capabilities: [Advanced capabilities](advanced.md).

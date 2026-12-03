@@ -53,6 +53,7 @@ AREAS = {
     "research": "Research and model optimisation",
     "paradigms": "Learning paradigms",
     "llm": "LLMs and retrieval",
+    "domains": "Domain toolkits",
     "deploy": "Deployment",
     "systems": "Systems and hardware",
     "mlops": "MLOps and governance",
@@ -131,6 +132,9 @@ FACETS: tuple = (
           runtime=True, guide="advanced.md"),
     Facet("vectordb", "llm", "vector search: flat, IVF and HNSW indexes with metadata filters", runtime=True,
           guide="advanced.md"),
+    # -- domain toolkits ----------------------------------------------------------------------- #
+    Facet("hft", "domains", "high-frequency trading: order books, microstructure features, purged walk-forward "
+          "splits, latency-aware backtests, low-latency inference, risk gate", runtime=True, guide="hft.md"),
     # -- deployment ---------------------------------------------------------------------------- #
     Facet("deploy", "deploy", "export to .axm graphs and run them with InferenceSession", lazy=False, runtime=True,
           guide="deployment.md"),
@@ -144,6 +148,8 @@ FACETS: tuple = (
           runtime=True, optional=(("grpc", "the KServe v2 gRPC endpoint"),), guide="deployment.md"),
     Facet("viewer", "deploy", "interactive graph viewer for .axm and .onnx files", runtime=True,
           optional=(("onnx", "external-data ONNX files"),), guide="viewer.md"),
+    Facet("firmware", "deploy", "compile MLPs to dependency-free C99 for microcontrollers: int8, memory budgets, "
+          "host verification, signed OTA bundles", guide="firmware.md"),
     # -- systems and hardware ------------------------------------------------------------------ #
     Facet("distributed", "systems", "data and tensor parallelism over a process group, launcher with restarts",
           guide="distributed-and-recommenders.md"),
@@ -164,6 +170,8 @@ FACETS: tuple = (
     Facet("plugins", "platform", "entry-point plugins: custom ops, CLI commands and extensions", runtime=True,
           guide="extending.md"),
     Facet("scaffold", "platform", "project templates behind `axyvora init`", guide="project-templates.md"),
+    Facet("suite", "platform", "curated suites (research, production, enterprise, hft, edge, genai) with doctor "
+          "checks and environment files", guide="suite.md"),
     # -- tools/new_facet.py inserts new facets above this line ---------------------------------- #
 )
 

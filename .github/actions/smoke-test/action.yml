@@ -24,7 +24,7 @@ runs:
       run: |
         workdir="$(mktemp -d)"
         cd "$workdir"
-        for template in classifier llm rag extension; do
+        for template in classifier llm rag extension hft edge; do
           python -m axyvora init "demo-$template" --template "$template"
           (cd "demo-$template" && python -m pytest -q -p no:cacheprovider)
         done

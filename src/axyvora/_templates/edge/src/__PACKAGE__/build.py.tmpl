@@ -1,0 +1,85 @@
+"""Train, check the int8 model still works, and write the firmware.
+
+    python -m __PACKAGE__.build --target cortex-m4f --out artifacts
+    make -C artifacts/firmware test                    # the same check, with your C compiler
+
+Copy ``artifacts/firmware/gesture.c`` and ``gesture.h`` into your firmware project and call
+``gesture_predict(window, scores)``. ``artifacts/gesture.axfw`` is the signed update bundle
+when ``$AXYVORA_FIRMWARE_KEY`` is set.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from typing import Optional, Sequence
+
+import axyvora as ax
+import numpy as np
+
+from . import data
+from . import model as model_lib
+
+
+def train(epochs: int = 30, seed: int = 0) -> tuple:
+    ax.manual_seed(seed)
+    x, y = data.load(seed=seed)
+    cut = int(0.8 * len(x))
+    net = model_lib.build(x.shape[1], len(data.CLASSES))
+    opt = ax.optim.AdamW(net.parameters(), lr=3e-3)
+    loss_fn = ax.CrossEntropyLoss()
+    rng = np.random.default_rng(seed)
+    for _ in range(epochs):
+        net.train()
+        order = rng.permutation(cut)
+        for i in range(0, cut, 64):
+            idx = order[i:i + 64]
+            opt.zero_grad()
+            loss_fn(net(ax.tensor(x[idx])), ax.tensor(y[idx])).backward()
+            opt.step()
+    net.eval()
+    return net, (x[cut:], y[cut:])
+
+
+def accuracy(predict, x: np.ndarray, y: np.ndarray) -> float:
+    return float((predict(x).argmax(axis=1) == y).mean())
+
+
+def build(target: str = "cortex-m4f", out: str = "artifacts", epochs: int = 30, quantize: Optional[str] = "int8",
+          seed: int = 0) -> dict:
+    net, (x_test, y_test) = train(epochs, seed)
+    os.makedirs(out, exist_ok=True)
+    program = ax.export(net, x_test[:1], os.path.join(out, "gesture.axm"), metadata={"classes": data.CLASSES})
+    fw = ax.firmware.build(program, os.path.join(out, "firmware"), target=target, quantize=quantize,
+                           name="gesture", test_inputs=x_test[:16])
+    report = {
+        "float_accuracy": accuracy(lambda a: ax.firmware.simulate(program, a), x_test, y_test),
+        "firmware_accuracy": accuracy(lambda a: ax.firmware.simulate(program, a, quantize), x_test, y_test),
+        "flash_bytes": fw.flash_bytes, "ram_bytes": fw.ram_bytes, "fits": fw.fits, "target": fw.target.name,
+        "firmware": fw.directory,
+    }
+    key = os.environ.get("AXYVORA_FIRMWARE_KEY")
+    report["bundle"] = ax.firmware.bundle(fw, os.path.join(out, "gesture.axfw"), key=key.encode() if key else None)
+    report["signed"] = bool(key)
+    if ax.firmware.find_compiler():
+        report["host_test"] = ax.firmware.verify(fw)
+    with open(os.path.join(out, "report.json"), "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+    return report
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Train __TITLE__ and compile it to firmware.")
+    parser.add_argument("--target", default="cortex-m4f", help="see: axyvora firmware targets")
+    parser.add_argument("--float", action="store_true", help="keep float32 weights instead of int8")
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--out", default="artifacts")
+    args = parser.parse_args(argv)
+    report = build(args.target, args.out, args.epochs, None if args.float else "int8")
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,10 @@
+"""A model small enough for a Cortex-M class microcontroller: about 3k weights."""
+
+from __future__ import annotations
+
+import axyvora as ax
+
+
+def build(in_features: int, n_classes: int, width: int = 24) -> ax.nn.Module:
+    return ax.Sequential(ax.Linear(in_features, width), ax.ReLU(), ax.Linear(width, width), ax.ReLU(),
+                         ax.Linear(width, n_classes))

@@ -1,0 +1,25 @@
+"""Market data. Replace :func:`load` with your feed; everything downstream only needs a ``MarketData``.
+
+``MarketData`` holds level-2 snapshots: ``bid_px``, ``bid_sz``, ``ask_px``, ``ask_sz`` of shape
+``(n, depth)`` (level 0 is the best price), plus ``ts_ns``, ``trade_sign`` and ``trade_size``.
+The placeholder is :func:`axyvora.hft.simulate`: synthetic data with a weak, known signal.
+``signal=0`` gives a market no model can predict, which the tests use as the null case.
+"""
+
+from __future__ import annotations
+
+import axyvora as ax
+
+HORIZON = 10  # predict the mid-price move this many snapshots ahead
+
+
+def load(n: int = 30_000, seed: int = 0, signal: float = 0.6) -> ax.hft.MarketData:
+    """The snapshots to research on (synthetic until you plug in real data)."""
+    return ax.hft.simulate(n, depth=5, seed=seed, signal=signal)
+
+
+def dataset(md: ax.hft.MarketData, horizon: int = HORIZON) -> tuple:
+    """``(X, y, names)``: causal features and direction classes (0 down, 1 flat, 2 up) for rows with a known future."""
+    x, names = ax.hft.feature_matrix(md)
+    labels, valid = ax.hft.direction_labels(ax.hft.mid(md), horizon)
+    return x[valid], labels[valid] + 1, names

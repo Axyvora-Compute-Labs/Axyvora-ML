@@ -12,8 +12,8 @@ portable file. Every operator is a short forward/backward pair you can open and 
 [![Python](https://img.shields.io/badge/python-3.9%20to%203.14-blue)](https://github.com/vishwas1234567/Axyvora-ML/blob/main/pyproject.toml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](https://github.com/vishwas1234567/Axyvora-ML/blob/main/LICENSE)
 
-[Install](#install) · [Quick start](#quick-start) · [Tour](#a-tour-in-four-minutes) ·
-[Capabilities](#capabilities) · [Docs](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/index.md) ·
+[Install](#install) · [Quick start](#quick-start) · [Suites](#suites-a-toolkit-for-every-team) ·
+[Tour](#a-tour-in-four-minutes) · [Capabilities](#capabilities) · [Docs](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/index.md) ·
 [Examples](#examples) · [Extend it](#extend-it)
 
 </div>
@@ -48,7 +48,7 @@ pip install axyvora-ml               # NumPy is the only required dependency
 
 Python 3.9 to 3.14 and NumPy 1.23 or newer, on Linux, macOS and Windows. For inference-only machines,
 [`axyvora-runtime`](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/deployment.md#runtime-only-package)
-is a 243 kB wheel that loads, serves and views exported models without the training code.
+is a 258 kB wheel that loads, serves and views exported models without the training code.
 
 ## Quick start
 
@@ -77,7 +77,62 @@ axyvora init my-classifier                    # train, export and serve a classi
 axyvora init my-assistant --template llm      # small LM + LoRA adapter + batching LLM engine
 axyvora init my-search --template rag         # cited question answering over your documents
 axyvora init my-ops --template extension      # a plugin package: custom op + CLI command
+axyvora init my-desk --template hft           # order-book features, walk-forward research, backtest, risk gate
+axyvora init my-sensor --template edge        # train, quantize to int8, compile to C99 firmware
 ```
+
+## Suites: a toolkit for every team
+
+Like a scientific Python distribution, Axyvora ships one package and curates it into **suites**:
+named, tested selections of facets, templates, optional packages and checks for one kind of team.
+A suite is a map and a checklist, not a separate install.
+
+```mermaid
+flowchart TB
+    pkg[("axyvora-ml<br/>one package, 58 facets")]
+    pkg --> research["research<br/>train, transforms, tune, NAS,<br/>explain, privacy"]
+    pkg --> production["production<br/>export, ONNX, compiler,<br/>HTTP/gRPC serving"]
+    pkg --> enterprise["enterprise<br/>tracking, registry, drift,<br/>lineage, federated, plugins"]
+    pkg --> hft["hft<br/>order books, features,<br/>backtests, microsecond inference"]
+    pkg --> edge["edge<br/>int8, pruning, distillation,<br/>C99 firmware for MCUs"]
+    pkg --> genai["genai<br/>LLMs, LoRA, LLM engine,<br/>RAG, vector search"]
+```
+
+| Suite | For | Start a project | Guide |
+|---|---|---|---|
+| `research` | researchers and students running experiments | `axyvora init x --template classifier` | [Research tools](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/research.md) |
+| `production` | ML engineers shipping models behind an API | `axyvora init x --template classifier` | [Deployment](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/deployment.md) |
+| `enterprise` | platform and governance teams | `axyvora init x --template extension` | [Suites](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/suite.md) |
+| `hft` | quant researchers and trading-systems engineers | `axyvora init x --template hft` | [HFT toolkit](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/hft.md) |
+| `edge` | embedded engineers putting models on devices | `axyvora init x --template edge` | [Firmware](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/firmware.md) |
+| `genai` | teams building LLM and retrieval applications | `axyvora init x --template llm` | [LLMs](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/llm.md) |
+
+```bash
+axyvora suite                                   # the suites
+axyvora suite show hft                          # its facets, template, install line and guide
+axyvora suite doctor edge                       # is this machine ready? (imports, packages, C compiler)
+axyvora suite env research --format conda -o environment.yml    # a conda environment for the suite
+```
+
+Two of the suites come with their own tools:
+
+```python
+fw = ax.firmware.build("model.axm", "fw/", target="cortex-m4f", quantize="int8", name="gesture")
+print(fw.summary())                # flash and RAM against the target's budget
+ax.firmware.verify(fw)             # compiles the C with your compiler, checks it against NumPy
+
+md = ax.hft.simulate(30_000)                     # or your own level-2 snapshots
+x, names = ax.hft.feature_matrix(md)             # causal microstructure features
+folds = ax.hft.purged_splits(len(x), 4, horizon=10)    # walk-forward, no look-ahead
+result = ax.hft.backtest(signal, md, latency=1, threshold=0.5, exit_threshold=0.0)  # pays spread and latency
+fast = ax.hft.FastPredictor("model.axm")         # no allocation per call; ax.hft.measure_latency for p99
+```
+
+On the edge template's gesture model, int8 firmware keeps the float accuracy (99.7% on held-out
+synthetic windows) in 3.3 kB of weights and 768 bytes of RAM. In the HFT template the model beats the
+majority-class baseline out of sample (0.58 vs 0.45 accuracy) on synthetic data with a known signal and
+finds nothing when the signal is switched off; the backtest is only slightly positive after paying
+the spread. Both are measurements on synthetic data, reproduced by the templates' own tests.
 
 ## How it fits together
 
@@ -260,10 +315,11 @@ for your installation, including which optional dependencies are present.
 | **Research and model optimisation** | `tune` `nas` `distill` `prune` `explain` `privacy` | TPE, evolution and ASHA; one-shot supernets; distillation; structured pruning (1.85x faster CNN at equal accuracy); integrated gradients, PGD; DP-SGD |
 | **Learning paradigms** | `federated` `gnn` `timeseries` `online` `rl` `recommender` `multimodal` `synthetic` | FedAvg with secure aggregation; GCN, GraphSAGE, GAT; N-BEATS and backtests; drift-aware online learning; DQN and PPO; CLIP; synthetic tabular data |
 | **LLMs and retrieval** | `llm` `rag` `vectordb` | LLaMA, Mistral, Qwen2 and GPT-2 checkpoints; `LLMEngine` with paged KV cache, prefix caching, continuous batching and multi-LoRA; hybrid retrieval with citations; IVF and HNSW indexes |
-| **Deployment** | `deploy` `onnx` `quantization` `compiler` `serving` `viewer` | `.axm` with dynamic shapes; 100+ ONNX operators both ways; int8; fusion and autotuning; versioned serving with canary splits and auth |
+| **Domain toolkits** | `hft` | level-2 order book; OFI, microprice and imbalance features; purged walk-forward splits; backtests that pay spread, fees and latency; allocation-free inference with p99 latency; pre-trade risk gate |
+| **Deployment** | `deploy` `onnx` `quantization` `compiler` `serving` `viewer` `firmware` | `.axm` with dynamic shapes; 100+ ONNX operators both ways; int8; fusion and autotuning; versioned serving with canary splits and auth; C99 firmware for microcontrollers with memory budgets and signed OTA bundles |
 | **Systems and hardware** | `distributed` `gpu` `memory` `hardware` | data and Megatron-style tensor parallelism; caching allocator; measured device, thread and batch-size planning |
 | **MLOps and governance** | `tracking` `watermark` `energy` | experiment tracking, model registry, drift detection; text and weight watermarks, signed lineage; energy and carbon accounting |
-| **Developer platform** | `plugins` `scaffold` | entry-point plugins (ops, CLI commands, extensions); `axyvora init` project templates |
+| **Developer platform** | `plugins` `scaffold` `suite` | entry-point plugins (ops, CLI commands, extensions); six `axyvora init` project templates; suites with doctor checks and environment files |
 
 Start with the [documentation index](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/index.md); the
 [advanced capabilities guide](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/advanced.md) covers
@@ -380,8 +436,8 @@ with what is planned next.
 | | |
 |---|---|
 | **Learn** | [Getting started](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/getting-started.md) · [Tensors and autograd](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/tensors-and-autograd.md) · [Function transforms](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/function-transforms.md) · [Training](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/training.md) |
-| **Build** | [LLMs](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/llm.md) · [Advanced capabilities](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/advanced.md) · [Research tools](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/research.md) · [Project templates](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/project-templates.md) |
-| **Ship** | [Deployment](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/deployment.md) · [ONNX](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/onnx.md) · [Compiler and GPU](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/compiler-and-gpu.md) · [Model viewer](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/viewer.md) |
+| **Build** | [Suites](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/suite.md) · [HFT toolkit](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/hft.md) · [LLMs](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/llm.md) · [Advanced capabilities](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/advanced.md) · [Research tools](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/research.md) · [Project templates](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/project-templates.md) |
+| **Ship** | [Deployment](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/deployment.md) · [Firmware](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/firmware.md) · [ONNX](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/onnx.md) · [Compiler and GPU](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/compiler-and-gpu.md) · [Model viewer](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/viewer.md) |
 | **Develop** | [Architecture](https://github.com/vishwas1234567/Axyvora-ML/blob/main/ARCHITECTURE.md) · [Extending](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/extending.md) · [CI/CD](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/ci-cd.md) · [Releasing](https://github.com/vishwas1234567/Axyvora-ML/blob/main/RELEASING.md) · [API reference](https://github.com/vishwas1234567/Axyvora-ML/blob/main/API_REFERENCE.md) |
 
 ## Contributing

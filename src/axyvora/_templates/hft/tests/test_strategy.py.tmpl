@@ -1,0 +1,41 @@
+"""The research pipeline finds the simulated signal, finds nothing in a market without one, and the live loop
+stays inside its risk limits."""
+
+import axyvora as ax
+import numpy as np
+
+from __PACKAGE__ import data, live, research
+
+
+def test_features_are_causal():
+    md = data.load(2_000)
+    full, _ = ax.hft.feature_matrix(md)
+    head, _ = ax.hft.feature_matrix(md.slice(0, 1_000))
+    np.testing.assert_allclose(full[:1_000], head, rtol=1e-6, atol=1e-6)  # future rows never change past features
+
+
+def test_walk_forward_never_trains_on_the_test_block():
+    for train_idx, test_idx in ax.hft.purged_splits(10_000, 4, horizon=data.HORIZON):
+        assert train_idx.max() + data.HORIZON < test_idx.min()
+
+
+def test_model_beats_the_baseline_out_of_sample():
+    report = research.walk_forward(data.load(20_000), n_splits=3, epochs=6)
+    assert report["accuracy"] > report["baseline"] + 0.05
+
+
+def test_no_edge_without_a_signal():
+    report = research.walk_forward(data.load(20_000, signal=0.0), n_splits=3, epochs=6)
+    assert report["accuracy"] < report["baseline"] + 0.03  # nothing to find: the model must not "find" something
+
+
+def test_export_and_live_loop(tmp_path):
+    report = research.research(n=12_000, out=str(tmp_path), epochs=4)
+    md = data.load(500, seed=3)
+    x, _ = ax.hft.feature_matrix(md)
+    fast = ax.hft.FastPredictor(report["model"])
+    session = ax.load_model(report["model"])
+    np.testing.assert_allclose(fast(x[0]), session.run(x[:1])[0], rtol=1e-4, atol=1e-4)
+    out = live.replay(report["model"], n=2_000)
+    assert abs(out["final_position"]) <= 5
+    assert out["updates"] == 2_000

@@ -181,6 +181,8 @@ flowchart LR
 | `watermark.py`, `energy.py` | text / weight watermarks and lineage; energy and carbon accounting | NumPy (pynvml optional) |
 | `serving/`, `viewer/`, `cli.py` | HTTP + gRPC servers, model repository, auth, KServe v2; graph viewer; the `axyvora` command | deploy (onnx, grpcio lazily) |
 | `plugins.py`, `scaffold.py` | entry-point plugins (ops, CLI commands, extensions); `axyvora init` project templates | standard library |
+| `suite.py` | curated suites (research, production, enterprise, hft, edge, genai), doctor checks, environment files | `_facets`, standard library |
+| `_chain.py`, `firmware.py`, `hft.py` | MLP lowering shared by both; C99 firmware generation, verification and bundles; order books, features, backtests, fast inference, risk | deploy (export, `.axm`), NumPy |
 | `backend.py`, `dtypes.py` | device / array-module selection, dtypes and promotion | NumPy (CuPy optional) |
 
 ## Design rules
