@@ -11,6 +11,8 @@ axyvora init my-classifier                       # the default template: classif
 axyvora init my-assistant --template llm
 axyvora init my-search --template rag
 axyvora init my-ops --template extension --name acme-ops
+axyvora init my-desk --template hft
+axyvora init my-sensor --template edge
 ```
 
 Or from Python: `ax.scaffold.create("rag", "my-search")`.
@@ -21,6 +23,8 @@ Or from Python: `ax.scaffold.create("rag", "my-search")`.
 | `llm` | a byte-level LLaMA-style model, pretraining, a LoRA adapter, serving base and adapter in one `LLMEngine` batch | losses fall, the adapter changes the style, the engine matches `generate` token for token |
 | `rag` | a knowledge base over a folder of Markdown or text, hybrid BM25 + dense retrieval, cited answers, a CLI | recall@3 = 1.0 on labelled questions, answers cite their sources |
 | `extension` | a custom op with a backward and an ONNX lowering, an `axyvora` subcommand, all three entry points | `opcheck` passes every check, the op trains inside a model and exports, the plugin wiring resolves |
+| `hft` | order-book features, labels, purged walk-forward validation of an MLP, a backtest with spread and latency, a live replay loop through `FastPredictor` and `RiskGate` | features are causal; the model beats the majority baseline out of sample with a signal and finds no edge without one; position limits hold |
+| `edge` | synthetic accelerometer windows, a small MLP, int8 C99 firmware for a Cortex-M4F budget, a host test, a `.axfw` bundle | accuracy above 90%; int8 within 2 points of float; the firmware fits; the C output matches NumPy (when a C compiler is present) |
 
 ## What happens
 

@@ -372,3 +372,57 @@ Not done (next steps):
 * The first PyPI release: 0.2.0 (0.1.0 was never tagged or uploaded).
 * Watch the first CI run of this branch on Windows: those fixes were verified by reasoning and
   simulation, not on a Windows machine.
+
+## 17. Suites, HFT toolkit and microcontroller firmware (2026-12-03)
+
+### Audit
+
+* The 55 facets covered training, research, LLMs, deployment and MLOps, but nothing grouped them by
+  who uses them. A new user had to read the whole capability table to find the ten facets they need.
+* Two audiences had no path at all:
+  * **trading teams**: no order-book representation, no leakage-safe validation for overlapping
+    labels, no backtest that charges for trading, and no way to measure tail latency;
+  * **embedded teams**: `.axm` and ONNX need a NumPy or ONNX runtime, which no microcontroller has.
+* `tools/new_facet.py` produced code that failed ruff when a summary was longer than one line.
+
+### Built
+
+```mermaid
+flowchart LR
+    pkg[("axyvora-ml")] --> suite["suite<br/>6 curated toolkits,<br/>doctor, env files"]
+    pkg --> hft["hft<br/>book, features, purged CV,<br/>backtest, fast inference, risk"]
+    pkg --> fw["firmware<br/>C99, int8, budgets,<br/>host verify, OTA bundles"]
+    chain["_chain<br/>MLP lowering"] --> hft
+    chain --> fw
+    suite -.-> tmpl["templates<br/>hft, edge"]
+```
+
+* **`axyvora.suite`**: research, production, enterprise, hft, edge and genai suites, with
+  `axyvora suite {list,show,doctor,env}`. Tests check that every facet, template, extra and guide a
+  suite names exists, and that every template belongs to a suite.
+* **`axyvora.hft`**: order book, synthetic market with a switchable signal, causal features, labels,
+  purged walk-forward splits, a latency- and cost-aware backtest with hysteresis, `FastPredictor`,
+  `measure_latency` and `RiskGate`. It ships in the runtime wheel, which grew from 243 kB to 258 kB.
+* **`axyvora.firmware`**: MLP to C99 (float32 or int8), memory accounting against target budgets, a
+  generated host test compiled with `-Werror` and checked against NumPy, `simulate` for int8 cost,
+  and hashed, HMAC-signed `.axfw` bundles.
+* **Templates** `hft` and `edge`, tested in this suite and against the built wheel in CI.
+* Measured, all on synthetic data:
+  * the HFT template's model reaches 0.58 accuracy against a 0.45 majority baseline out of sample, and
+    finds nothing on the null market;
+  * its backtest is only slightly positive after paying the spread;
+  * the edge template's int8 firmware keeps 99.7% accuracy in 3.3 kB of weights;
+  * on an Apple-silicon laptop, `FastPredictor` runs a 10 → 32 → 3 MLP at 4.4 µs p50 against 9.8 µs for
+    `InferenceSession`, and the generated C at 0.2 to 0.6 µs.
+
+### Next
+
+* Firmware beyond chains: `Conv1d` for sensor windows, folded `BatchNorm`, and int8 activations with
+  CMSIS-NN-style kernels. Then measure on real boards; only host latency has been measured so far.
+* HFT:
+  * a compiled order book for message rates beyond pure Python;
+  * queue-position and partial-fill models in the backtest;
+  * a market-data replay format (e.g. Parquet or ITCH-like files).
+* Enterprise: an audit log for the model server and role-based access beyond the two key roles.
+* Asymmetric (Ed25519) signatures for firmware bundles, so devices can verify updates without a
+  shared secret.

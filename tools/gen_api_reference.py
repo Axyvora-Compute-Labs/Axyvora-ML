@@ -77,6 +77,9 @@ MODULES = [
     ("axyvora.utils", "Profiling and model summaries", None),
     ("axyvora.backend", "Devices and array backends", None),
     ("axyvora.dtypes", "Data types", None),
+    ("axyvora.firmware", "C99 firmware for microcontrollers: int8, budgets, host verification, bundles", None),
+    ("axyvora.hft", "High-frequency trading: order books, features, backtests, fast inference, risk", None),
+    ("axyvora.suite", "Suites: curated toolkits per team, doctor checks and environment files", None),
 ]
 
 

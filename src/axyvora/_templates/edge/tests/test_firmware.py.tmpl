@@ -1,0 +1,33 @@
+"""The model learns, int8 costs almost no accuracy, the firmware fits its target and matches NumPy in C."""
+
+import axyvora as ax
+import pytest
+
+from __PACKAGE__ import build
+
+
+@pytest.fixture(scope="module")
+def report(tmp_path_factory):
+    return build.build(out=str(tmp_path_factory.mktemp("artifacts")), epochs=20)
+
+
+def test_model_learns(report):
+    assert report["float_accuracy"] > 0.9  # chance is 1/3
+
+
+def test_int8_keeps_accuracy(report):
+    assert report["firmware_accuracy"] >= report["float_accuracy"] - 0.02
+
+
+def test_firmware_fits_the_target(report):
+    assert report["fits"] and report["flash_bytes"] < 8 * 1024
+
+
+def test_bundle_is_intact(report):
+    manifest = ax.firmware.verify_bundle(report["bundle"])
+    assert manifest["target"] == "cortex-m4f" and "gesture.c" in manifest["files"]
+
+
+@pytest.mark.skipif(ax.firmware.find_compiler() is None, reason="no C compiler on this machine")
+def test_c_matches_numpy(report):
+    assert report["host_test"]["ok"]

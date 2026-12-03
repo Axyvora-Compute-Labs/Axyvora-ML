@@ -8,6 +8,35 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+#### Suites, HFT toolkit and microcontroller firmware
+
+- **Suites** (`axyvora.suite`, `axyvora suite`): curated toolkits for `research`, `production`,
+  `enterprise`, `hft`, `edge` and `genai` teams, in the style of a scientific Python distribution.
+  Each one lists its facets, recommended extras, project templates and tools. `axyvora suite doctor`
+  checks that a machine is ready (exit code 1 when a facet fails to import), and `axyvora suite env`
+  writes a conda `environment.yml`, a `requirements.txt` or a `pip install` line.
+- **HFT toolkit** (`axyvora.hft`, `axyvora hft`):
+  - a level-2 `OrderBook`, and `simulate()`, a synthetic market with a known, switchable signal;
+  - causal microstructure features: microprice, imbalance, order-flow imbalance (Cont, Kukanov and
+    Stoikov), rolling volatility and trade-sign flow;
+  - `direction_labels` and `purged_splits` (walk-forward with purge and embargo);
+  - an event-driven `backtest` that pays spread, fees and decision latency, with hysteresis;
+  - `FastPredictor` (allocation-free MLP inference) and `measure_latency` (p50/p99/p99.9);
+  - a pre-trade `RiskGate` with a drawdown kill switch.
+  It ships in `axyvora-runtime`.
+- **Firmware** (`axyvora.firmware`, `axyvora firmware`): compiles MLPs to dependency-free C99 for
+  microcontrollers.
+  - float32 or int8 weights (per-row scales), a static arena and no heap;
+  - flash and RAM accounting against target budgets (Cortex-M0+/M4F/M7, ESP32-S3, RV32, host);
+  - a generated host test that `firmware.verify` compiles with `-Wall -Wextra -Werror` and checks
+    against NumPy;
+  - `firmware.simulate` to measure the cost of int8 before flashing;
+  - `.axfw` update bundles with SHA-256 hashes and an optional HMAC-SHA256 signature.
+- **Templates**: `axyvora init --template hft` and `--template edge`. Both generate tested projects,
+  and CI runs their tests against the built wheel.
+- Guides: [Suites](docs/suite.md), [HFT toolkit](docs/hft.md) and [Firmware](docs/firmware.md), each with
+  a Mermaid diagram and a quick start that the test suite runs.
+
 #### Developer platform, release engineering and documentation
 
 - **Developer platform**
@@ -134,7 +163,7 @@ All notable changes to this project are documented here. The format follows
   rescaling. Exports to `.axm` and to ONNX `MatMulInteger`; 1.25–1.7× faster than fp32 in ONNX Runtime. In
   Axyvora's NumPy runtime it is *slower* than fp32 (no int8 GEMM in NumPy; see BENCHMARKS.md).
   `weight_only` is the previous `quantize_dynamic` behaviour.
-- **Runtime-only package** — `tools/build_runtime.py` builds an `axyvora-runtime` wheel (243 kB with the newer runtime facets, NumPy only)
+- **Runtime-only package** — `tools/build_runtime.py` builds an `axyvora-runtime` wheel (258 kB with the newer runtime facets, NumPy only)
   with `load_model` / `InferenceSession`, the graph compiler, serving (HTTP / gRPC), the CLI and ONNX export of
   `.axm` files, without the training packages. Importing an omitted module raises a clear error.
 - **API shortcuts** — `ax.Sequential`, `ax.Linear`, `ax.ReLU`, ... (every `nn` class at the top level),
@@ -221,6 +250,9 @@ All notable changes to this project are documented here. The format follows
   subpackages eagerly; they load on first attribute access (`ax.nn`) or import, unchanged for users.
 
 ### Fixed
+
+- `tools/new_facet.py` wrote facet summaries longer than one line as a single line that failed ruff's
+  line-length check; it now wraps them into adjacent string literals.
 
 - **Drift detection**: the categorical test compared the current sample with the reference
   *proportions* as if they were exact. That raised false alarms in 13.7% of same-distribution

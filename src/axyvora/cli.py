@@ -1,4 +1,4 @@
-"""Command line interface: ``axyvora {info,init,serve,inspect,view,predict,benchmark,convert}``.
+"""Command line interface: ``axyvora {info,init,suite,serve,inspect,view,predict,benchmark,convert,firmware,hft}``.
 
 Every command that reads a model accepts ``.axm`` and ``.onnx`` files. Installed packages can add
 commands through the ``axyvora.cli`` entry-point group (see :mod:`axyvora.plugins`).
@@ -296,6 +296,124 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_suite(args: argparse.Namespace) -> int:
+    from . import suite
+
+    if args.action == "list" or args.action is None:
+        for s in suite.suites():
+            print(f"{s.name:<11} {s.title}: {s.audience}")
+        print("\naxyvora suite show NAME | doctor [NAME] | env NAME [--format conda|requirements|pip]")
+        return 0
+    if args.action == "doctor":
+        rows = suite.doctor(args.name)
+        print(suite.report(args.name, rows))
+        return 1 if any(r.status == "error" for r in rows) else 0
+    if not args.name:
+        print(f"error: axyvora suite {args.action} needs a suite name ({', '.join(suite.SUITES)})", file=sys.stderr)
+        return 2
+    try:
+        s = suite.get(args.name)
+    except KeyError as e:
+        print(f"error: {e.args[0]}", file=sys.stderr)
+        return 2
+    if args.action == "show":
+        from . import _facets
+
+        print(f"{s.title} suite ({s.name}): for {s.audience}\n")
+        for f in s.facets:
+            print(f"  ax.{f:<14} {_facets.get(f).summary}")
+        if s.templates:
+            print(f"\nstart a project:  axyvora init my-project --template {s.templates[0]}"
+                  + (f"   (also: {', '.join(s.templates[1:])})" if len(s.templates) > 1 else ""))
+        print("install:          " + suite.environment(s.name, "pip").strip())
+        for tool, why in s.tools:
+            print(f"tool:             {tool}: {why}")
+        print(f"guide:            docs/{s.guide}")
+        return 0
+    text = suite.environment(s.name, args.format, package=args.package, python=args.python)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"wrote {args.output}")
+    else:
+        print(text, end="")
+    return 0
+
+
+def _cmd_firmware(args: argparse.Namespace) -> int:
+    from . import firmware
+
+    try:
+        if args.action == "targets":
+            for t in firmware.targets():
+                def kb(v):
+                    return "-" if v is None else f"{v // 1024} KB"
+                print(f"{t.name:<14} flash {kb(t.flash_bytes):>8}  ram {kb(t.ram_bytes):>7}  "
+                      f"{'fpu   ' if t.fpu else 'no fpu'}  {t.description}")
+            return 0
+        if args.action == "build":
+            fw = firmware.build(args.model, args.output, target=args.target, quantize=args.quantize, name=args.name,
+                                strict=not args.no_strict)
+            print(fw.summary())
+            print(f"wrote {', '.join(fw.files)} to {fw.directory}")
+            if args.verify:
+                print(json.dumps(firmware.verify(fw)))
+            return 0
+        if args.action == "verify":
+            print(json.dumps(firmware.verify(args.path)))
+            return 0
+        key = os.environ.get("AXYVORA_FIRMWARE_KEY")
+        key_bytes = key.encode() if key else None
+        if args.action == "bundle":
+            print(firmware.bundle(args.path, args.output, key=key_bytes, version=args.release))
+            print("signed with $AXYVORA_FIRMWARE_KEY" if key else "unsigned (set $AXYVORA_FIRMWARE_KEY to sign)")
+            return 0
+        if args.action == "check":
+            m = firmware.verify_bundle(args.path, key=key_bytes)
+            print(f"{m['name']} {m['version']} for {m['target']}: {len(m['files'])} files, hashes ok"
+                  + (", signature ok" if key else " (signature not checked: $AXYVORA_FIRMWARE_KEY is not set)"))
+            return 0
+    except firmware.FirmwareError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 2
+
+
+def _cmd_hft(args: argparse.Namespace) -> int:
+    from . import hft
+
+    if args.action == "latency":
+        fp = hft.FastPredictor(args.model)
+        rng = np.random.default_rng(0)
+        xs = list(rng.standard_normal((64, fp.input_size)).astype(np.float32))
+        out = np.zeros(fp.output_size, dtype=np.float32)
+        stats = hft.measure_latency(lambda x: fp.predict_into(x, out), xs, n=args.iters, warmup=args.warmup)
+        print(f"FastPredictor  {stats}")
+        from .deploy import load_model
+
+        sess = load_model(args.model)
+        batch = [[x.reshape((1,) + fp.chain.input_shape)] for x in xs]
+        stats = hft.measure_latency(sess.run_flat, batch, n=args.iters, warmup=args.warmup)
+        print(f"InferenceSession {stats}")
+        print("measured in this process on this machine; compile with `axyvora firmware build` for C latency")
+        return 0
+    md = hft.simulate(args.steps, seed=args.seed, signal=args.signal)
+    x, names = hft.feature_matrix(md)
+    m = hft.mid(md)
+    fwd = hft.forward_return(m, args.horizon)
+    valid = ~np.isnan(fwd)
+    print(f"simulated {len(md)} snapshots (signal={args.signal}); {len(names)} causal features")
+    for j, n in enumerate(names):
+        c = np.corrcoef(x[valid, j], fwd[valid])[0, 1]
+        print(f"  corr({n:<24}, {args.horizon}-step forward mid move) = {c:+.3f}")
+    res = hft.backtest(x[:, 0], md, latency=1, threshold=args.threshold)
+    print(f"imbalance, flat below |{args.threshold}|:  {res.summary()}")
+    held = hft.backtest(x[:, 0], md, latency=1, threshold=args.threshold, exit_threshold=0.0)
+    print(f"imbalance, held until it flips:   {held.summary()}")
+    print("both pay the spread and a 1-step latency; fills assume no queue or impact (an upper bound)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="axyvora", description="Axyvora ML command line tools")
     p.add_argument("--version", action="store_true", help="print the version and exit")
@@ -318,6 +436,40 @@ def build_parser() -> argparse.ArgumentParser:
         init.add_argument("--name", help="project name (default: the directory name)")
         init.add_argument("--force", action="store_true", help="write into a non-empty directory")
         init.add_argument("--list", action="store_true", help="list the templates and exit")
+
+        st = sub.add_parser("suite", help="curated toolkits: research, production, enterprise, hft, edge, genai",
+                            description="List the suites, show what one contains, check this machine is ready "
+                                        "for it, or write an environment file for it.")
+        st.add_argument("action", nargs="?", choices=["list", "show", "doctor", "env"], default="list")
+        st.add_argument("name", nargs="?", help="suite name")
+        st.add_argument("--format", default="conda", choices=["conda", "requirements", "pip"],
+                        help="env: file format (default: conda environment.yml)")
+        st.add_argument("--package", default="axyvora-ml",
+                        help="env: requirement to install Axyvora from (default: the PyPI name; '.' for a checkout)")
+        st.add_argument("--python", default="3.12", help="env: Python version for conda (default: 3.12)")
+        st.add_argument("-o", "--output", help="env: write to this file instead of stdout")
+
+        fw = sub.add_parser("firmware", help="compile models to C99 firmware for microcontrollers",
+                            description="Bundles are signed with HMAC-SHA256 when $AXYVORA_FIRMWARE_KEY is set "
+                                        "(the key is never read from the command line).")
+        fws = fw.add_subparsers(dest="action", required=True)
+        fws.add_parser("targets", help="list the device targets and their budgets")
+        fb = fws.add_parser("build", help="compile an .axm model (an MLP) to C")
+        fb.add_argument("model", help=".axm file")
+        fb.add_argument("-o", "--output", required=True, help="output directory")
+        fb.add_argument("--target", default="cortex-m4f", help="device target (axyvora firmware targets)")
+        fb.add_argument("--quantize", choices=["int8"], help="store weights as int8 (per-row scales)")
+        fb.add_argument("--name", default="model", help="C symbol prefix (default: model)")
+        fb.add_argument("--no-strict", action="store_true", help="write the files even if they exceed the budget")
+        fb.add_argument("--verify", action="store_true", help="compile and run the host test afterwards")
+        fv = fws.add_parser("verify", help="compile and run a build's host test with the local C compiler")
+        fv.add_argument("path", help="build directory")
+        fbn = fws.add_parser("bundle", help="pack a build into a .axfw file for OTA updates")
+        fbn.add_argument("path", help="build directory")
+        fbn.add_argument("-o", "--output", required=True, help=".axfw file to write")
+        fbn.add_argument("--release", default="1.0.0", help="firmware version recorded in the bundle")
+        fc = fws.add_parser("check", help="check a .axfw bundle's hashes (and signature)")
+        fc.add_argument("path", help=".axfw file")
 
     s = sub.add_parser("serve", help="serve .axm / .onnx models over HTTP (and gRPC)",
                        description="API keys are read from $AXYVORA_API_KEYS / $AXYVORA_ADMIN_KEYS "
@@ -372,12 +524,26 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("source", help="input model (.axm or .onnx)")
     c.add_argument("dest", help="output model (.onnx or .axm)")
     c.add_argument("--dim", action="append", help="tracing size for a dynamic ONNX dimension, e.g. --dim seq=16")
+    h = sub.add_parser("hft", help="high-frequency trading tools: latency of a model, a synthetic market demo")
+    hs = h.add_subparsers(dest="action", required=True)
+    hl = hs.add_parser("latency", help="per-call latency percentiles of an .axm MLP (FastPredictor vs session)")
+    hl.add_argument("model", help=".axm file")
+    hl.add_argument("--iters", type=int, default=5000)
+    hl.add_argument("--warmup", type=int, default=500)
+    hd = hs.add_parser("demo", help="simulate an order book, compute features and backtest a simple signal")
+    hd.add_argument("--steps", type=int, default=20000)
+    hd.add_argument("--signal", type=float, default=0.6, help="strength of the simulated signal (0: none)")
+    hd.add_argument("--horizon", type=int, default=10)
+    hd.add_argument("--threshold", type=float, default=0.5)
+    hd.add_argument("--seed", type=int, default=0)
+
     p.set_defaults(_plugin_handlers=_add_plugin_commands(sub))
     return p
 
 
 _BUILTIN = {"info": _cmd_info, "init": _cmd_init, "serve": _cmd_serve, "inspect": _cmd_inspect, "view": _cmd_view,
-            "predict": _cmd_predict, "benchmark": _cmd_benchmark, "convert": _cmd_convert}
+            "predict": _cmd_predict, "benchmark": _cmd_benchmark, "convert": _cmd_convert, "suite": _cmd_suite,
+            "firmware": _cmd_firmware, "hft": _cmd_hft}
 
 
 def _add_plugin_commands(sub: argparse._SubParsersAction) -> dict:

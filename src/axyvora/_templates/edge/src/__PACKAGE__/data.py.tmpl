@@ -1,0 +1,30 @@
+"""Sensor data. Replace :func:`load` with recordings from your device; keep the shapes.
+
+The placeholder synthesises accelerometer windows (``WINDOW`` samples of 3 axes) for three
+gestures: ``still`` (noise), ``shake`` (fast oscillation on x) and ``wave`` (slow oscillation on
+y and z). The model sees each window flattened to ``3 * WINDOW`` features.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+WINDOW = 32
+CLASSES = ("still", "shake", "wave")
+
+
+def load(n: int = 1_500, seed: int = 0, noise: float = 0.35) -> tuple:
+    """``(x, y)``: ``x`` is ``(n, 3 * WINDOW)`` float32, ``y`` the class index."""
+    rng = np.random.default_rng(seed)
+    y = rng.integers(0, len(CLASSES), n)
+    t = np.arange(WINDOW) / WINDOW
+    x = rng.normal(0, noise, (n, 3, WINDOW))
+    phase = rng.uniform(0, 2 * np.pi, n)[:, None]
+    amp = rng.uniform(0.8, 1.5, n)[:, None]
+    freq_fast = rng.uniform(5, 7, n)[:, None]
+    freq_slow = rng.uniform(1, 2, n)[:, None]
+    shake, wave = y == 1, y == 2
+    x[shake, 0] += (amp * np.sin(2 * np.pi * freq_fast * t + phase))[shake]
+    x[wave, 1] += (amp * np.sin(2 * np.pi * freq_slow * t + phase))[wave]
+    x[wave, 2] += (amp * np.cos(2 * np.pi * freq_slow * t + phase))[wave]
+    return x.reshape(n, -1).astype(np.float32), y.astype(np.int64)

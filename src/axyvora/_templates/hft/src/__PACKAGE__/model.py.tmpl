@@ -1,0 +1,10 @@
+"""The direction model: a small MLP, so it runs in microseconds and compiles to C with axyvora.firmware."""
+
+from __future__ import annotations
+
+import axyvora as ax
+
+
+def build(in_features: int, n_classes: int = 3, width: int = 32) -> ax.nn.Module:
+    return ax.Sequential(ax.Linear(in_features, width), ax.ReLU(), ax.Linear(width, width), ax.ReLU(),
+                         ax.Linear(width, n_classes))

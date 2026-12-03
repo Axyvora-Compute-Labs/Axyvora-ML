@@ -14,7 +14,7 @@ flowchart LR
     axm --> server["axyvora serve<br/>HTTP, gRPC, batching,<br/>versions, auth, metrics"]
     onnx --> ort["ONNX Runtime, TensorRT,<br/>OpenVINO, browsers"]
     onnx --> server
-    runtime["axyvora-runtime<br/>243 kB wheel"] -. "runs" .-> sess & server
+    runtime["axyvora-runtime<br/>258 kB wheel"] -. "runs" .-> sess & server
 ```
 
 ## Export
@@ -123,7 +123,7 @@ ONNX Runtime they are faster (BENCHMARKS.md, run 3). The int8 modes are inferenc
 To run or serve exported models on a machine that never trains, build the inference-only wheel:
 
 ```bash
-python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (243 kB)
+python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (258 kB)
 pip install dist/axyvora_runtime-*.whl           # depends on numpy only; extras: [grpc], [cuda]
 axyvora serve m=model.axm                         # same CLI
 ```

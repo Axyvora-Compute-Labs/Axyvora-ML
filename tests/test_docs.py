@@ -64,7 +64,8 @@ def test_no_placeholder_stubs_in_library_code():
 
 def _python_blocks(rel, start, end):
     text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
-    section = text[text.index(start):text.index(end)]
+    i = text.index(start)
+    section = text[i:text.index(end, i + len(start))]
     return re.findall(r"```python\n(.*?)```", section, flags=re.S)
 
 
@@ -83,3 +84,13 @@ def test_guide_examples_run():
     ns = {"ax": ax}
     exec(compile(linalg, "docs/tensors-and-autograd.md", "exec"), ns)
     assert ns["A"].grad is not None and not ns["w"].requires_grad
+
+
+def test_suite_and_domain_guides_run(tmp_path, monkeypatch):
+    """The quick starts of the suite, HFT and firmware guides run as written."""
+    monkeypatch.chdir(tmp_path)
+    for rel in ("docs/suite.md", "docs/hft.md", "docs/firmware.md"):
+        (block,) = _python_blocks(rel, "## Quick start", "\n## ")
+        ns: dict = {}
+        exec(compile(block, rel, "exec"), ns)
+    assert ns["fw"].fits and ns["cost"] < 0.05
