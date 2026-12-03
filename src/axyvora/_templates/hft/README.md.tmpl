@@ -38,8 +38,8 @@ pytest -q
 |---|---|
 | `test_features_are_causal` | adding future rows never changes a past feature |
 | `test_walk_forward_never_trains_on_the_test_block` | every training row ends more than `HORIZON` rows before its test block |
-| `test_model_beats_the_baseline_out_of_sample` | on data with a signal, accuracy beats the majority class out of sample |
-| `test_no_edge_without_a_signal` | on data without one, the pipeline reports no edge |
+| `test_model_finds_the_direction_out_of_sample` | on data with a signal, the model calls the direction of moves right well above chance, out of sample |
+| `test_no_directional_edge_without_a_signal` | on data without one, directional accuracy stays at chance (0.5): no leak |
 | `test_export_and_live_loop` | the exported model, `FastPredictor` and the live loop agree, and position limits hold |
 
 ## Before real money

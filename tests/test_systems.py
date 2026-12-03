@@ -206,7 +206,8 @@ def test_triton_source_matches_numpy_reference(program):
     y = np.zeros(n)
     ns = {"tl": _TL, "triton": type("T", (), {"jit": staticmethod(lambda f: f)})}
     exec(src.split("\n", 3)[3], ns)  # noqa: S102 - generated from the fixed template table; imports replaced
-    ns["axyvora_fused"](*[_Ptr(x) for x in xs], _Ptr(y), n, BLOCK=64)
+    with np.errstate(divide="ignore", invalid="ignore"):  # the emulation also computes the masked padding lanes
+        ns["axyvora_fused"](*[_Ptr(x) for x in xs], _Ptr(y), n, BLOCK=64)
     np.testing.assert_allclose(y, codegen.numpy_function(program, n_in)(*xs), rtol=1e-10, atol=1e-12)
 
 

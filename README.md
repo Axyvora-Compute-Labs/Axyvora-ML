@@ -129,10 +129,11 @@ fast = ax.hft.FastPredictor("model.axm")         # no allocation per call; ax.hf
 ```
 
 On the edge template's gesture model, int8 firmware keeps the float accuracy (99.7% on held-out
-synthetic windows) in 3.3 kB of weights and 768 bytes of RAM. In the HFT template the model beats the
-majority-class baseline out of sample (0.58 vs 0.45 accuracy) on synthetic data with a known signal and
-finds nothing when the signal is switched off; the backtest is only slightly positive after paying
-the spread. Both are measurements on synthetic data, reproduced by the templates' own tests.
+synthetic windows) in 3.3 kB of weights and 768 bytes of RAM. In the HFT template, on synthetic data with a
+known signal, the model calls the direction of price moves right 64-66% of the time out of sample. With
+the signal switched off it stays at chance (49-52%; six seeds each). Its backtest is about breakeven
+after paying the spread: predicting direction is not the same as profiting after costs. Both are
+measurements on synthetic data, reproduced by the templates' own tests.
 
 ## How it fits together
 
@@ -365,7 +366,7 @@ them all with `python examples/run_all.py`.
 | 16 | [text_classification](https://github.com/vishwas1234567/Axyvora-ML/blob/main/examples/16_text_classification.py) | BPE tokenizer + Transformer | 99.9% vs 50% for bag-of-words |
 | 18 | [llm_generation](https://github.com/vishwas1234567/Axyvora-ML/blob/main/examples/18_llm_generation.py) | LLaMA-style LM, KV cache, streaming | KV cache 2.3x faster decoding |
 | 21 | [compile_and_gpu](https://github.com/vishwas1234567/Axyvora-ML/blob/main/examples/21_compile_and_gpu.py) | `ax.compile`, op profile, mixed precision | 29 to 11 graph nodes |
-| 22 | [cifar10_data_mlops](https://github.com/vishwas1234567/Axyvora-ML/blob/main/examples/22_cifar10_data_mlops.py) | streaming shards, tracking, registry, drift | 0.87 test accuracy (synthetic); drift detected |
+| 22 | [cifar10_data_mlops](https://github.com/vishwas1234567/Axyvora-ML/blob/main/examples/22_cifar10_data_mlops.py) | streaming shards, tracking, registry, drift | 0.99 test accuracy (synthetic); drift detected |
 | 23 | [vae](https://github.com/vishwas1234567/Axyvora-ML/blob/main/examples/23_vae.py) | variational autoencoder | recon. 0.08 vs 0.12 |
 | 24 | [scientific_ml](https://github.com/vishwas1234567/Axyvora-ML/blob/main/examples/24_scientific_ml.py) | ODE identification, neural ODE (adjoint) | parameters recovered to 0.01 |
 | 25 | [explain_and_robustness](https://github.com/vishwas1234567/Axyvora-ML/blob/main/examples/25_explain_and_robustness.py) | saliency, integrated gradients, PGD | PGD accuracy 0.01 to 0.25 after adv. training |

@@ -251,6 +251,7 @@ def test_sparse_conversions_and_algebra():
         sparse.coo_tensor([[0], [5]], [1.0], (2, 2))
 
 
+@pytest.mark.filterwarnings("ignore:Sparse invariant checks:UserWarning")  # PyTorch's own notice
 def test_sparse_matches_torch_sparse():
     torch = pytest.importorskip("torch")
     idx, vals, dense = _random_sparse()

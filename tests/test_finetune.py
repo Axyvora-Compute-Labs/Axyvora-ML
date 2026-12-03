@@ -254,6 +254,7 @@ def test_loss_scaling_rescues_underflowing_gradients():
             np.testing.assert_allclose(mp.master[0].numpy(), 1.0 - 1e4 * 1e-8, rtol=0, atol=2e-7)
 
 
+@pytest.mark.filterwarnings("ignore:overflow:RuntimeWarning", "ignore:invalid value:RuntimeWarning")  # on purpose
 def test_mixed_precision_overflow_skips_step_and_state_roundtrip():
     model = mlp()
     mp = amp.MixedPrecisionOptimizer(model, ax.optim.SGD, lr=0.1, scaler=amp.GradScaler(init_scale=2.0 ** 24))

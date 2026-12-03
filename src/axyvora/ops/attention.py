@@ -88,7 +88,11 @@ def attention_forward(q: Any, k: Any, v: Any, mask: Any, scale: float, causal: b
             scores = xp.where(xp.arange(lk)[None, :] <= rows, scores, neg)
         if mask is not None:
             m = mask[..., s:e, :] if mask.ndim >= 2 and mask.shape[-2] == lq and lq > 1 else mask
-            scores = xp.where(m, scores, neg) if m.dtype == np.bool_ else scores + m
+            if m.dtype == np.bool_:
+                scores = xp.where(m, scores, neg)
+            else:  # additive masks often hold the dtype's minimum: clamp instead of overflowing to -inf,
+                with np.errstate(over="ignore"):  # which would turn a fully masked row into NaN
+                    scores = xp.maximum(scores + m, neg)
         scores -= scores.max(axis=-1, keepdims=True)
         xp.exp(scores, out=scores)
         scores /= scores.sum(axis=-1, keepdims=True)

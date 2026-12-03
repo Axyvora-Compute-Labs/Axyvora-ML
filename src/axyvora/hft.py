@@ -153,9 +153,13 @@ def simulate(n: int = 10_000, depth: int = 5, tick: float = 0.01, start_price: f
     u_move, u_dir = rng.random(n), rng.random(n)
     steps = np.where(u_move < p_move, np.where(u_dir < np.roll(p_up, 1), 1, -1), 0)
     steps[0] = 0
-    spread_ticks = np.where(rng.random(n) < 0.8, 1, 2)  # mostly one-tick spreads
-    bid0 = int(round(start_price / tick)) + np.cumsum(steps)  # best bid, in ticks
-    ask0 = bid0 + spread_ticks
+    # Spreads of 1 or 3 ticks around the same half-tick mid: a wider book never moves the mid, so with
+    # signal=0 the mid is an exact random walk (an even spread would shift the mid by half a tick and
+    # then revert, a mechanical edge that a model would learn).
+    half = np.where(rng.random(n) < 0.9, 0, 1)  # extra ticks on each side: mostly one-tick spreads
+    ref = int(round(start_price / tick)) + np.cumsum(steps)  # the tick just below the mid
+    bid0 = ref - half
+    ask0 = ref + 1 + half
     levels = np.arange(depth)
     bid_px = (bid0[:, None] - levels[None, :]) * tick
     ask_px = (ask0[:, None] + levels[None, :]) * tick

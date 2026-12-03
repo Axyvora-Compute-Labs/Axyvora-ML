@@ -47,25 +47,37 @@ def fit(x: np.ndarray, y: np.ndarray, epochs: int = 8, lr: float = 3e-3, seed: i
     return net
 
 
-def predict_classes(net: ax.nn.Module, x: np.ndarray) -> np.ndarray:
+def predict_logits(net: ax.nn.Module, x: np.ndarray) -> np.ndarray:
     with ax.no_grad():
-        return net(ax.tensor(x)).numpy().argmax(axis=1)
+        return net(ax.tensor(x)).numpy()
+
+
+def direction_accuracy(logits: np.ndarray, y: np.ndarray) -> float:
+    """On rows where the price moved, how often the model calls the direction right (chance: 0.5).
+
+    This is the number that matters for trading. Overall accuracy can beat the majority class
+    without any directional skill: spread and volatility predict *whether* the price moves.
+    """
+    moved = y != 1
+    calls = np.where(logits[moved, 2] > logits[moved, 0], 2, 0)
+    return float((calls == y[moved]).mean())
 
 
 def walk_forward(md: ax.hft.MarketData, n_splits: int = 4, epochs: int = 8, seed: int = 0) -> dict:
-    """Out-of-sample accuracy per fold, next to the majority-class baseline of the same fold."""
+    """Out-of-sample accuracy per fold, next to the majority-class baseline, and directional accuracy."""
     x, y, _ = data.dataset(md)
     folds = []
     for train_idx, test_idx in ax.hft.purged_splits(len(x), n_splits, horizon=data.HORIZON):
         _, _, (xtr, xte) = standardize(x[train_idx], x[test_idx])
         net = fit(xtr, y[train_idx], epochs=epochs, seed=seed)
-        pred = predict_classes(net, xte)
+        logits = predict_logits(net, xte)
         majority = np.bincount(y[train_idx], minlength=3).argmax()
         folds.append({"train": len(train_idx), "test": len(test_idx),
-                      "accuracy": float((pred == y[test_idx]).mean()),
-                      "baseline": float((y[test_idx] == majority).mean())})
-    return {"folds": folds, "accuracy": float(np.mean([f["accuracy"] for f in folds])),
-            "baseline": float(np.mean([f["baseline"] for f in folds]))}
+                      "accuracy": float((logits.argmax(axis=1) == y[test_idx]).mean()),
+                      "baseline": float((y[test_idx] == majority).mean()),
+                      "direction_accuracy": direction_accuracy(logits, y[test_idx])})
+    return {"folds": folds, **{k: float(np.mean([f[k] for f in folds]))
+                               for k in ("accuracy", "baseline", "direction_accuracy")}}
 
 
 class Standardized(ax.nn.Module):
