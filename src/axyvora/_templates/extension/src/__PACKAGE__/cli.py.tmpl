@@ -1,0 +1,38 @@
+"""The ``axyvora __PROJECT__`` command, contributed through the ``axyvora.cli`` entry point.
+
+Axyvora creates the subcommand's parser, calls :func:`configure` with it, and runs the handler that
+``configure`` returns. The first docstring line of ``configure`` is the command's help text.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+
+import numpy as np
+
+
+def configure(parser: argparse.ArgumentParser):
+    """Check __TITLE__'s operators: forward, gradients, jit, .axm export and ONNX."""
+    parser.add_argument("--seed", type=int, default=0, help="seed for the random test inputs")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON")
+    return run
+
+
+def run(args: argparse.Namespace) -> int:
+    import axyvora as ax
+
+    from . import ops
+
+    rng = np.random.default_rng(args.seed)
+    x = rng.standard_normal((4, 8)).astype(np.float32)
+    b = rng.standard_normal(8).astype(np.float32)
+    reports = {op.name: ax.library.opcheck(op, x, b, scale=1.5) for op in ops.OPS}
+    if args.json:
+        print(json.dumps(reports, indent=2))
+    else:
+        for name, report in reports.items():
+            print(name)
+            for check, result in report.items():
+                print(f"  {check:10s} {result}")
+    return 0

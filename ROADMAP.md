@@ -210,3 +210,165 @@ Order follows the master plan, adjusted only where a dependency forces it.
   * expert parallelism across processes (MoE experts run in one process);
   * parallel or distributed trials in `tune` (trials run one after another);
   * multivariate TPE (parameters are modelled independently).
+
+## 15. Advanced capabilities plan (30 features)
+
+### Audit: what already existed
+
+| # | Feature | Before this plan | Plan |
+|---|---|---|---|
+| 1 | Dynamic computation graphs | Eager autograd is define-by-run. `ax.jit` rejected data-dependent Python control flow | Guarded specialisation in `jit` (one graph per branch outcome; re-trace on guard failure) |
+| 2 | Automatic mixed precision | `amp.GradScaler`, `MixedPrecisionOptimizer` (whole-model fp16) | Op-level `amp.autocast` cast policy |
+| 3 | Gradient checkpointing | `ax.func.checkpoint(fn, *args)` | `checkpoint_sequential`, `Module.gradient_checkpointing_enable()` for LLMs; measured memory |
+| 4 | Sparse tensors | none (only sparse *embedding* gradients) | `ax.sparse`: COO/CSR tensors, differentiable sparse–dense matmul |
+| 5 | Custom operator SDK | `Function` subclasses register by name | `ax.library`: `custom_op` decorator, `opcheck`, ONNX custom-domain export, plugin loading |
+| 6, 10 | PagedAttention, prefix caching | contiguous `KVCache` | Block-paged KV cache with block tables; hash-chained prefix blocks with refcounts |
+| 7 | Continuous batching | static-batch `generate` | `llm.LLMEngine`: iteration-level scheduling, admission, preemption |
+| 8 | Speculative decoding | none | Draft/target speculative sampling (exact for greedy; rejection sampling for sampling) |
+| 9 | Multi-LoRA serving | named LoRA adapters, one active at a time | Per-request adapters inside one batch |
+| 11 | CUDA and Triton | CuPy backend, CUDA codegen for fused element-wise | Triton source generation for fused element-wise (optional, hardware-gated) |
+| 12 | Tensor parallelism | data parallelism over TCP ring | Megatron-style column/row-parallel layers over the process group |
+| 13 | Memory pooling | CuPy pool statistics | Size-class caching allocator (host and CuPy) |
+| 14 | Hardware-aware scheduling | none | `ax.hardware`: inventory and measured placement / thread / batch-size choice |
+| 15 | Knowledge distillation | none | `ax.distill`: logit and feature distillation losses, `Distiller` |
+| 16 | Neural architecture search | none | `ax.nas`: search spaces, regularised evolution, one-shot supernet |
+| 17 | Pruning, structured sparsity | none | `ax.prune`: magnitude / global / structured channel pruning, N:M masks |
+| 18 | Hyperparameter optimisation | `ax.tune` (§14) | Parallel trials |
+| 19 | Federated and split learning | none | `ax.federated`: FedAvg / FedProx, secure-aggregation masks, split learning |
+| 20 | Graph neural networks | example 13 only | `ax.gnn`: GCN, GraphSAGE, GAT layers on sparse ops, graph batching |
+| 21 | Time-series forecasting | example 08 only | `ax.timeseries`: windows, baselines, DLinear / N-BEATS-style models, backtesting |
+| 22 | Multimodal AI | none | `ax.multimodal`: ViT patch encoder, CLIP-style contrastive model, zero-shot |
+| 23, 24 | RAG, vector database | none | `ax.vectordb` (flat, IVF, HNSW, filters, persistence); `ax.rag` (chunking, BM25, hybrid retrieval, pipeline) |
+| 25 | Synthetic data | toy dataset generators | `ax.synthetic`: Gaussian-copula tabular synthesiser, SMOTE, fidelity metrics |
+| 26 | Watermarking, lineage | none | Weight and LLM-text watermarks; signed lineage records |
+| 27 | Online learning | none | `ax.online`: streaming learners, ADWIN drift reset, prequential evaluation |
+| 28 | Reinforcement learning | example 11 only | `ax.rl`: environments, replay buffer, DQN, PPO |
+| 29 | Energy and carbon | none | `ax.energy`: RAPL / NVML measurements, labelled estimates otherwise, Trainer callback |
+| 30 | Compiler autotuning | fixed pass list | `ax.compile(..., autotune=True)`: measured choice of passes and kernel parameters |
+
+### Dependencies and milestones
+
+```mermaid
+flowchart LR
+    subgraph M1["M1 core"]
+        f1["(1) dynamic graphs"]
+        f2["(2) autocast"]
+        f3["(3) checkpointing"]
+        f4["(4) sparse"]
+        f5["(5) custom-op SDK"]
+    end
+    subgraph M2["M2 LLM serving"]
+        f6["(6) paged KV"] --> f10["(10) prefix cache"] --> f7["(7) continuous batching"] --> f9["(9) multi-LoRA"]
+        f8["(8) speculative decoding<br/>(needs only the KV cache)"]
+    end
+    subgraph M3["M3 systems"]
+        f13["(13) memory pool"] --> f14["(14) hardware scheduling"] --> f30["(30) autotuning"]
+        f12["(12) TP over distributed"]
+        f11["(11) Triton"]
+    end
+    subgraph M4["M4 model optimisation"]
+        f15["(15) distillation"]
+        f17["(17) pruning"]
+        f18["(18) parallel tune"] --> f16["(16) NAS"]
+    end
+    subgraph M5["M5 learning paradigms"]
+        f19["(19) federated / split"]
+        f20["(20) GNN"]
+        f21["(21) time series"]
+        f27["(27) online"]
+        f28["(28) RL"]
+    end
+    subgraph M6["M6 AI applications"]
+        f24["(24) vector DB"] --> f23["(23) RAG"]
+        f22["(22) multimodal"]
+        f25["(25) synthetic data"]
+    end
+    subgraph M7["M7 governance"]
+        f26["(26) watermarking, lineage"]
+        f29["(29) energy, carbon"]
+    end
+    f4 --> f20
+```
+
+Each milestone ships with tests, measured benchmarks against an installed reference where one exists
+(PyTorch 2.15, SciPy, ONNX Runtime in the development environment), docs and a runnable example.
+Hardware-gated parts (CUDA, Triton, NVML, multi-GPU) are optional and tested only where the
+hardware exists. The status of each milestone is recorded below as it lands.
+
+### Status (2026-12-03): all seven milestones implemented
+
+Each milestone has a test file (`tests/test_core_advanced.py`, `test_llm_serving.py`,
+`test_systems.py`, `test_model_optimization.py`, `test_learning_paradigms.py`,
+`test_ai_applications.py`, `test_governance.py`; 109 tests), runnable examples 29–33, measured
+results in BENCHMARKS.md (Run 4), and a guide in `docs/advanced.md`. Full suite: 978 passed and
+50 skipped (CUDA and network-gated).
+
+What is implemented, but not demonstrated as faster or not exercised on this machine:
+
+* **Speculative decoding** is exact, but 0.7–0.8× on the NumPy/CPU backend: verification of
+  k + 1 tokens is not cheaper than decoding.
+* **Triton kernels** are generated and checked for semantics on CPU; compilation and launch need
+  Triton and a CUDA GPU (not run).
+* **Multi-GPU tensor parallelism** is tested with CPU processes; GPU ranks use host TCP
+  collectives, not NCCL.
+* **The caching allocator** showed no speed-up on macOS. Linux, glibc and GPU behaviour were
+  not measured.
+* **HNSW** is pure Python: accurate, but slower than batched exact search at 20k vectors.
+* **Energy** is an estimate on macOS; RAPL and NVML paths are implemented but untested here.
+
+Not done (next steps):
+
+* a custom paged-attention kernel;
+* batched speculative decoding;
+* NCCL collectives;
+* FAISS, Chroma and Qdrant adapters;
+* DP synthetic data;
+* dropout recovery for secure aggregation;
+* continuous-action RL;
+* one-shot NAS beyond MLPs.
+
+## 16. Developer platform and release engineering (2026-12-03)
+
+### Audit
+
+* **CI was red on every run**, including `main`, PR #7 and every Dependabot pull request:
+  * `ubuntu-latest` moved to Ubuntu 26.04, which has no Python 3.9 build;
+  * a drift-detection test shared a random generator with a SciPy-only test, so it saw different data
+    when SciPy was absent (as in CI) and hit the detector's false-alarm rate;
+  * two NumPy 1.x promotion problems, one in the library (`round_to_bfloat16` on 0-d input), one in a test;
+  * on Windows, the distributed launcher crashed on `BrokenPipeError` and the runtime-wheel builder
+    compared `\`-separated paths with `/`-separated ones;
+  * a race in the access-log test.
+  All are fixed and reproduced locally in clean `.[dev]` environments (Python 3.9 + NumPy 1.23.5,
+  3.12 + NumPy 1.26.4, 3.12 and 3.14 with NumPy 2.5).
+* **A statistical bug surfaced on the way:** the categorical drift test treated the reference
+  proportions as exact, which raised false alarms 13.7% of the time at α = 0.05. It is now a
+  chi-square test of homogeneity (equal to SciPy's `chi2_contingency`), at 5.3%.
+* The docs deployment failed because GitHub Pages is not enabled (the repository is private).
+* Adding a subpackage meant editing six hand-kept lists.
+
+### Built
+
+* **Facet manifest** (`_facets.py`): one declaration per subpackage drives lazy imports, the runtime
+  wheel, `axyvora info --facets`, and contract tests (`tests/test_facets.py`); `tools/new_facet.py`
+  adds a facet wired in everywhere.
+* **Plugins** (`axyvora.plugins`): `axyvora.ops`, `axyvora.cli` and `axyvora.plugins` entry points;
+  broken plugins are reported and isolated.
+* **Project templates** (`axyvora init`): classifier, llm, rag and extension. Each one's tests run in
+  Axyvora's suite and against the built wheel in CI.
+* **Release engineering:**
+  * `tools/release.py` (bump, check, notes, dev versions) and `tools/check_dist.py`;
+  * a release workflow with trusted publishing, TestPyPI dry runs, verification of the exact files on
+    three OSes, and GitHub releases;
+  * CI that tests Python 3.9 to 3.14, lints the workflows, builds the docs strictly and installs the
+    built wheel;
+  * a single `CI passed` check to require.
+* **Docs:** a rewritten README, guides for extending, project templates and CI/CD, a full release
+  guide, and Mermaid diagrams throughout (each rendered with mermaid-cli before committing).
+
+### Next
+
+* Enable GitHub Pages and make the repository public before the first PyPI release (RELEASING.md §1).
+* The first PyPI release: 0.2.0 (0.1.0 was never tagged or uploaded).
+* Watch the first CI run of this branch on Windows: those fixes were verified by reasoning and
+  simulation, not on a Windows machine.

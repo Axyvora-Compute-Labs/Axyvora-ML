@@ -1,0 +1,14 @@
+# Deployments
+
+Every change reaches production through the release pipeline. Merging to the main branch builds a
+release candidate, runs the test suite, and deploys to staging automatically.
+
+## Releasing to production
+
+Promote a staging release to production from the pipeline dashboard. Production deploys roll out to 10% of
+servers first and continue only if the error rate stays flat for fifteen minutes.
+
+## Rolling back
+
+To roll back a deployment, open the pipeline dashboard and redeploy the previous release. A rollback takes
+about five minutes. Write a short note in the release channel saying which release you rolled back and why.

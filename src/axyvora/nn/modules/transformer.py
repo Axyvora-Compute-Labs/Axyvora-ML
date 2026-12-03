@@ -230,8 +230,15 @@ class TransformerEncoder(Module):
     def forward(self, src: Tensor, mask: Optional[Tensor] = None, src_key_padding_mask: Optional[Tensor] = None,
                 is_causal: bool = False) -> Tensor:
         x = src
+        ckpt = self._checkpointing()
         for layer in self.layers:
-            x = layer(x, src_mask=mask, src_key_padding_mask=src_key_padding_mask, is_causal=is_causal)
+            if ckpt:
+                from ...func import checkpoint
+
+                x = checkpoint(lambda h, layer=layer: layer(h, src_mask=mask, src_key_padding_mask=src_key_padding_mask,
+                                                            is_causal=is_causal), x)
+            else:
+                x = layer(x, src_mask=mask, src_key_padding_mask=src_key_padding_mask, is_causal=is_causal)
         return self.norm(x) if self.norm is not None else x
 
 

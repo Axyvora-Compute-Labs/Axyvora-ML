@@ -97,6 +97,26 @@ gradcheck(Swish.apply, [x])        # compares with central finite differences
 gradgradcheck(Swish.apply, [x])    # checks second derivatives
 ```
 
+## Linear algebra
+
+`ax.linalg` follows `numpy.linalg` / `torch.linalg` naming. Two groups behave differently under autograd:
+
+| Functions | Gradients |
+|---|---|
+| `inv`, `det`, `slogdet` (log-determinant), `solve`, `norm`, `vector_norm`, `matrix_norm` (Frobenius), `matrix_power`, `cholesky` | differentiable, traceable by `ax.jit` / `ax.export` |
+| `svd`, `qr`, `eigh`, `eigvalsh`, `pinv`, `lstsq`, `matrix_rank` | *eager*: computed on concrete values and returned as constants (no gradient, not traceable) |
+
+```python
+A = ax.tensor([[4.0, 1.0], [1.0, 3.0]], requires_grad=True)
+x = ax.linalg.solve(A, ax.tensor([1.0, 2.0]))
+(x.sum() + ax.linalg.slogdet(A)[1]).backward()   # gradients reach A through solve and slogdet
+
+w, v = ax.linalg.eigh(A.detach())                # eager decomposition: constants, w.requires_grad is False
+```
+
+Do not put an eager decomposition on the path from parameters to a loss: its output carries no
+gradient, so that path contributes nothing. Detach the input, as above, to make that explicit.
+
 ## Devices
 
 `ax.Device("cpu")` is always available. A CuPy backend is selected with `t.to("cuda")` /

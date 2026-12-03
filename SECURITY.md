@@ -27,3 +27,10 @@ Reporters are credited in the release notes unless they prefer otherwise.
   Request bodies are size-limited (`--max-body-mb`) and internal errors are not reflected to clients.
 * **Dataset downloaders** fetch over HTTPS where the mirror supports it and verify MD5 checksums before use
   (integrity, not authenticity).
+* **Plugins** are installed Python packages that Axyvora imports through entry points (`axyvora.ops` when a
+  model uses an op it does not know, `axyvora.cli` when the CLI starts, `axyvora.plugins` on request). Their
+  code runs with your permissions, like any package you install: install plugins only from sources you trust.
+  `axyvora info --facets` lists the plugins it finds.
+* **Releases** are built and uploaded by GitHub Actions with PyPI trusted publishing: no long-lived upload
+  token exists, and every upload waits for a maintainer's approval (see RELEASING.md). For public
+  repositories, release files carry build provenance that `gh attestation verify` can check.

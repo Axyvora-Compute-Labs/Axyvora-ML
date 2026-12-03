@@ -1,45 +1,65 @@
 name: CI
 
+# Every pull request and every push to main. The release workflow also calls this workflow
+# (workflow_call), so nothing reaches PyPI without passing exactly these checks.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+  FORCE_COLOR: "1"
 
 jobs:
   lint:
+    name: lint (ruff, workflows, release metadata)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install "ruff>=0.5"
-      - run: ruff check src tests examples benchmarks
+      - run: ruff check src tests examples benchmarks tools
+      - name: Lint the GitHub Actions workflows (actionlint, with shellcheck)
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
+      - name: Version, changelog and citation agree
+        run: python tools/release.py check
 
   test:
-    name: test (${{ matrix.os }}, py${{ matrix.python }}, numpy ${{ matrix.numpy }})
+    name: test (${{ matrix.os }}, py${{ matrix.python }}${{ matrix.numpy != 'latest' && format(', numpy {0}', matrix.numpy) || '' }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         numpy: ["latest"]
         include:
-          - {os: ubuntu-latest, python: "3.9", numpy: "1.23.5"}
-          - {os: ubuntu-latest, python: "3.12", numpy: "1.26.4"}
-          - {os: macos-latest, python: "3.12", numpy: "latest"}
-          - {os: windows-latest, python: "3.12", numpy: "latest"}
+          # Python 3.9 is end-of-life and not built for the newest Ubuntu image: test it on 24.04
+          - {os: ubuntu-24.04, python: "3.9", numpy: "latest"}
+          - {os: ubuntu-24.04, python: "3.9", numpy: "1.23.5"}   # the oldest NumPy we support
+          - {os: ubuntu-latest, python: "3.12", numpy: "1.26.4"}  # the last NumPy 1.x
+          - {os: macos-latest, python: "3.13", numpy: "latest"}
+          - {os: windows-latest, python: "3.13", numpy: "latest"}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -47,14 +67,28 @@ jobs:
       - run: pip install -e ".[dev]"
       - if: matrix.numpy != 'latest'
         run: pip install "numpy==${{ matrix.numpy }}"
-      - run: pytest -q --cov=axyvora --cov-report=term
+      - name: Run the test suite
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" = "ubuntu-latest" ] && [ "${{ matrix.python }}" = "3.13" ]; then
+            pytest -q --durations=15 --cov=axyvora --cov-report=term --cov-report=xml
+          else
+            pytest -q --durations=15
+          fi
+      - if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          retention-days: 14
 
   onnx-interop:
     name: ONNX interop (onnx checker + ONNX Runtime)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -65,9 +99,10 @@ jobs:
   pytorch-parity:
     name: PyTorch parity
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -81,29 +116,95 @@ jobs:
           ! grep -q "SKIPPED" parity.log
 
   examples:
+    name: examples (each checks it learned)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[onnx]"
       - run: python examples/run_all.py
 
-  build:
+  docs:
+    name: docs (mkdocs --strict)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
+          cache: pip
+      - run: pip install ".[docs]"
+      - run: mkdocs build --strict --site-dir site
+
+  package:
+    name: package (build, twine check, contents)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
       - run: pip install build twine
-      - run: python -m build
-      - run: twine check --strict dist/*
-      - name: Smoke-test the wheel in a clean environment
+      - name: Build axyvora-ml and axyvora-runtime (wheels and sdists)
         run: |
-          python -m venv /tmp/wheeltest
-          /tmp/wheeltest/bin/pip install dist/*.whl
-          /tmp/wheeltest/bin/axyvora info
-          /tmp/wheeltest/bin/python -c "import axyvora as ax; print(ax.grad(lambda x: x ** 3)(2.0))"
+          python -m build
+          python tools/build_runtime.py --sdist --outdir dist
+      - run: twine check --strict dist/*
+      - run: python tools/check_dist.py dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          retention-days: 14
+
+  install:
+    name: install wheel (${{ matrix.os }}, py${{ matrix.python }})
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, python: "3.9"}
+          - {os: ubuntu-latest, python: "3.14"}
+          - {os: macos-latest, python: "3.13"}
+          - {os: windows-latest, python: "3.13"}
+    steps:
+      - uses: actions/checkout@v7  # only for the local smoke-test action; the wheel is what gets tested
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: ./.github/actions/smoke-test
+        with:
+          dist: dist
+
+  # One status for branch protection to require: it fails if any job above failed or was cancelled.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [lint, test, onnx-interop, pytorch-parity, examples, docs, package, install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: ${RESULTS}"
+          for result in ${RESULTS}; do
+            if [ "${result}" != "success" ]; then
+              echo "::error::a required CI job finished with '${result}'"
+              exit 1
+            fi
+          done

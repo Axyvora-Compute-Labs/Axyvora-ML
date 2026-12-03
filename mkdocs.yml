@@ -6,7 +6,9 @@ theme:
   name: material
   features:
     - navigation.sections
+    - navigation.top
     - content.code.copy
+    - search.highlight
   palette:
     - scheme: default
       toggle: {icon: material/brightness-7, name: Switch to dark mode}
@@ -17,10 +19,15 @@ markdown_extensions:
   - tables
   - toc: {permalink: true}
   - pymdownx.highlight
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
 nav:
   - Home: index.md
   - Getting started: getting-started.md
+  - Project templates: project-templates.md
   - Guides:
       - Tensors & autograd: tensors-and-autograd.md
       - Function transforms: function-transforms.md
@@ -30,6 +37,7 @@ nav:
       - Neural networks: neural-networks.md
       - Training: training.md
       - Research tools (MoE, tuning, EMA/SWA): research.md
+      - Advanced capabilities (30 features): advanced.md
       - Data pipelines & MLOps: data-and-mlops.md
       - Deployment: deployment.md
       - ONNX interoperability: onnx.md
@@ -38,6 +46,9 @@ nav:
       - Classical ML: classical-ml.md
   - Performance: performance.md
   - Compiler, profiling & GPU: compiler-and-gpu.md
-  - Architecture: architecture.md
   - Coming from PyTorch / JAX: coming-from-pytorch.md
-  - Roadmap: roadmap.md
+  - Develop:
+      - Architecture: architecture.md
+      - Extending Axyvora: extending.md
+      - CI/CD: ci-cd.md
+      - Roadmap: roadmap.md

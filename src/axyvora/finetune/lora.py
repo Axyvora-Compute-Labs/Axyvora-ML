@@ -32,7 +32,7 @@ from ..serialization import load_safetensors, save_safetensors
 
 __all__ = ["LoRALinear", "LoRAConfig", "apply_lora", "lora_modules", "lora_state_dict", "mark_only_lora_trainable",
            "merge_lora", "unmerge_lora", "merge_and_unload", "save_adapter", "load_adapter", "set_adapter",
-           "disable_adapters", "add_adapter", "delete_adapter"]
+           "disable_adapters", "add_adapter", "delete_adapter", "multi_adapter_batch"]
 
 ADAPTER_WEIGHTS = "adapter_model.safetensors"
 ADAPTER_CONFIG = "adapter_config.json"
@@ -91,6 +91,9 @@ class LoRALinear(Module):
         self.adapters = ModuleDict()
         self.active: Optional[str] = None
         self.merged: Optional[str] = None
+        #: per-row adapter names for multi-adapter batches (``None`` = base model only), see
+        #: :func:`multi_adapter_batch`; rows are the leading axes of the input flattened
+        self.row_adapters: Optional[np.ndarray] = None
         base.weight.requires_grad_(False)
         if base.bias is not None:
             base.bias.requires_grad_(False)
@@ -146,7 +149,35 @@ class LoRALinear(Module):
             self.base.weight.dtype)
         self.merged = None
 
+    def _forward_rows(self, x: Tensor, names: np.ndarray) -> Tensor:
+        """Each row uses its own adapter (S-LoRA / Punica style segmented computation)."""
+        from .. import ops as _ops
+
+        if self.merged is not None:
+            raise RuntimeError("multi-adapter batches need unmerged adapters; call unmerge_lora(model)")
+        y = self.base(x)
+        lead = x.shape[:-1]
+        flat = x.reshape((-1, x.shape[-1]))
+        if names.shape[0] != flat.shape[0]:
+            raise ValueError(f"row_adapters has {names.shape[0]} rows, the input has {flat.shape[0]}")
+        rows_all, parts = [], []
+        for name in {n for n in names.tolist() if n is not None}:
+            if name not in self.adapters:
+                raise KeyError(f"unknown LoRA adapter {name!r}; available: {list(self.adapters._modules)}")
+            rows = np.flatnonzero(names == name)
+            parts.append(self.adapters[name].delta(flat[_ops.as_tensor(rows)], False))
+            rows_all.append(rows)
+        if not parts:
+            return y
+        rows = np.concatenate(rows_all)
+        src = _ops.concatenate(parts, axis=0)
+        index = _ops.as_tensor(np.broadcast_to(rows[:, None], (rows.size, self.out_features)).copy())
+        delta = _ops.scatter_add(_ops.zeros((flat.shape[0], self.out_features), dtype=src.dtype), 0, index, src)
+        return y + delta.reshape(tuple(lead) + (self.out_features,)).astype(y.dtype)
+
     def forward(self, x: Tensor) -> Tensor:
+        if self.row_adapters is not None:
+            return self._forward_rows(x, self.row_adapters)
         y = self.base(x)
         if self.active is not None and self.merged is None:
             y = y + self.adapters[self.active].delta(x, self.training)
@@ -320,3 +351,28 @@ def load_adapter(model: Module, path: Union[str, os.PathLike], adapter_name: str
     if activate:
         set_adapter(model, adapter_name)
     return model
+
+
+class multi_adapter_batch:  # noqa: N801 - context manager
+    """Serve several LoRA adapters in one batch: ``rows`` names the adapter of each input row.
+
+    ::
+
+        with multi_adapter_batch(model, ["math", None, "code", "math"]):   # row i of the (flattened) batch
+            logits = model(ids)
+
+    Rows with ``None`` use the base model. Each adapter's low-rank delta is computed only on its
+    own rows, so the cost grows with the number of rows, not with batch size × adapters.
+    """
+
+    def __init__(self, model: Module, rows: Sequence[Optional[str]]) -> None:
+        self.model, self.rows = model, np.asarray(list(rows), dtype=object)
+
+    def __enter__(self) -> Module:
+        for _, m in lora_modules(self.model):
+            m.row_adapters = self.rows
+        return self.model
+
+    def __exit__(self, *exc: Any) -> None:
+        for _, m in lora_modules(self.model):
+            m.row_adapters = None

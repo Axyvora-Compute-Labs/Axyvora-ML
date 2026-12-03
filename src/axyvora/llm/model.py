@@ -69,6 +69,12 @@ class KVCache:
     def advance(self, t: int) -> None:
         self.length += int(t)
 
+    def truncate(self, length: int) -> None:
+        """Forget every position from ``length`` on (e.g. rejected speculative tokens)."""
+        if not 0 <= length <= self.length:
+            raise ValueError(f"cannot truncate a cache of length {self.length} to {length}")
+        self.length = int(length)
+
     def reorder(self, index: np.ndarray) -> None:
         """Select batch rows (e.g. to drop finished sequences)."""
         self.keys = [k[index] for k in self.keys]
@@ -264,8 +270,14 @@ class CausalLM(Module):
             if not mask_arr.all():
                 neg = float(np.finfo(x.dtype).min)
                 mask = _make(np.where(mask_arr[:, None, None, :] > 0, 0.0, neg).astype(x.dtype))
+        ckpt = cache is None and self._checkpointing()
         for i, layer in enumerate(self.layers):
-            x = layer(x, rope, mask, cache, i)
+            if ckpt:
+                from ..func import checkpoint
+
+                x = checkpoint(lambda h, layer=layer, i=i: layer(h, rope, mask, None, i), x)
+            else:
+                x = layer(x, rope, mask, cache, i)
         if cache is not None:
             cache.advance(t)
         if last_only:

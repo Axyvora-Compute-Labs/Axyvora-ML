@@ -1,0 +1,270 @@
+"""Milestone 6: vector database, RAG, multimodal (ViT / CLIP) and synthetic data."""
+
+import glob
+import os
+
+import numpy as np
+import pytest
+
+import axyvora as ax
+from axyvora import multimodal as mm
+from axyvora import rag
+from axyvora import synthetic as syn
+from axyvora import vectordb as vdb
+from axyvora.data import datasets
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+# --------------------------------------------------------------------------- #
+# vector database
+# --------------------------------------------------------------------------- #
+@pytest.fixture(scope="module")
+def clustered():
+    rng = np.random.default_rng(0)
+    centers = rng.standard_normal((20, 32))
+    x = (centers[rng.integers(0, 20, 3000)] + 0.5 * rng.standard_normal((3000, 32))).astype(np.float32)
+    q = (centers[rng.integers(0, 20, 50)] + 0.5 * rng.standard_normal((50, 32))).astype(np.float32)
+    return x, q
+
+
+@pytest.mark.parametrize("metric", ["cosine", "ip", "l2"])
+def test_flat_index_is_exact(clustered, metric):
+    x, q = clustered
+    idx = vdb.FlatIndex(32, metric)
+    idx.add(x[:1500])
+    idx.add(x[1500:])
+    got, scores = idx.search(q, 7, block=1000)
+    if metric == "cosine":
+        xn = x / np.linalg.norm(x, axis=1, keepdims=True)
+        ref = (q / np.linalg.norm(q, axis=1, keepdims=True)) @ xn.T
+    elif metric == "ip":
+        ref = q @ x.T
+    else:
+        ref = -((q[:, None] - x[None]) ** 2).sum(-1)
+    truth = np.argsort(-ref, axis=1)[:, :7]
+    assert vdb.recall_at_k(got, truth, 7) == 1.0
+    np.testing.assert_allclose(scores, np.take_along_axis(ref, got, 1), rtol=1e-4, atol=1e-3)
+
+
+def test_ivf_and_hnsw_recall(clustered):
+    x, q = clustered
+    flat = vdb.FlatIndex(32)
+    flat.add(x)
+    truth, _ = flat.search(q, 10)
+    ivf = vdb.IVFIndex(32, nlist=30, nprobe=6)
+    ivf.add(x)
+    assert vdb.recall_at_k(ivf.search(q, 10)[0], truth, 10) > 0.95
+    hnsw = vdb.HNSWIndex(32, M=8, ef_construction=40, ef_search=64)
+    hnsw.add(x[:1500])
+    sub_truth = vdb.FlatIndex(32)
+    sub_truth.add(x[:1500])
+    assert vdb.recall_at_k(hnsw.search(q, 10)[0], sub_truth.search(q, 10)[0], 10) > 0.9
+
+
+@pytest.mark.parametrize("kind", ["flat", "ivf", "hnsw"])
+def test_vector_store_filters_delete_and_persist(tmp_path, kind):
+    rng = np.random.default_rng(1)
+    v = rng.standard_normal((300, 16)).astype(np.float32)
+    kw = {"nlist": 8, "nprobe": 8} if kind == "ivf" else ({"M": 8} if kind == "hnsw" else {})
+    store = vdb.VectorStore(16, index=kind, **kw)
+    store.add(v, ids=[f"d{i}" for i in range(300)], metadata=[{"lang": "en" if i % 3 else "de", "n": i}
+                                                              for i in range(300)])
+    hits = store.search(v[0], 3)
+    assert hits[0][0] == "d0" and hits[0][1] == pytest.approx(1.0, abs=1e-5)
+    de = store.search(v[1], 5, where={"lang": "de"})
+    assert de and all(m["lang"] == "de" for _, _, m in de)
+    assert all(m["n"] > 250 for _, _, m in store.search(v[1], 5, where=lambda m: m["n"] > 250))
+    assert all(m["lang"] in ("de", "en") for _, _, m in store.search(v[2], 4, where={"lang": ["de", "en"]}))
+    assert store.delete(["d0", "missing"]) == 1 and len(store) == 299
+    assert all(i != "d0" for i, _, _ in store.search(v[0], 5))
+    with pytest.raises(ValueError, match="already"):
+        store.add(v[:1], ids=["d5"])
+    store.save(str(tmp_path / "s"))
+    loaded = vdb.VectorStore.load(str(tmp_path / "s"))
+    assert loaded.search(v[7], 3) == store.search(v[7], 3)
+    batch = store.search(v[:2], 2)
+    assert len(batch) == 2 and batch[1][0][0] == "d1"
+
+
+# --------------------------------------------------------------------------- #
+# RAG
+# --------------------------------------------------------------------------- #
+def test_chunking_respects_size_overlap_and_boundaries():
+    text = ("Paragraph one is here. It has two sentences.\n\n" * 30).strip()
+    spans = rag.chunk_text(text, chunk_size=200, overlap=40)
+    assert all(e - s <= 200 for s, e in spans)
+    assert spans[0][0] == 0 and spans[-1][1] == len(text)
+    assert all(s2 < e1 for (s1, e1), (s2, e2) in zip(spans, spans[1:]))  # overlapping coverage
+    assert all(text[e - 2:e] in (". ", "\n\n") or e == len(text) for s, e in spans)  # cut at boundaries
+    with pytest.raises(ValueError):
+        rag.chunk_text(text, 100, 100)
+
+
+def test_bm25_scoring_matches_definition():
+    texts = ["the cat sat on the mat", "dogs and cats", "a quantum computer"]
+    bm = rag.BM25(texts)
+    s = bm.scores("cat mat")
+    n, avg = 3, 7 / 3  # token counts after stop-word removal: cat sat mat / dogs cats / quantum computer
+
+    def term(tf, df, dl):
+        idf = np.log(1 + (n - df + 0.5) / (df + 0.5))
+        return idf * tf * 2.5 / (tf + 1.5 * (1 - 0.75 + 0.75 * dl / avg))
+
+    assert s[0] == pytest.approx(term(1, 1, 3) * 2, rel=1e-12) and s[1] == 0 and s[2] == 0
+    assert bm.search("quantum", 1)[0][0] == 2 and bm.search("nothing here", 3) == []
+
+
+def test_hybrid_retrieval_on_project_docs_beats_dense_alone():
+    docs = rag.load_documents(sorted(glob.glob(os.path.join(ROOT, "docs", "*.md"))))
+    chunks = rag.chunk_documents(docs, 600, 80)
+    qs, rel = [], []
+    for d in docs:
+        for line in d.text.splitlines():
+            if line.startswith("## "):
+                qs.append(line[3:].strip())
+                rel.append({d.id})
+    key = lambda i: chunks[i].doc_id  # noqa: E731
+    hybrid = rag.HybridRetriever(chunks)
+    dense = rag.DenseRetriever(chunks, rag.HashingEmbedder())
+    h = rag.evaluate_retrieval(hybrid, qs, rel, k=5, key=key)
+    d = rag.evaluate_retrieval(dense, qs, rel, k=5, key=key)
+    assert h["recall@5"] > 0.85 and h["recall@5"] >= d["recall@5"]
+    assert 0 <= h["ndcg@5"] <= 1 and 0 <= h["mrr@5"] <= 1
+
+
+def test_rag_pipeline_prompt_and_citations():
+    docs = [rag.Document("a", "The reset password page is at /account/reset. Codes expire after 15 minutes."),
+            rag.Document("b", "Invoices are emailed on the first day of each month.")]
+    chunks = rag.chunk_documents(docs, 200, 20)
+    seen = {}
+
+    def generator(prompt):
+        seen["prompt"] = prompt
+        return "Use /account/reset [1]."
+
+    ans = rag.RAGPipeline(rag.HybridRetriever(chunks), generator)("How do I reset my password?", k=1)
+    assert ans.sources[0].doc_id == "a" and "[1] (a)" in seen["prompt"] and ans.text.endswith("[1].")
+    assert "Question: How do I reset my password?" in ans.prompt
+
+
+def test_llm_generator_returns_only_new_text():
+    from axyvora.llm import CausalLM, LLMConfig
+
+    class ByteTokenizer:
+        vocab_size = 256
+
+        def encode(self, text):
+            return list(text.encode())
+
+        def decode(self, ids):
+            return bytes(ids).decode("utf-8", errors="replace")
+
+    tok = ByteTokenizer()
+    ax.manual_seed(0)
+    m = CausalLM(LLMConfig(arch="llama", vocab_size=tok.vocab_size, hidden_size=32, intermediate_size=64,
+                           num_layers=1, num_heads=2, num_kv_heads=1, max_position_embeddings=256))
+    out = rag.llm_generator(m, tok, max_new_tokens=5, eos_token_id=None)("hello")
+    assert isinstance(out, str) and not out.startswith("hello")
+
+
+# --------------------------------------------------------------------------- #
+# multimodal
+# --------------------------------------------------------------------------- #
+def test_clip_loss_matches_torch():
+    torch = pytest.importorskip("torch")
+    rng = np.random.default_rng(0)
+    a, b = rng.standard_normal((6, 8)), rng.standard_normal((6, 8))
+    ours = mm.clip_loss(ax.tensor(a), ax.tensor(b), 10.0).item()
+    ta, tb = torch.nn.functional.normalize(torch.tensor(a), dim=-1), torch.nn.functional.normalize(torch.tensor(b),
+                                                                                                    dim=-1)
+    lg, lab = ta @ tb.T * 10, torch.arange(6)
+    ref = (torch.nn.functional.cross_entropy(lg, lab) + torch.nn.functional.cross_entropy(lg.T, lab)) / 2
+    assert ours == pytest.approx(ref.item(), rel=1e-9)
+
+
+def test_vit_shapes_and_classifier():
+    ax.manual_seed(0)
+    vit = mm.VisionTransformer(16, 4, 3, dim=32, depth=1, heads=4, num_classes=5)
+    x = ax.tensor(np.random.default_rng(0).standard_normal((2, 3, 16, 16)).astype(np.float32))
+    assert vit(x).shape == (2, 5) and vit.patch.num_patches == 16
+    txt = mm.TextEncoder(50, 32, 1, 4, 10)
+    ids = np.array([[1, 2, 3, 0, 0], [4, 5, 0, 0, 0]])
+    e1 = txt(ids).numpy()
+    ids2 = ids.copy()
+    ids2[0, 4] = 0  # padding stays padding
+    np.testing.assert_allclose(txt(ids2).numpy(), e1)
+    with pytest.raises(ValueError):
+        mm.VisionTransformer(15, 4)
+
+
+def test_clip_learns_zero_shot_digits():
+    words = "zero one two three four five six seven eight nine".split()
+    x, y = datasets.make_digits(1600, size=16, seed=0)
+    x = x.reshape(-1, 1, 16, 16).astype(np.float32)
+    ids = mm.char_tokenize([f"the digit {words[c]}" for c in y], 20)
+    ax.manual_seed(0)
+    clip = mm.CLIP(mm.VisionTransformer(16, 4, 1, dim=48, depth=1, heads=4), mm.TextEncoder(257, 48, 1, 4, 20), 32)
+    opt = ax.optim.AdamW(clip.parameters(), lr=3e-3, weight_decay=0.01)
+    for ep in range(8):
+        perm = np.random.default_rng(ep).permutation(1400)
+        for s in range(0, 1400, 32):
+            i = perm[s:s + 32]
+            loss = clip.loss(x[i], ids[i])
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+    probs = clip.zero_shot(x[1400:], mm.char_tokenize([f"the digit {w}" for w in words], 20))
+    assert probs.shape == (200, 10) and np.allclose(probs.sum(1), 1, atol=1e-5)
+    assert (probs.argmax(1) == y[1400:]).mean() > 0.3  # chance is 0.1
+
+
+# --------------------------------------------------------------------------- #
+# synthetic data
+# --------------------------------------------------------------------------- #
+@pytest.fixture(scope="module")
+def table():
+    rng = np.random.default_rng(0)
+    n = 3000
+    age = rng.normal(40, 12, n).clip(18, 90).round().astype(int)
+    income = np.exp(9 + 0.02 * age + 0.4 * rng.standard_normal(n))
+    city = rng.choice(["NYC", "SF", "LA", "Austin"], n, p=[0.4, 0.2, 0.3, 0.1])
+    label = (income > np.median(income)).astype(int)
+    return {"age": age, "income": income, "city": city, "label": label}
+
+
+def test_ndtri_matches_scipy():
+    st = pytest.importorskip("scipy.stats")
+    p = np.linspace(1e-6, 1 - 1e-6, 2001)
+    np.testing.assert_allclose(syn._ndtri(p), st.norm.ppf(p), atol=1e-8)
+
+
+def test_gaussian_copula_fidelity_types_and_privacy(table):
+    tr = {k: v[:2000] for k, v in table.items()}
+    te = {k: v[2000:] for k, v in table.items()}
+    fake = syn.GaussianCopula(categorical=["label"]).fit(tr).sample(2000, seed=1)
+    assert fake["age"].dtype.kind == "i" and set(fake["city"]) <= set(table["city"])
+    assert fake["income"].min() >= tr["income"].min() and fake["income"].max() <= tr["income"].max()
+    rep = syn.fidelity_report(tr, fake)
+    assert rep["mean_ks"] < 0.05 and rep["mean_tvd"] < 0.05 and rep["correlation_gap"] < 0.08
+    np.testing.assert_allclose(np.corrcoef(fake["age"], np.log(fake["income"]))[0, 1],
+                               np.corrcoef(tr["age"], np.log(tr["income"]))[0, 1], atol=0.1)
+    from axyvora.ml import DecisionTreeClassifier
+
+    util = syn.tstr(tr, fake, te, "label", lambda: DecisionTreeClassifier(max_depth=5))
+    assert util["tstr_accuracy"] > 0.85 and util["utility_ratio"] > 0.85  # monotone relation: copula captures it
+    dcr = syn.distance_to_closest_record(tr, fake)
+    assert dcr["exact_copies"] == 0 and dcr["ratio"] > 0.5
+    assert syn.fidelity_report(tr, syn.GaussianCopula().fit(tr).sample(2000, seed=2))["mean_ks"] < 0.05
+
+
+def test_smote_balances_with_interpolated_points():
+    rng = np.random.default_rng(0)
+    X = rng.standard_normal((300, 2))
+    y = (np.arange(300) < 30).astype(int)
+    Xr, yr = syn.smote(X, y, k=5)
+    assert np.bincount(yr).tolist() == [270, 270]
+    new = Xr[300:]
+    mins, maxs = X[y == 1].min(0), X[y == 1].max(0)
+    assert ((new >= mins - 1e-9) & (new <= maxs + 1e-9)).all()  # inside the minority class's bounding box
+    assert syn.ks_statistic(np.arange(100), np.arange(100)) == 0

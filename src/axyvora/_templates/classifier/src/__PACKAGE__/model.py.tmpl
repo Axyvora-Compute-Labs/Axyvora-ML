@@ -1,0 +1,18 @@
+"""The network. Change the architecture here; training and export pick it up unchanged."""
+
+from __future__ import annotations
+
+import axyvora as ax
+
+
+def build(in_features: int, n_classes: int, width: int = 128, depth: int = 2, dropout: float = 0.0) -> ax.nn.Module:
+    """A multilayer perceptron: ``depth`` hidden layers of ``width`` units with GELU activations."""
+    layers: list = []
+    size = in_features
+    for _ in range(depth):
+        layers += [ax.Linear(size, width), ax.GELU()]
+        if dropout:
+            layers.append(ax.Dropout(dropout))
+        size = width
+    layers.append(ax.Linear(size, n_classes))
+    return ax.Sequential(*layers)

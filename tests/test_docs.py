@@ -60,3 +60,26 @@ def test_no_placeholder_stubs_in_library_code():
                 if re.search(r"def _unused\w*\(", text):
                     offenders.append(os.path.relpath(os.path.join(dirpath, f), src))
     assert offenders == []
+
+
+def _python_blocks(rel, start, end):
+    text = open(os.path.join(ROOT, rel), encoding="utf-8").read()
+    section = text[text.index(start):text.index(end)]
+    return re.findall(r"```python\n(.*?)```", section, flags=re.S)
+
+
+def test_guide_examples_run():
+    """Code in the extending and linear-algebra guides runs as written."""
+    import numpy as np
+
+    import axyvora as ax
+
+    (custom_op,) = _python_blocks("docs/extending.md", "## Custom operators", "## Plugins")
+    ns: dict = {}
+    exec(compile(custom_op, "docs/extending.md", "exec"), ns)
+    assert set(ax.library.opcheck(ns["bias_gelu"], np.ones((2, 8), np.float32), np.zeros(8, np.float32),
+                                  scale=1.5)) == {"forward", "attrs", "gradients", "jit", "export", "onnx"}
+    (linalg,) = _python_blocks("docs/tensors-and-autograd.md", "## Linear algebra", "## Devices")
+    ns = {"ax": ax}
+    exec(compile(linalg, "docs/tensors-and-autograd.md", "exec"), ns)
+    assert ns["A"].grad is not None and not ns["w"].requires_grad

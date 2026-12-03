@@ -1,0 +1,56 @@
+"""The operator is correct (opcheck) and works inside models: training, export and ONNX."""
+
+import axyvora as ax
+import numpy as np
+
+from __PACKAGE__ import ops
+
+RNG = np.random.default_rng(0)
+
+
+def test_opcheck_passes_every_check():
+    x = RNG.standard_normal((4, 6)).astype(np.float32)
+    b = np.linspace(-1, 1, 6).astype(np.float32)
+    report = ax.library.opcheck(ops.bias_gelu, x, b, scale=2.0)
+    assert set(report) == {"forward", "attrs", "gradients", "jit", "export", "onnx"}
+    assert "custom domain" not in report["onnx"]  # lowered to standard ONNX ops
+
+
+def test_matches_the_unfused_composition():
+    x = RNG.standard_normal((3, 5)).astype(np.float32)
+    b = RNG.standard_normal(5).astype(np.float32)
+    fused = ops.bias_gelu(ax.tensor(x), ax.tensor(b), scale=1.5).numpy()
+    reference = 1.5 * ax.nn.functional.gelu(ax.tensor(x + b), approximate="tanh").numpy()
+    np.testing.assert_allclose(fused, reference, rtol=1e-5, atol=1e-6)
+
+
+def test_trains_and_exports_inside_a_model(tmp_path):
+    class Block(ax.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.linear = ax.Linear(4, 8, bias=False)
+            self.bias = ax.Parameter(np.zeros(8, np.float32))
+            self.head = ax.Linear(8, 1)
+
+        def forward(self, x):
+            return self.head(ops.bias_gelu(self.linear(x), self.bias))
+
+    ax.manual_seed(0)
+    x = RNG.standard_normal((64, 4)).astype(np.float32)
+    y = (x[:, :1] ** 2).astype(np.float32)
+    model = Block()
+    opt = ax.optim.Adam(model.parameters(), lr=1e-2)
+    first = None
+    for _ in range(150):
+        loss = ((model(ax.tensor(x)) - ax.tensor(y)) ** 2).mean()
+        first = first if first is not None else loss.item()
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+    assert loss.item() < 0.5 * first and np.abs(model.bias.grad.numpy()).sum() > 0
+
+    path = str(tmp_path / "block.axm")
+    ax.export(model, x[:2], path, dynamic_batch=True)
+    session = ax.load_model(path)
+    with ax.no_grad():
+        np.testing.assert_allclose(session.run(x[:5]), model(ax.tensor(x[:5])).numpy(), rtol=1e-5, atol=1e-5)

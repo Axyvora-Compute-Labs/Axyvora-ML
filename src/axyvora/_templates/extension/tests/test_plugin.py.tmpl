@@ -1,0 +1,50 @@
+"""The plugin wiring: entry points name real objects, and the CLI command runs."""
+
+import argparse
+import importlib
+import os
+import sys
+from importlib import metadata
+
+import pytest
+
+import __PACKAGE__
+
+PYPROJECT = os.path.join(os.path.dirname(__file__), "..", "pyproject.toml")
+
+
+def test_entry_points_resolve():
+    tomllib = pytest.importorskip("tomllib") if sys.version_info >= (3, 11) else pytest.importorskip("tomli")
+    with open(PYPROJECT, "rb") as f:
+        entry_points = tomllib.load(f)["project"]["entry-points"]
+    assert set(entry_points) == {"axyvora.ops", "axyvora.cli", "axyvora.plugins"}
+    for group in entry_points.values():
+        for target in group.values():
+            module, _, attr = target.partition(":")
+            obj = importlib.import_module(module)
+            assert obj is not None and (not attr or callable(getattr(obj, attr)))
+
+
+def test_register_reports_the_ops():
+    info = __PACKAGE__.register()
+    assert info["ops"] == ["__PACKAGE__::bias_gelu"]
+
+
+def test_cli_command_runs(capsys):
+    from __PACKAGE__ import cli
+
+    parser = argparse.ArgumentParser(prog="axyvora __PROJECT__")
+    handler = cli.configure(parser)
+    assert handler(parser.parse_args(["--seed", "1"])) == 0
+    out = capsys.readouterr().out
+    assert "__PACKAGE__::bias_gelu" in out and "gradients" in out
+
+
+def test_installed_package_is_discovered_by_axyvora():
+    names = {ep.name for ep in metadata.entry_points(group="axyvora.cli")} if sys.version_info >= (3, 10) else set()
+    if "__PROJECT__" not in names:
+        pytest.skip("install the package (pip install -e .) to test entry-point discovery")
+    from axyvora import plugins
+
+    assert "__PROJECT__" in plugins.cli_commands()
+    assert plugins.load("axyvora.plugins")["__PROJECT__"]["ops"] == ["__PACKAGE__::bias_gelu"]

@@ -95,6 +95,19 @@ tensorboard --logdir experiments/
 
 ## Model registry
 
+Every version moves through stages, and each change is recorded in the registry's audit history:
+
+```mermaid
+stateDiagram-v2
+    [*] --> none: register(name, model)
+    none --> staging: transition(..., "staging")
+    staging --> production: transition(..., "production")
+    none --> production: transition(..., "production")
+    production --> archived: another version is promoted
+    staging --> archived: another version is promoted
+    archived --> production: rollback, transition(..., "production")
+```
+
 ```python
 from axyvora.tracking import ModelRegistry
 

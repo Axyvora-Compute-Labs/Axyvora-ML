@@ -24,6 +24,28 @@ ones); values match PyTorch's closed forms.
 
 ## The Trainer
 
+`Trainer.fit` calls each callback at fixed points; any callback can end training early by setting
+`trainer.stop_training = True`:
+
+```mermaid
+sequenceDiagram
+    participant T as Trainer.fit
+    participant C as callbacks
+    T->>C: on_fit_start
+    loop every epoch
+        T->>C: on_epoch_start(epoch)
+        loop every batch
+            T->>T: forward, loss, backward, clip, optimizer step
+            T->>C: on_batch_end(step, logs)
+            Note over T,C: WeightAveraging updates its EMA / SWA average here
+        end
+        T->>T: evaluate on val_data: val_loss, val_metrics
+        T->>C: on_epoch_end(epoch, logs)
+        Note over T,C: EarlyStopping, ModelCheckpoint, CSVLogger<br/>and TrainingCheckpoint act here
+    end
+    T->>C: on_fit_end
+```
+
 ```python
 from axyvora.train import Trainer, EarlyStopping, ModelCheckpoint, CSVLogger
 

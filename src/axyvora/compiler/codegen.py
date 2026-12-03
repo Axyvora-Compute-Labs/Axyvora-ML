@@ -20,7 +20,8 @@ from typing import Any, Optional
 
 import numpy as np
 
-__all__ = ["C_TEMPLATES", "build", "cuda_kernel", "numpy_function"]
+__all__ = ["C_TEMPLATES", "TRITON_TEMPLATES", "build", "cuda_kernel", "numpy_function", "triton_source",
+           "triton_kernel"]
 
 # op -> (C template, NumPy template); {0}, {1} are operands, {a[...]} attributes
 C_TEMPLATES = {
@@ -40,15 +41,21 @@ C_TEMPLATES = {
 
 def _gelu(arg: str, attrs: dict, lang: str) -> str:
     if attrs.get("approximate") == "tanh":
+        inner = f"(0.7978845608028654 * ({arg} + 0.044715 * {arg} * {arg} * {arg}))"
+        if lang == "triton":
+            return f"(0.5 * {arg} * (1 + (2.0 * tl.sigmoid(2.0 * {inner}) - 1.0)))"
         t = "tanh" if lang == "c" else "np.tanh"
-        return f"(0.5 * {arg} * (1 + {t}(0.7978845608028654 * ({arg} + 0.044715 * {arg} * {arg} * {arg}))))"
-    return f"(0.5 * {arg} * (1 + erf({arg} * 0.7071067811865476)))"
+        return f"(0.5 * {arg} * (1 + {t}({inner})))"
+    erf = "tl.erf" if lang == "triton" else "erf"
+    return f"(0.5 * {arg} * (1 + {erf}({arg} * 0.7071067811865476)))"
 
 
 def _pow(arg: str, attrs: dict, lang: str) -> str:
     e = float(attrs["exponent"])
     if e == 2.0:
         return f"({arg} * {arg})"
+    if lang == "triton":
+        return f"tl.exp({e!r} * tl.log({arg}))"
     return f"pow({arg}, (T){e!r})" if lang == "c" else f"np.power({arg}, {e!r})"
 
 
@@ -63,12 +70,24 @@ def _expr(program: tuple, n_inputs: int, lang: str) -> Optional[str]:
         operands = [f"x{k}" if kind == "i" else exprs[k] for kind, k in args]
         if op in _SPECIAL and len(operands) == 1:
             exprs.append(_SPECIAL[op](operands[0], attrs, lang))
-        elif op in C_TEMPLATES:
+        elif lang == "triton" and op in TRITON_TEMPLATES:
+            exprs.append(TRITON_TEMPLATES[op].format(*operands))
+        elif lang != "triton" and op in C_TEMPLATES:
             tmpl = C_TEMPLATES[op][0 if lang == "c" else 1]
             exprs.append(tmpl.format(*operands))
         else:
             return None
     return exprs[-1]
+
+
+# op -> Triton (``triton.language as tl``) template
+TRITON_TEMPLATES = {
+    "Add": "({0} + {1})", "Sub": "({0} - {1})", "Mul": "({0} * {1})", "Div": "({0} / {1})", "Neg": "(-{0})",
+    "Exp": "tl.exp({0})", "Log": "tl.log({0})", "Sqrt": "tl.sqrt({0})", "Reciprocal": "(1.0 / {0})",
+    "Tanh": "(2.0 * tl.sigmoid(2.0 * {0}) - 1.0)", "Abs": "tl.abs({0})", "Sin": "tl.sin({0})", "Cos": "tl.cos({0})",
+    "Maximum": "tl.maximum({0}, {1})", "Minimum": "tl.minimum({0}, {1})", "Relu": "tl.maximum({0}, 0.0)",
+    "Sigmoid": "tl.sigmoid({0})", "Silu": "({0} * tl.sigmoid({0}))", "Erf": "tl.erf({0})",
+}
 
 
 def build(program: tuple, dtypes: list[Any]) -> Optional[dict]:
@@ -112,3 +131,66 @@ def cuda_kernel(program: tuple, dtypes: list[Any]) -> Optional[Any]:  # pragma: 
         kernel = cupy.ElementwiseKernel(desc["params"], "T y", desc["c"], f"axyvora_fused_{abs(hash(key)) % 10**8}")
     _kernels[key] = kernel
     return kernel
+
+
+def triton_source(program: tuple, n_inputs: int, name: str = "axyvora_fused") -> Optional[str]:
+    """Source of a Triton kernel computing ``program`` element-wise over ``n_inputs`` same-shape inputs.
+
+    The kernel takes ``(x0, ..., x{n-1}, y, n_elements, BLOCK: tl.constexpr)`` pointers and is
+    launched on ``ceil(n / BLOCK)`` programs. Returns None if an op has no Triton template.
+    Generating the source needs nothing; compiling and running it needs ``triton`` and a GPU.
+    """
+    expr = _expr(program, n_inputs, "triton")
+    if expr is None:
+        return None
+    ptrs = ", ".join(f"x{i}_ptr" for i in range(n_inputs))
+    loads = "\n".join(f"    x{i} = tl.load(x{i}_ptr + offs, mask=mask).to(tl.float32)" for i in range(n_inputs))
+    return (f"import triton\nimport triton.language as tl\n\n\n@triton.jit\n"
+            f"def {name}({ptrs}, y_ptr, n_elements, BLOCK: tl.constexpr):\n"
+            f"    pid = tl.program_id(axis=0)\n    offs = pid * BLOCK + tl.arange(0, BLOCK)\n"
+            f"    mask = offs < n_elements\n{loads}\n    y = {expr}\n"
+            f"    tl.store(y_ptr + offs, y.to(y_ptr.dtype.element_ty), mask=mask)\n")
+
+
+_triton_kernels: dict[tuple, Any] = {}
+
+
+def triton_kernel(program: tuple, n_inputs: int) -> Optional[Any]:  # pragma: no cover - requires triton + GPU
+    """Compile :func:`triton_source` (cached); returns ``run(*torch_cuda_tensors) -> tensor`` or None.
+
+    Triton operates on PyTorch CUDA tensors (or any object exposing ``data_ptr()``); this is an
+    optional backend for users who already run Triton. Raises ImportError if triton is missing.
+    """
+    import importlib.util
+    import sys
+    import tempfile
+
+    key = (program, n_inputs)
+    if key in _triton_kernels:
+        return _triton_kernels[key]
+    src = triton_source(program, n_inputs)
+    if src is None:
+        _triton_kernels[key] = None
+        return None
+    import triton  # noqa: F401 - fail early with ImportError when triton is not installed
+
+    # @triton.jit needs the function's source file: write it to a module and import it
+    path = tempfile.NamedTemporaryFile("w", suffix=".py", delete=False)
+    path.write(src)
+    path.close()
+    spec = importlib.util.spec_from_file_location(f"axyvora_triton_{abs(hash(key))}", path.name)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    fn = mod.axyvora_fused
+
+    def run(*xs: Any, block: int = 1024) -> Any:
+        import torch  # type: ignore
+
+        y = torch.empty_like(xs[0])
+        n = xs[0].numel()
+        fn[(triton.cdiv(n, block),)](*xs, y, n, BLOCK=block)
+        return y
+
+    _triton_kernels[key] = run
+    return run

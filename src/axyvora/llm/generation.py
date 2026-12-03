@@ -37,6 +37,9 @@ class GenerationConfig:
     pad_token_id: int = 0
     seed: Optional[int] = None
     cache_dtype: Any = None
+    #: extra ``fn(logits, sequences) -> logits`` hooks applied after the repetition penalty and before
+    #: temperature / top-k / top-p (e.g. ``axyvora.watermark.TextWatermark``)
+    logits_processors: Optional[Sequence[Any]] = None
 
     def validate(self) -> None:
         if self.max_new_tokens < 0:
@@ -96,6 +99,8 @@ def sample_next(logits: np.ndarray, sequences: np.ndarray, cfg: GenerationConfig
     """Next token ids (``(batch,)``) from the last-position ``logits`` (``(batch, vocab)``)."""
     logits = np.asarray(logits, dtype=np.float64)
     logits = apply_repetition_penalty(logits, sequences, cfg.repetition_penalty)
+    for proc in cfg.logits_processors or ():
+        logits = np.asarray(proc(logits, sequences), dtype=np.float64)
     if not cfg.do_sample:
         return logits.argmax(-1)
     if cfg.temperature != 1.0:

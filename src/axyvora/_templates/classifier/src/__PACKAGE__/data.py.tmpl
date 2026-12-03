@@ -1,0 +1,24 @@
+"""Training data.
+
+Replace :func:`load` with your own loader (CSV, Parquet, a database, ...). The rest of the project
+only needs it to return float features of shape ``(n, d)`` and integer labels ``0 .. k-1``.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from axyvora.data import datasets
+
+
+def load(n: int = 1500, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """``(features, labels)``. The placeholder data is three interleaved spirals in 2-D."""
+    x, y = datasets.make_spirals(n, n_classes=3, seed=seed)
+    return x.astype(np.float32), y.astype(np.int64)
+
+
+def split(x: np.ndarray, y: np.ndarray, val_fraction: float = 0.2, seed: int = 0) -> tuple[tuple, tuple]:
+    """Shuffle once and split into ``(x_train, y_train), (x_val, y_val)``."""
+    order = np.random.default_rng(seed).permutation(len(x))
+    n_val = int(round(len(x) * val_fraction))
+    val, train = order[:n_val], order[n_val:]
+    return (x[train], y[train]), (x[val], y[val])

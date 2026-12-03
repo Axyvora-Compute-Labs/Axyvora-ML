@@ -60,6 +60,23 @@ single-prompt generation and against `transformers`).
 
 ### KV-cache
 
+```mermaid
+sequenceDiagram
+    participant G as generate()
+    participant M as CausalLM
+    participant C as KVCache
+    G->>M: prefill: the whole prompt
+    M->>C: write keys and values for every prompt position
+    M-->>G: logits of the last position
+    loop each new token
+        G->>G: sample (temperature, top-k, top-p, repetition penalty)
+        G->>M: decode: only the new token
+        M->>C: append one position (in place)
+        C-->>M: all cached keys and values for attention
+        M-->>G: logits
+    end
+```
+
 `model.new_cache(batch, capacity)` allocates one key and one value buffer per layer
 (`(batch, kv_heads, capacity, head_dim)`). Each step writes the new position in place — no concatenation, no
 per-token reallocation; the buffer doubles if the capacity is exceeded. With grouped-query attention the cache

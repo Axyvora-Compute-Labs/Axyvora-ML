@@ -22,7 +22,93 @@ import numpy as np
 
 from ._tensor import Parameter, Tensor, _make
 
-__all__ = ["GradScaler", "MixedPrecisionOptimizer", "cast_model"]
+__all__ = ["GradScaler", "MixedPrecisionOptimizer", "cast_model", "autocast", "LOWER_PRECISION_OPS",
+           "FP32_OPS"]
+
+#: ops that run in the autocast dtype (matrix products: where low precision saves time and memory)
+LOWER_PRECISION_OPS = frozenset({"MatMul", "Linear", "Einsum", "Conv2d", "ConvTranspose2d", "Attention"})
+#: ops forced to float32 (overflow / precision sensitive: exponentials, reductions, normalisation)
+FP32_OPS = frozenset({"Softmax", "LogSoftmax", "LogSumExp", "Exp", "Log", "Log1p", "Expm1", "Pow", "PowScalar",
+                      "Sum", "Mean", "Var", "Prod", "Cumsum", "Erf", "Softplus", "Reciprocal", "FusedLayerNorm",
+                      "FusedRMSNorm"})
+
+
+class autocast:  # noqa: N801 - mirrors torch.autocast
+    """Op-level automatic mixed precision (``torch.autocast`` semantics).
+
+    Inside the context, floating-point inputs of :data:`LOWER_PRECISION_OPS` (matmul, linear,
+    einsum, convolutions, attention) are cast to ``dtype``, and inputs of :data:`FP32_OPS`
+    (exp/log, softmax, reductions, normalisation) to float32; every other op runs on whatever
+    dtypes it receives (NumPy type promotion). Parameters stay float32: the casts are
+    differentiable, so gradients arrive in float32 (combine with :class:`GradScaler` for fp16).
+    Casts of the same parameter are cached for the duration of the context. Usable as a
+    decorator. ``lower_ops`` / ``fp32_ops`` override the policy.
+
+    On the NumPy backend float16 arithmetic is emulated in software: it saves activation
+    memory but is slower than float32. On GPUs (CuPy) float16 matrix products run natively.
+    """
+
+    def __init__(self, dtype: Any = np.float16, enabled: bool = True, lower_ops: Optional[Iterable[str]] = None,
+                 fp32_ops: Optional[Iterable[str]] = None, cache_enabled: bool = True) -> None:
+        self.dtype = np.dtype(dtype)
+        if self.dtype.kind != "f":
+            raise ValueError(f"autocast dtype must be a floating type, got {self.dtype}")
+        self.enabled = bool(enabled)
+        self.lower = frozenset(lower_ops) if lower_ops is not None else LOWER_PRECISION_OPS
+        self.fp32 = frozenset(fp32_ops) if fp32_ops is not None else FP32_OPS
+        self.cache_enabled = cache_enabled
+        self._cache: dict[int, tuple[Tensor, int, Tensor]] = {}
+        self._prev: list[Any] = []
+
+    def _cast(self, t: Tensor, dtype: np.dtype) -> Tensor:
+        if t.data.dtype.kind != "f" or t.data.dtype == dtype:
+            return t
+        from ._state import STATE
+
+        if self.cache_enabled and t.requires_grad and t.is_leaf:
+            hit = self._cache.get(id(t))
+            if hit is not None and hit[0] is t and hit[1] == t._version and hit[2].dtype == dtype:
+                return hit[2]
+        prev, STATE.autocast = STATE.autocast, None  # the cast itself is not autocast
+        try:
+            out = t.astype(dtype)
+        finally:
+            STATE.autocast = prev
+        if self.cache_enabled and t.requires_grad and t.is_leaf:
+            self._cache[id(t)] = (t, t._version, out)
+        return out
+
+    def cast_inputs(self, op: str, inputs: tuple) -> tuple:
+        if op in self.lower:
+            return tuple(self._cast(t, self.dtype) for t in inputs)
+        if op in self.fp32:
+            return tuple(self._cast(t, np.dtype(np.float32)) if t.data.dtype.itemsize < 4 else t for t in inputs)
+        return inputs
+
+    def __enter__(self) -> "autocast":
+        from ._state import STATE
+
+        self._prev.append(STATE.autocast)
+        if self.enabled:
+            STATE.autocast = self
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        from ._state import STATE
+
+        STATE.autocast = self._prev.pop()
+        if not self._prev:
+            self._cache.clear()
+
+    def __call__(self, fn: Callable) -> Callable:
+        import functools
+
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            with self:
+                return fn(*args, **kwargs)
+
+        return wrapper
 
 
 class GradScaler:

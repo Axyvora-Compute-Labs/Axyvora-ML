@@ -1,0 +1,270 @@
+"""Time-series forecasting: windows, baselines, neural forecasters, metrics and backtesting.
+
+::
+
+    from axyvora import timeseries as ts
+
+    X, Y = ts.make_windows(series, input_len=96, horizon=24)        # (n, 96), (n, 24) [+ channels]
+    model = ts.DLinear(input_len=96, horizon=24)                     # or ts.NBeats(96, 24)
+    ax.Trainer(model, ax.optim.Adam(model.parameters(), 1e-3), ax.nn.MSELoss()).fit((X, Y), epochs=20)
+    report = ts.backtest(lambda hist: model_forecast(hist), series, input_len=96, horizon=24, n_windows=20)
+    ts.mase(y_true, y_pred, y_train, season=24)
+
+* **Baselines** — :func:`naive_forecast`, :func:`seasonal_naive_forecast`, :class:`HoltWinters`
+  (additive trend + seasonality, smoothing constants fitted by minimising one-step squared error).
+  Always compare against them: on many series they are hard to beat.
+* **DLinear** (Zeng et al. 2023): moving-average decomposition into trend and remainder, one
+  linear map each from the input window to the horizon.
+* **N-BEATS** (Oreshkin et al. 2020, generic architecture): stacks of fully connected blocks, each
+  emitting a backcast (subtracted from its input) and a forecast (summed).
+* **Metrics** — MAE, RMSE, MAPE, sMAPE and MASE (scaled by the in-sample seasonal-naive error).
+* **Backtesting** — rolling-origin evaluation: forecast from many cut-off points, never using data
+  after the cut-off.
+
+Models take ``(batch, input_len)`` or ``(batch, input_len, channels)`` inputs (channels modelled
+independently, "channel-independent" as in DLinear/PatchTST).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+
+import numpy as np
+
+from . import ops as _ops
+from ._tensor import Tensor
+from .nn import functional as F
+from .nn.modules.layers import Linear
+from .nn.modules.module import Module, ModuleList
+
+__all__ = ["make_windows", "naive_forecast", "seasonal_naive_forecast", "HoltWinters", "DLinear", "NBeats",
+           "mae", "rmse", "mape", "smape", "mase", "backtest", "BacktestReport"]
+
+
+def make_windows(series: Any, input_len: int, horizon: int, stride: int = 1) -> tuple[np.ndarray, np.ndarray]:
+    """Sliding ``(inputs, targets)`` pairs from a ``(T,)`` or ``(T, C)`` series."""
+    s = np.asarray(series, dtype=np.float32)
+    n = (len(s) - input_len - horizon) // stride + 1
+    if n <= 0:
+        raise ValueError(f"series of length {len(s)} is too short for input_len={input_len} + horizon={horizon}")
+    starts = np.arange(n) * stride
+    idx_in = starts[:, None] + np.arange(input_len)[None]
+    idx_out = starts[:, None] + input_len + np.arange(horizon)[None]
+    return s[idx_in], s[idx_out]
+
+
+# --------------------------------------------------------------------------- #
+# baselines
+# --------------------------------------------------------------------------- #
+def naive_forecast(history: np.ndarray, horizon: int) -> np.ndarray:
+    h = np.asarray(history)
+    return np.repeat(h[..., -1:], horizon, axis=-1)
+
+
+def seasonal_naive_forecast(history: np.ndarray, horizon: int, season: int) -> np.ndarray:
+    h = np.asarray(history)
+    last = h[..., -season:]
+    reps = -(-horizon // season)
+    return np.concatenate([last] * reps, axis=-1)[..., :horizon]
+
+
+class HoltWinters:
+    """Additive Holt-Winters (level + trend + season), constants fitted by grid search on one-step error."""
+
+    def __init__(self, season: Optional[int] = None, grid: int = 6) -> None:
+        self.season, self.grid = season, grid
+        self.params: Optional[tuple[float, float, float]] = None
+
+    def _run(self, y: np.ndarray, a: float, b: float, g: float) -> tuple[float, float, np.ndarray, float]:
+        m = self.season or 0
+        level, trend = y[0], (y[1] - y[0]) if len(y) > 1 else 0.0
+        season = (y[:m] - y[:m].mean()) if m else np.zeros(0)
+        sse = 0.0
+        season = season.copy()
+        for t in range(1, len(y)):
+            s = season[t % m] if m else 0.0
+            pred = level + trend + s
+            sse += (y[t] - pred) ** 2
+            new_level = a * (y[t] - s) + (1 - a) * (level + trend)
+            trend = b * (new_level - level) + (1 - b) * trend
+            if m:
+                season[t % m] = g * (y[t] - new_level) + (1 - g) * s
+            level = new_level
+        return level, trend, season, sse
+
+    def fit(self, y: Any) -> "HoltWinters":
+        y = np.asarray(y, dtype=np.float64)
+        vals = np.linspace(0.05, 0.95, self.grid)
+        best = None
+        for a in vals:
+            for b in vals[: max(2, self.grid // 2)]:
+                for g in (vals if self.season else [0.0]):
+                    sse = self._run(y, a, b, g)[3]
+                    if best is None or sse < best[0]:
+                        best = (sse, a, b, g)
+        self.params = best[1:]
+        self._state = self._run(y, *self.params)
+        self._n = len(y)
+        return self
+
+    def forecast(self, horizon: int) -> np.ndarray:
+        if self.params is None:
+            raise RuntimeError("call fit() first")
+        level, trend, season, _ = self._state
+        m = self.season or 0
+        steps = np.arange(1, horizon + 1)
+        s = season[(self._n - 1 + steps) % m] if m else 0.0
+        return level + steps * trend + s
+
+
+# --------------------------------------------------------------------------- #
+# neural forecasters
+# --------------------------------------------------------------------------- #
+def _to_bc(x: Tensor) -> tuple[Tensor, Optional[int]]:
+    """(B, L) or (B, L, C) -> (B*C, L) and the channel count."""
+    if x.ndim == 2:
+        return x, None
+    b, length, c = x.shape
+    return x.permute(0, 2, 1).reshape((b * c, length)), c
+
+
+def _from_bc(y: Tensor, c: Optional[int]) -> Tensor:
+    if c is None:
+        return y
+    bc, h = y.shape
+    return y.reshape((bc // c, c, h)).permute(0, 2, 1)
+
+
+class DLinear(Module):
+    def __init__(self, input_len: int, horizon: int, kernel_size: int = 25) -> None:
+        super().__init__()
+        if kernel_size % 2 == 0:
+            raise ValueError("kernel_size must be odd")
+        self.input_len, self.horizon, self.kernel_size = input_len, horizon, kernel_size
+        self.trend = Linear(input_len, horizon)
+        self.seasonal = Linear(input_len, horizon)
+
+    def decompose(self, x: Tensor) -> tuple[Tensor, Tensor]:
+        """Moving-average trend (edges padded by repetition) and the remainder."""
+        k = self.kernel_size // 2
+        padded = _ops.concatenate([x[:, :1].repeat(k, axis=1), x, x[:, -1:].repeat(k, axis=1)], axis=1)
+        csum = _ops.cumsum(padded, axis=1)
+        csum = _ops.concatenate([_ops.zeros((x.shape[0], 1), dtype=x.dtype), csum], axis=1)
+        trend = (csum[:, self.kernel_size:] - csum[:, :-self.kernel_size]) / self.kernel_size
+        return trend, x - trend
+
+    def forward(self, x: Tensor) -> Tensor:
+        xb, c = _to_bc(x)
+        trend, seasonal = self.decompose(xb)
+        return _from_bc(self.trend(trend) + self.seasonal(seasonal), c)
+
+
+class _NBeatsBlock(Module):
+    def __init__(self, input_len: int, horizon: int, width: int, layers: int) -> None:
+        super().__init__()
+        dims = [input_len] + [width] * layers
+        self.fc = ModuleList([Linear(a, b) for a, b in zip(dims[:-1], dims[1:])])
+        self.backcast = Linear(width, input_len)
+        self.forecast = Linear(width, horizon)
+
+    def forward(self, x: Tensor) -> tuple[Tensor, Tensor]:
+        h = x
+        for lin in self.fc:
+            h = F.relu(lin(h))
+        return self.backcast(h), self.forecast(h)
+
+
+class NBeats(Module):
+    def __init__(self, input_len: int, horizon: int, n_blocks: int = 3, width: int = 256, layers: int = 4,
+                 normalize: bool = True) -> None:
+        super().__init__()
+        self.blocks = ModuleList([_NBeatsBlock(input_len, horizon, width, layers) for _ in range(n_blocks)])
+        self.normalize = normalize
+
+    def forward(self, x: Tensor) -> Tensor:
+        xb, c = _to_bc(x)
+        if self.normalize:  # per-window level/scale, restored on the output
+            mu = xb.mean(axis=1, keepdims=True)
+            sd = ((xb - mu) ** 2).mean(axis=1, keepdims=True).sqrt() + 1e-5
+            xb = (xb - mu) / sd
+        residual, forecast = xb, None
+        for block in self.blocks:
+            back, fore = block(residual)
+            residual = residual - back
+            forecast = fore if forecast is None else forecast + fore
+        if self.normalize:
+            forecast = forecast * sd + mu
+        return _from_bc(forecast, c)
+
+
+# --------------------------------------------------------------------------- #
+# metrics
+# --------------------------------------------------------------------------- #
+def _np(a: Any) -> np.ndarray:
+    return np.asarray(a.numpy() if isinstance(a, Tensor) else a, dtype=np.float64)
+
+
+def mae(y: Any, p: Any) -> float:
+    return float(np.mean(np.abs(_np(y) - _np(p))))
+
+
+def rmse(y: Any, p: Any) -> float:
+    return float(np.sqrt(np.mean((_np(y) - _np(p)) ** 2)))
+
+
+def mape(y: Any, p: Any, eps: float = 1e-8) -> float:
+    y, p = _np(y), _np(p)
+    return float(np.mean(np.abs((y - p) / np.maximum(np.abs(y), eps))) * 100)
+
+
+def smape(y: Any, p: Any) -> float:
+    y, p = _np(y), _np(p)
+    denom = np.abs(y) + np.abs(p)
+    return float(np.mean(np.where(denom == 0, 0.0, 2 * np.abs(y - p) / np.where(denom == 0, 1, denom))) * 100)
+
+
+def mase(y: Any, p: Any, y_train: Any, season: int = 1) -> float:
+    """MAE scaled by the in-sample MAE of the seasonal naive forecast (< 1 beats it)."""
+    tr = _np(y_train)
+    scale = np.mean(np.abs(tr[season:] - tr[:-season]))
+    return mae(y, p) / max(scale, 1e-12)
+
+
+# --------------------------------------------------------------------------- #
+# backtesting
+# --------------------------------------------------------------------------- #
+@dataclass
+class BacktestReport:
+    metrics: dict
+    per_window: list = field(default_factory=list)
+
+    def __repr__(self) -> str:
+        return "BacktestReport(" + ", ".join(f"{k}={v:.4g}" for k, v in self.metrics.items()) + ")"
+
+
+def backtest(forecast_fn: Callable[[np.ndarray], np.ndarray], series: Any, input_len: int, horizon: int,
+             n_windows: int = 10, season: int = 1, step: Optional[int] = None) -> BacktestReport:
+    """Rolling-origin evaluation of ``forecast_fn(history) -> (horizon,)`` on the end of ``series``.
+
+    The last ``n_windows`` cut-offs, ``step`` apart (default ``horizon``), are evaluated; each
+    forecast sees only data before its cut-off (``history`` is everything before it).
+    """
+    s = np.asarray(series, dtype=np.float64)
+    step = step or horizon
+    first = len(s) - horizon - (n_windows - 1) * step
+    if first < input_len + season:
+        raise ValueError("series too short for this many backtest windows")
+    rows, ys, ps = [], [], []
+    for k in range(n_windows):
+        cut = first + k * step
+        hist, truth = s[:cut], s[cut:cut + horizon]
+        pred = np.asarray(forecast_fn(hist), dtype=np.float64).reshape(truth.shape)
+        rows.append({"cutoff": cut, "mae": mae(truth, pred), "mase": mase(truth, pred, hist, season)})
+        ys.append(truth)
+        ps.append(pred)
+    y, p = np.stack(ys), np.stack(ps)
+    metrics = {"mae": mae(y, p), "rmse": rmse(y, p), "smape": smape(y, p),
+               "mase": float(np.mean([r["mase"] for r in rows]))}
+    return BacktestReport(metrics, rows)
+

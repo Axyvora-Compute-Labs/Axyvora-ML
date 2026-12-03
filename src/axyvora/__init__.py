@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 # core ---------------------------------------------------------------------- #
 # subpackages ----------------------------------------------------------------- #
 from . import (
+    _facets,
     autograd,
     backend,
     deploy,
@@ -66,9 +67,8 @@ from .ops import *  # noqa: F401,F403  (functional tensor API: ax.exp, ax.matmul
 from .random import manual_seed, seed_everything
 from .serialization import load, load_safetensors, save, save_safetensors
 
-_LAZY_SUBPACKAGES = ("nn", "optim", "data", "train", "ml", "metrics", "quantization", "utils", "serving", "onnx",
-                     "llm", "finetune", "amp", "compiler", "gpu", "tracking", "distributions", "ode", "explain",
-                     "privacy", "distributed", "recommender", "viewer", "tune")
+#: subpackages imported on first use; the facet manifest (``_facets.py``) is the source of truth
+_LAZY_SUBPACKAGES = _facets.lazy_names()
 _TRAIN_NAMES = ("Trainer", "Callback", "EarlyStopping", "ModelCheckpoint", "CSVLogger", "History", "LambdaCallback",
                 "TerminateOnNaN", "TrainingCheckpoint", "WeightAveraging")
 
@@ -94,27 +94,47 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         amp,
         compiler,
         data,
+        distill,
         distributed,
         distributions,
+        energy,
         explain,
+        federated,
         finetune,
+        gnn,
         gpu,
+        hardware,
+        library,
         llm,
+        memory,
         metrics,
         ml,
+        multimodal,
+        nas,
         nn,
         ode,
+        online,
         onnx,
         optim,
+        plugins,
         privacy,
+        prune,
         quantization,
+        rag,
         recommender,
+        rl,
+        scaffold,
         serving,
+        sparse,
+        synthetic,
+        timeseries,
         tracking,
         train,
         tune,
         utils,
+        vectordb,
         viewer,
+        watermark,
     )
     from .compiler import compile  # noqa: A004
     from .nn import (
@@ -226,10 +246,8 @@ try:  # the runtime-only wheel (tools/build_runtime.py) ships an `_flavor` modul
 except ImportError:
     FLAVOR = "full"
 
-#: training / research subpackages left out of the runtime-only package
-RUNTIME_EXCLUDED = ("nn", "optim", "data", "train", "ml", "metrics", "quantization", "utils", "llm", "finetune",
-                    "amp", "tracking", "distributions", "ode", "explain", "privacy", "distributed", "recommender",
-                    "onnx.importer", "tune")
+#: training / research modules left out of the runtime-only package (from the facet manifest)
+RUNTIME_EXCLUDED = _facets.runtime_excluded()
 
 
 class _RuntimeOnlyFinder:

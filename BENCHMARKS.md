@@ -165,6 +165,79 @@ are de-quantised once at load and the speed is that of fp32. Accuracy: the int8 
 full package too). Import time is therefore not a reason to prefer the runtime wheel; it depends mostly on
 whether the optional SciPy is installed (~100 ms without, ~300 ms with, on this machine).
 
+## Run 4 — advanced capabilities, Apple M2 (8 GB), NumPy 2.5, Accelerate BLAS — 2026-12-03
+
+Every number below was measured on this machine by the named test, example or script. Nothing is
+estimated or copied from other sources. The PyTorch figures use PyTorch 2.15 CPU on the same machine.
+
+### Core
+
+| What | Result | Source |
+|---|---|---|
+| Gradient checkpointing, 8-layer LLaMA-style LM, 4×256 tokens | peak memory 174 → 45 MiB (3.9×), +15 % time, bit-identical gradients | `tests/test_core_advanced.py`, script in docs/advanced.md |
+| `amp.autocast(float16)` vs `torch.autocast(cpu, float16)` | outputs agree to 4.9e-4 (fp16 rounding); same op policy | `tests/test_core_advanced.py` |
+| Sparse × dense matmul, forward + backward, 64 columns | 200k nnz: 38 ms vs PyTorch CSR 35 ms; 1M nnz: 248 ms vs 133 ms (PyTorch computes no gradient w.r.t. the sparse values; Axyvora does) | measured with SciPy installed; NumPy-only path is ~6× slower |
+| `jit` with data-dependent control flow | one trace per branch, then replayed; eager fallback after `max_specializations` | `tests/test_core_advanced.py` |
+
+### LLM serving (`benchmarks/llm_serving.py`)
+
+| What | Result |
+|---|---|
+| 32 requests, 1,674 output tokens with lengths 8–95, 4-layer 256-wide model | sequential `generate` 619 tok/s; static batches of 8: 1,483 tok/s; `LLMEngine` with 8 sequences: 2,006 tok/s; with 32 sequences: 2,680 tok/s |
+| Prefix caching, 512-token shared system prompt | time to first token 235 → 16 ms |
+| Speculative decoding: 75.6M-parameter target, 0.05M-parameter draft, both trained, k = 2–6 | 0.70–0.82× (slower); output identical; acceptance 0.25–0.49 |
+
+Speculative decoding is slower here because the CPU backend has no cheap verification. On Apple
+Accelerate a 5-row matmul costs 5.6× a 1-row matmul (242 µs vs 43 µs at 768×2048), so verifying
+k + 1 tokens costs nearly as much as decoding them. The algorithm is exact (tested); the speed-up
+needs hardware where batched verification is nearly free (GPUs), which was not measured.
+
+### Systems
+
+| What | Result |
+|---|---|
+| Tensor parallelism, LLaMA-style LM on 2 and 4 processes | logits within 1.8e-7, gradient shards within 7e-9, generation identical to one process |
+| Compiler autotune, 4-layer transformer encoder (8×512×256) | 9 candidates in 48 s; best 1.04× the default. The attention block size matters (smallest block 2.3× slower), and the default is already near-optimal here |
+| Caching allocator vs `np.empty` (38 MB image batches, or rotating 4–76 MB buffers) | no measurable difference on macOS (its allocator already caches large blocks); not measured on Linux or GPU |
+| `hardware.plan_batch_size`, MLP 256-512-10, 2 ms budget | batch 256 (1.27 ms, 202k items/s) |
+
+### Model optimisation (`examples/30_model_compression.py`)
+
+| What | Result |
+|---|---|
+| Distillation, 32-unit student, 600 labels | test accuracy 0.79 from scratch → 0.80 with KD → 0.86 with KD on 2,000 unlabelled inputs (teacher 0.91) |
+| Structured channel pruning, digits CNN, 50 % of channels | 151k → 38k parameters, 19.0 → 10.3 ms per 256 images, accuracy 0.987 → 0.988 after 2 epochs of fine-tuning |
+| One-shot NAS supernet, 8 epochs | sub-networks extracted exactly; inherited-weight accuracy 0.73 vs 0.81 when the same architecture is trained alone (inherited weights rank architectures; fine-tune the winner) |
+
+### Learning paradigms
+
+| What | Result |
+|---|---|
+| GCN on a planted-partition graph (30 labels) | 0.99 vs MLP 0.45 (GAT 0.90, GraphSAGE 0.81) |
+| Forecasting, 25-window backtest (MASE) | N-BEATS 0.48, DLinear 0.76, seasonal naive 0.98, Holt-Winters 1.24, naive 2.12 |
+| PPO, cart-pole, 60k steps | evaluation return 435/500 in 4.3 s (random policy 19) |
+| DQN, cart-pole, 25k steps | evaluation return 115 in 21 s (learning, not solved) |
+| FedAvg over 10 clients, 60 rounds | IID 0.894, non-IID (2 classes per client) 0.61–0.66, centralised 0.911; FedProx (μ = 0.1) gave no gain |
+| Robust aggregation, 2 of 10 malicious clients | FedAvg 0.14; median 0.32; trimmed mean 0.32 (10 rounds) |
+| Online learning, label rule flips, 1,000-sample replay | accuracy in the 500 samples after the drift: 0.26 → 0.89 with ADWIN clearing stale replay |
+
+### AI applications
+
+| What | Result |
+|---|---|
+| Vector search, 20k × 64 clustered vectors, recall@10 | flat 0.33 ms per query (batched); IVF nprobe = 4: 0.08 ms, recall 1.000; HNSW ef = 64: 3.3 ms, recall 0.995, 52 s to build (pure Python, slower than exact search at this size) |
+| RAG retrieval, 110 heading queries over `docs/`, recall@5 | BM25 0.95, hashed dense 0.87, hybrid with RRF 0.96 |
+| CLIP-style model on digits and captions | zero-shot accuracy 0.67 after 12 epochs (chance 0.10) |
+| Gaussian-copula synthesiser, mixed table | mean KS 0.017; correlation gap 0.04; no copied rows. Train-on-synthetic accuracy falls to 0.68 on an XOR-type label, because a copula models pairwise dependence, not interactions |
+
+### Governance
+
+| What | Result |
+|---|---|
+| Text watermark (γ = 0.25, δ = 2), 200 tokens | z = 13–14 when watermarked, about 1.5 without, and below 0 with the wrong key |
+| Weight watermark, 32 bits in a 256→64 layer | bit error 0.50 → 0.00 without hurting accuracy (test checks within 0.05) |
+| Energy on macOS | `method: "estimate"` (CPU seconds × 10 W). Linux RAPL and NVML were not available on this machine, so energy was not measured |
+
 ## Reference numbers in the README
 
 The table in the [README](README.md#performance) was measured by the original authors on a 4-vCPU x86-64

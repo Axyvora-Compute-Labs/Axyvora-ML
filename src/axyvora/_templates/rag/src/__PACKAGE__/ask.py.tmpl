@@ -1,0 +1,31 @@
+"""Ask the knowledge base from the command line.
+
+    python -m __PACKAGE__.ask "How do I roll back a deployment?"
+    python -m __PACKAGE__.ask --docs path/to/your/docs --show-prompt "..."
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from typing import Optional, Sequence
+
+from .search import KnowledgeBase
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Answer questions from a folder of documents, with citations.")
+    parser.add_argument("question")
+    parser.add_argument("--docs", default="knowledge", help="folder of .md / .txt files (default: knowledge)")
+    parser.add_argument("-k", type=int, default=3, help="number of sources to retrieve")
+    parser.add_argument("--show-prompt", action="store_true", help="also print the prompt an LLM would receive")
+    args = parser.parse_args(argv)
+    result = KnowledgeBase.from_directory(args.docs).ask(args.question, k=args.k)
+    if not args.show_prompt:
+        result.pop("prompt")
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

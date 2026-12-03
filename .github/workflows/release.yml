@@ -1,41 +1,240 @@
 name: Release
 
+# The only way packages reach PyPI (RELEASING.md walks through it):
+#
+#   git tag vX.Y.Z && git push origin vX.Y.Z
+#       full CI -> build -> verify the exact files on 3 OSes -> PyPI -> GitHub release
+#
+#   Actions -> Release -> Run workflow (any branch): a dry run
+#       full CI -> build X.Y.Z.devN -> verify -> TestPyPI -> install it back from TestPyPI
+#
+# Publishing uses PyPI trusted publishing (OpenID Connect): no API token is stored anywhere.
+# axyvora-runtime is published as well when the repository variable PUBLISH_RUNTIME is "true".
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Check the tag matches the package version
-        run: |
-          VERSION=$(python -c "import re;print(re.search(r'__version__ = \"(.+)\"', open('src/axyvora/_version.py').read()).group(1))")
-          test "v$VERSION" = "${GITHUB_REF_NAME}" || (echo "tag ${GITHUB_REF_NAME} != version $VERSION" && exit 1)
-      - run: pip install build twine
-      - run: python -m build
-      - run: twine check --strict dist/*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: dist/
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
-  publish:
-    needs: build
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: build distributions
+    needs: ci
     runs-on: ubuntu-latest
-    environment: pypi
+    timeout-minutes: 15
     permissions:
-      id-token: write   # PyPI trusted publishing (no API token stored in GitHub)
+      contents: read
+      id-token: write      # build provenance attestations (public repositories)
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          name: dist
-          path: dist/
+          python-version: "3.13"
+      - name: Decide the version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            # the tag must equal the version, and CHANGELOG.md / CITATION.cff must describe it
+            python tools/release.py check --tag "${GITHUB_REF_NAME}"
+          else
+            # dry run: a unique X.Y.Z.devN, so TestPyPI accepts every run
+            python tools/release.py dev-version "${GITHUB_RUN_NUMBER}"
+            python tools/release.py check
+          fi
+          version="$(python tools/release.py version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if [[ "${version}" =~ (a|b|rc|dev)[0-9]+$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "### Releasing axyvora-ml ${version}" >> "$GITHUB_STEP_SUMMARY"
+      - run: pip install build twine
+      - name: Build axyvora-ml and axyvora-runtime
+        run: |
+          python -m build
+          python tools/build_runtime.py --sdist --outdir dist
+      - run: twine check --strict dist/*
+      - run: python tools/check_dist.py dist
+      - name: Release notes from CHANGELOG.md
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            python tools/release.py notes > release-notes.md
+          else
+            echo "Dry run of $(python tools/release.py version) (not a release)." > release-notes.md
+          fi
+      - name: Attest build provenance
+        if: github.ref_type == 'tag' && !github.event.repository.private
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-axyvora-ml
+          path: dist/axyvora_ml-*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-axyvora-runtime
+          path: dist/axyvora_runtime-*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  verify:
+    name: verify the files (${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7  # only for the local smoke-test action
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-axyvora-ml
+          path: dist
+      - uses: ./.github/actions/smoke-test
+        with:
+          dist: dist
+
+  publish-testpypi:
+    name: publish to TestPyPI (dry run)
+    if: github.event_name == 'workflow_dispatch'
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/axyvora-ml/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-axyvora-ml
+          path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+          attestations: ${{ !github.event.repository.private }}
+      - if: vars.PUBLISH_RUNTIME == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-axyvora-runtime
+          path: dist-runtime
+      - if: vars.PUBLISH_RUNTIME == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist-runtime/
+          skip-existing: true
+          attestations: ${{ !github.event.repository.private }}
+
+  check-testpypi:
+    name: install back from TestPyPI
+    if: github.event_name == 'workflow_dispatch'
+    needs: [build, publish-testpypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: pip install axyvora-ml==${{ needs.build.outputs.version }} from TestPyPI
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # TestPyPI's index can take a minute to show a new upload; NumPy comes from PyPI
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ \
+                 "axyvora-ml==${VERSION}"; then
+              break
+            fi
+            echo "not visible yet (attempt ${attempt}/10), retrying in 30 s"
+            sleep 30
+          done
+          test "$(python -m axyvora --version)" = "${VERSION}"
+          axyvora info
+          echo "Installed axyvora-ml ${VERSION} from TestPyPI" >> "$GITHUB_STEP_SUMMARY"
+
+  publish-pypi:
+    name: publish to PyPI
+    if: github.ref_type == 'tag'
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/axyvora-ml/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-axyvora-ml
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          attestations: ${{ !github.event.repository.private }}
+      - if: vars.PUBLISH_RUNTIME == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-axyvora-runtime
+          path: dist-runtime
+      - if: vars.PUBLISH_RUNTIME == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-runtime/
+          attestations: ${{ !github.event.repository.private }}
+
+  github-release:
+    name: GitHub release
+    if: github.ref_type == 'tag'
+    needs: [build, publish-pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # create the release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+      - name: Create the release with the distributions attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "${PRERELEASE}" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "${GITHUB_REF_NAME}" dist/* --verify-tag --title "Axyvora ML ${VERSION}" \
+            --notes-file release-notes.md "${flags[@]}"

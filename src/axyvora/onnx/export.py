@@ -73,6 +73,7 @@ class _Builder:
         self._sym_cache: dict[Any, str] = {}
         self.reserved: set[str] = set()
         self.scope = ""  # module path of the Axyvora node being lowered (used in ONNX node names)
+        self.domains: dict[str, int] = {}  # custom operator domains used -> opset version
 
     def fresh(self, hint: str = "t") -> str:
         while True:
@@ -81,11 +82,16 @@ class _Builder:
             if name not in self.reserved:
                 return name
 
-    def node(self, op: str, inputs: Sequence[str], n_out: int = 1, **attrs: Any) -> Any:
+    def node(self, op: str, inputs: Sequence[str], n_out: int = 1, domain: Optional[str] = None,
+             domain_version: int = 1, **attrs: Any) -> Any:
+        """Emit one node. ``domain`` puts it in a custom operator domain (declared in ``opset_import``)."""
         outs = [self.fresh(op.lower()) for _ in range(n_out)]
         name = f"/{self.scope.replace('.', '/')}/{op}_{len(self.nodes)}" if self.scope else f"{op}_{len(self.nodes)}"
         node = {"op_type": op, "input": list(inputs), "output": outs, "name": name,
                 "attribute": [_attr(k, v) for k, v in attrs.items() if v is not None]}
+        if domain:
+            node["domain"] = domain
+            self.domains[domain] = max(self.domains.get(domain, 1), int(domain_version))
         self.nodes.append(node)
         return outs[0] if n_out == 1 else outs
 
@@ -1183,7 +1189,8 @@ def to_model_proto(prog: Any, *, doc_string: str = "", opset: int = OPSET, value
             for k, v in (prog.metadata or {}).items()]
     return {
         "ir_version": IR_VERSION,
-        "opset_import": [{"domain": "", "version": opset}],
+        "opset_import": [{"domain": "", "version": opset}]
+        + [{"domain": d, "version": v} for d, v in sorted(b.domains.items())],
         "producer_name": "axyvora-ml",
         "producer_version": __version__,
         "doc_string": doc_string or None,

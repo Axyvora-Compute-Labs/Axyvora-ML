@@ -1,0 +1,36 @@
+"""Run the exported model without the training code (only NumPy and Axyvora's runtime are needed).
+
+    python -m __PACKAGE__.predict artifacts/model.axm 0.1 -0.4
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from typing import Optional, Sequence
+
+import axyvora as ax
+import numpy as np
+
+
+def predict(model_path: str, features) -> np.ndarray:
+    """Class probabilities, one row per example."""
+    session = ax.load_model(model_path)
+    n_features = session.inputs[0].shape[-1]
+    logits = session.run(np.asarray(features, dtype=np.float32).reshape(-1, n_features))
+    z = np.exp(logits - logits.max(axis=1, keepdims=True))
+    return z / z.sum(axis=1, keepdims=True)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Predict with an exported __TITLE__ model.")
+    parser.add_argument("model", help="path to model.axm")
+    parser.add_argument("features", type=float, nargs="+", help="feature values of one example")
+    args = parser.parse_args(argv)
+    probs = predict(args.model, [args.features])[0]
+    print(json.dumps({"class": int(probs.argmax()), "probabilities": [round(float(p), 4) for p in probs]}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

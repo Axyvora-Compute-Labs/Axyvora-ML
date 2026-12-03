@@ -1,44 +1,53 @@
 # Roadmap
 
-Axyvora ML 0.1 is a complete CPU framework. Planned work, roughly in priority order — issues and pull
-requests are welcome for any of these. The detailed engineering plan, including the codebase audit, lives in
+What is planned next, grouped by theme. Issues and pull requests are welcome for any of these. The
+engineering record (audits, milestones, what was measured, and why) lives in
 [ROADMAP.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/ROADMAP.md).
+
+```mermaid
+flowchart LR
+    now["Now<br/>first PyPI release (0.2.0),<br/>public repository, docs site"] --> next["Next<br/>speed: compiled kernels,<br/>GPU suite in CI"]
+    next --> later["Later<br/>scale: NCCL, expert parallelism,<br/>more interop"]
+```
+
+## Release and project
+
+* The first PyPI release of `axyvora-ml` and `axyvora-runtime` ([release guide](https://github.com/vishwas1234567/Axyvora-ML/blob/main/RELEASING.md)).
+* Publish this documentation site on GitHub Pages.
 
 ## Performance
 
-* Fused CPU kernels for attention, layer norm and GELU (optional compiled extension, keeping the pure-NumPy
-  path as the reference implementation).
-* Batched `vmap` rules so mapped functions run as single vectorised ops instead of a Python loop.
-* Graph-level fusion in the `jit` executor (element-wise chains, BatchNorm folding into convolutions).
-* Optional `numexpr` / multi-threaded element-wise execution.
+* Compiled CPU kernels for attention, layer norm and GELU as an optional extension, keeping the
+  pure-NumPy path as the reference implementation.
+* A native int8 GEMM: int8 arithmetic is exact and fast in ONNX Runtime, but runs on float32 BLAS
+  inside the NumPy runtime.
+* A custom paged-attention kernel for `LLMEngine`, and batched speculative decoding.
 
 ## Hardware
 
-* CI-tested CuPy (CUDA) backend, then mixed precision (float16 / bfloat16) with loss scaling.
-* Device-aware DataLoader pinning / prefetching.
+* Run the GPU suite (`gpu.yml`) on an NVIDIA machine regularly; Triton kernels and NVML energy
+  counters are implemented but have not run on GPU hardware yet.
+* NCCL collectives for multi-GPU tensor parallelism (GPU ranks use host TCP today).
 
 ## Interoperability
 
-* ✅ ONNX export and import — see [ONNX interoperability](onnx.md).
 * ONNX import of `Resize`, RNN operators and control flow (`If`, `Loop`).
-* Hugging Face Hub helpers for pushing / pulling safetensors weights.
+* Hugging Face Hub helpers for pushing and pulling safetensors weights.
+* FAISS, Chroma and Qdrant adapters for `ax.vectordb`.
 
-## Training at scale
+## Algorithms
 
-* Distributed data-parallel training (multi-process, all-reduce over shared memory / sockets).
-* Mixed-precision training and gradient scaling.
-* KV-cache for fast autoregressive transformer generation.
-* ✅ Mixture-of-Experts layers, hyperparameter search (TPE + ASHA), EMA / SWA, exact resume — see
-  [Research tools](research.md).
-* Expert parallelism across processes; parallel `tune` trials.
+* Expert parallelism across processes.
+* Continuous-action reinforcement learning; one-shot NAS beyond MLPs.
+* Differentially private synthetic data; dropout recovery for secure aggregation.
+* Differentiable `svd`, `qr` and `eigh` (today they are eager and return constants).
 
-## Library
+## Done recently
 
-* More layers: Conv3d, deformable/separable conv helpers, `nn.utils.weight_norm`, `spectral_norm`.
-* Probability distributions (`ax.distributions`) for VAEs and RL.
-* More datasets (CIFAR-10, IMDB) with checksum-verified downloaders.
-
-## Serving
-
-* gRPC endpoint, request authentication hooks, model hot-reload and versioning.
-* Adaptive batching (batch window based on observed load).
+* ✅ Developer platform: the facet manifest, entry-point plugins, `axyvora init` project templates,
+  and a release pipeline with trusted publishing ([CI/CD](ci-cd.md), [Extending](extending.md)).
+* ✅ Thirty advanced capabilities: [Advanced capabilities](advanced.md).
+* ✅ Mixture-of-Experts, hyperparameter search, EMA / SWA, exact resume: [Research tools](research.md).
+* ✅ ONNX export and import: [ONNX interoperability](onnx.md).
+* ✅ Distributed data-parallel training, KV cache, mixed precision, distributions, gRPC serving with
+  authentication, versioning and hot reload.

@@ -1,0 +1,69 @@
+"""The language model, its tokenizer and the training loop.
+
+The tokenizer works on UTF-8 bytes (a vocabulary of 256), so it needs no training and handles any
+text. For real work, load a pretrained model instead: ``axyvora.llm.from_pretrained(path)`` reads
+Hugging Face LLaMA, Mistral, Qwen2 and GPT-2 checkpoints, and ``axyvora.llm.ByteLevelBPETokenizer``
+their tokenizers.
+"""
+
+from __future__ import annotations
+
+from typing import Iterable, Optional
+
+import axyvora as ax
+import axyvora.nn.functional as F
+import numpy as np
+from axyvora import llm
+
+VOCAB_SIZE = 256
+
+#: placeholder corpora: what the base model learns, and the style the LoRA adapter teaches it
+BASE_TEXT = "Axyvora trains small models on a laptop. Small models learn quickly from clean data. " * 8
+STYLE_TEXT = "Axyvora trains small models, one byte at a time. " * 12
+
+
+def encode(text: str) -> list:
+    return list(text.encode("utf-8"))
+
+
+def decode(ids: Iterable[int]) -> str:
+    return bytes(int(i) for i in ids).decode("utf-8", errors="replace")
+
+
+def build_model(hidden: int = 64, layers: int = 2, seed: int = 0) -> llm.CausalLM:
+    """A LLaMA-style decoder (RMSNorm, rotary positions, SwiGLU, grouped-query attention)."""
+    ax.manual_seed(seed)
+    config = llm.LLMConfig(arch="llama", vocab_size=VOCAB_SIZE, hidden_size=hidden, num_layers=layers, num_heads=4,
+                           num_kv_heads=2, intermediate_size=2 * hidden, max_position_embeddings=256)
+    return llm.CausalLM(config)
+
+
+def batches(text: str, rng: np.random.Generator, seq_len: int = 48, batch: int = 16) -> np.ndarray:
+    """``batch`` random windows of ``seq_len + 1`` tokens (inputs and next-token targets)."""
+    data = np.array(encode(text), dtype=np.int64)
+    starts = rng.integers(0, len(data) - seq_len - 1, batch)
+    return np.stack([data[s:s + seq_len + 1] for s in starts])
+
+
+def train(model: llm.CausalLM, text: str, steps: int, lr: float = 3e-3, params: Optional[list] = None,
+          seed: int = 0) -> list:
+    """Next-token training on ``text``; returns the loss of every step."""
+    rng = np.random.default_rng(seed)
+    opt = ax.optim.AdamW(list(params) if params is not None else model.parameters(), lr=lr)
+    model.train()
+    losses = []
+    for _ in range(steps):
+        xb = batches(text, rng)
+        logits = model(xb[:, :-1])
+        loss = F.cross_entropy(logits.reshape(-1, VOCAB_SIZE), ax.tensor(xb[:, 1:].reshape(-1)))
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        losses.append(float(loss.item()))
+    model.eval()
+    return losses
+
+
+def complete(model: llm.CausalLM, prompt: str, max_new_tokens: int = 24) -> str:
+    """Greedy continuation of ``prompt`` (prompt included)."""
+    return decode(llm.generate(model.eval(), encode(prompt), max_new_tokens=max_new_tokens, eos_token_id=None))

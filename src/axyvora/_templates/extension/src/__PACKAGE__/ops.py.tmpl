@@ -1,0 +1,54 @@
+"""Custom operators.
+
+``bias_gelu`` fuses a bias add with the tanh approximation of GELU: one primitive instead of eight.
+Like every op defined with ``axyvora.library.custom_op`` it is a real primitive: autograd records it,
+``ax.jit`` and ``ax.export`` keep it as one graph node, the model viewer shows it by name, and ONNX
+export lowers it to standard ONNX operators (``_bias_gelu_onnx`` below), so any ONNX runtime runs it.
+
+Add an op: write the forward in NumPy, its backward with differentiable tensor ops, optionally an
+ONNX lowering, then check everything at once with ``axyvora.library.opcheck`` (see the tests).
+"""
+
+from __future__ import annotations
+
+import math
+
+import axyvora as ax
+import numpy as np
+
+K = math.sqrt(2.0 / math.pi)
+C = 0.044715
+
+
+@ax.library.custom_op("__PACKAGE__::bias_gelu")
+def bias_gelu(x: np.ndarray, b: np.ndarray, *, scale: float = 1.0) -> np.ndarray:
+    """``scale * gelu_tanh(x + b)`` for ``x`` of shape ``(..., d)`` and a bias ``b`` of shape ``(d,)``."""
+    h = x + b
+    return (scale * 0.5 * h * (1.0 + np.tanh(K * (h + C * h ** 3)))).astype(x.dtype)
+
+
+@bias_gelu.register_backward
+def _bias_gelu_backward(ctx, grad):
+    """Gradients for ``x`` and ``b``, written with tensor ops so they are differentiable again."""
+    x, b = ctx.inputs
+    h = x + b
+    t = ax.tanh(K * (h + C * h ** 3))
+    dh = ctx.attrs.get("scale", 1.0) * (0.5 * (1 + t) + 0.5 * h * (1 - t * t) * K * (1 + 3 * C * h * h))
+    gh = grad * dh
+    return gh, gh.reshape((-1, gh.shape[-1])).sum(axis=0)
+
+
+@bias_gelu.register_onnx
+def _bias_gelu_onnx(bld, node):
+    """Lower to standard ONNX (opset 17): Add, Mul and Tanh."""
+    dt = node.out_dtype
+    h = bld.node("Add", node.inputs)
+    h3 = bld.node("Mul", [h, bld.node("Mul", [h, h])])
+    inner = bld.node("Mul", [bld.scalar(K, dt), bld.node("Add", [h, bld.node("Mul", [bld.scalar(C, dt), h3])])])
+    gelu = bld.node("Mul", [bld.node("Mul", [bld.scalar(0.5, dt), h]),
+                            bld.node("Add", [bld.scalar(1.0, dt), bld.node("Tanh", [inner])])])
+    return bld.node("Mul", [gelu, bld.scalar(node.attrs.get("scale", 1.0), dt)])
+
+
+#: every operator this package defines (``register()`` and the CLI report them)
+OPS = [bias_gelu]

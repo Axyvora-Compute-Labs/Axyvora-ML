@@ -40,6 +40,7 @@ import csv
 import itertools
 import logging
 import math
+import threading
 import time
 import traceback
 from typing import Any, Callable, Optional, Sequence, Union
@@ -47,7 +48,7 @@ from typing import Any, Callable, Optional, Sequence, Union
 import numpy as np
 
 __all__ = ["uniform", "loguniform", "randint", "choice", "grid", "run", "Study", "Trial", "TrialPruned", "ASHA",
-           "MedianStopping", "TPESampler", "RandomSampler", "GridSampler"]
+           "MedianStopping", "TPESampler", "RandomSampler", "GridSampler", "EvolutionSampler"]
 
 log = logging.getLogger("axyvora.tune")
 
@@ -182,14 +183,17 @@ class Trial:
         self.error: Optional[str] = None
         self.duration = 0.0
         self.run: Any = None  # tracking run, if a tracker is used
+        self.metrics: dict[str, float] = {}  # every number the objective returned (dict results)
 
     def report(self, value: float, step: int) -> None:
         """Record an intermediate value; raises :class:`TrialPruned` if the scheduler stops the trial."""
         value = float(value)
-        self.intermediate[int(step)] = value
-        if self.run is not None:
-            self.run.log_metric(self._study.metric, value, step=int(step))
-        if not math.isfinite(value) or self.should_prune(step):
+        with self._study._lock:
+            self.intermediate[int(step)] = value
+            if self.run is not None:
+                self.run.log_metric(self._study.metric, value, step=int(step))
+            prune = not math.isfinite(value) or self.should_prune(step)
+        if prune:
             raise TrialPruned(f"trial {self.number} pruned at step {step} (value {value:.6g})")
 
     def should_prune(self, step: int) -> bool:
@@ -362,6 +366,45 @@ class TPESampler:
         return dom.from_internal(float(cands[int(np.argmax(score))]))
 
 
+class EvolutionSampler:
+    """Regularized evolution (Real et al. 2019, "aging evolution"), the strategy behind AmoebaNet.
+
+    After ``population`` random trials, each new trial copies the best of ``sample_size`` random
+    members of the most recent ``population`` completed trials (older ones "age out") and
+    mutates one parameter: a new categorical value, or a Gaussian step (10 % of the range, in
+    log space for log domains) for numbers. Robust for architecture search, where parameters
+    interact strongly.
+    """
+
+    def __init__(self, population: int = 20, sample_size: int = 5, mutation_scale: float = 0.1) -> None:
+        self.population, self.sample_size, self.scale = int(population), int(sample_size), float(mutation_scale)
+
+    def suggest(self, study: "Study", rng: np.random.Generator) -> dict:
+        done = [t for t in study.trials if t.state == "COMPLETE"]
+        if len(done) < self.population:
+            return RandomSampler().suggest(study, rng)
+        alive = done[-self.population:]
+        picks = [alive[int(i)] for i in rng.choice(len(alive), size=min(self.sample_size, len(alive)), replace=False)]
+        parent = (min if study.mode == "min" else max)(picks, key=lambda t: t.value)
+        child = dict(parent.params)
+        mutable = [k for k, d in study.domains.items() if not (isinstance(d, _Cat) and len(d.values) < 2)]
+        if not mutable:
+            return child
+        name = mutable[int(rng.integers(len(mutable)))]
+        dom = study.domains[name]
+        if isinstance(dom, _Cat):
+            others = [v for v in dom.values if v != child[name]]
+            child[name] = others[int(rng.integers(len(others)))]
+        else:
+            lo, hi = dom.bounds
+            u = dom.to_internal(float(child[name])) + rng.normal(0.0, self.scale * (hi - lo))
+            child[name] = dom.from_internal(float(np.clip(u, lo, hi)))
+            if isinstance(dom, _Int) and child[name] == parent.params[name]:  # make integer mutations move
+                step = 1 if rng.random() < 0.5 else -1
+                child[name] = int(np.clip(child[name] + step, dom.ilow, dom.ihigh - 1))
+        return child
+
+
 # --------------------------------------------------------------------------- #
 # study
 # --------------------------------------------------------------------------- #
@@ -373,6 +416,7 @@ class Study:
             raise ValueError("mode must be 'min' or 'max'")
         self.domains, self.mode, self.metric, self.scheduler = domains, mode, metric, scheduler
         self.trials: list[Trial] = []
+        self._lock = threading.RLock()
 
     def _better_or_equal(self, a: float, b: float) -> bool:
         return a <= b if self.mode == "min" else a >= b
@@ -417,8 +461,26 @@ class Study:
 
     def to_rows(self) -> list[dict]:
         return [{"number": t.number, "state": t.state, self.metric: t.value, "steps": len(t.intermediate),
-                 "duration_s": round(t.duration, 4), **{f"param_{k}": v for k, v in t.params.items()}}
+                 "duration_s": round(t.duration, 4), **{f"param_{k}": v for k, v in t.params.items()},
+                 **{f"metric_{k}": v for k, v in t.metrics.items() if k != self.metric}}
                 for t in self.trials]
+
+    def pareto_front(self, objectives: dict[str, str]) -> list[Trial]:
+        """Completed trials not dominated on ``objectives`` (``{metric: "min" | "max"}``), e.g.
+        ``{"accuracy": "max", "latency_ms": "min"}``; metrics come from dict results."""
+        sign = {k: (1.0 if d == "min" else -1.0) for k, d in objectives.items()}
+
+        def vec(t: Trial) -> np.ndarray:
+            vals = {**t.metrics, self.metric: t.value}
+            return np.array([sign[k] * float(vals[k]) for k in objectives])
+
+        done = [t for t in self.completed if all(k in {**t.metrics, self.metric: 0} for k in objectives)]
+        vs = [vec(t) for t in done]
+        front = []
+        for i, t in enumerate(done):
+            if not any(np.all(vs[j] <= vs[i]) and np.any(vs[j] < vs[i]) for j in range(len(done)) if j != i):
+                front.append(t)
+        return front
 
     def to_csv(self, path: str) -> str:
         rows = self.to_rows()
@@ -441,7 +503,7 @@ def _fmt(v: Any) -> str:
 def run(objective: Callable[[Trial], Union[float, dict]], space: dict, num_samples: int = 20, *,
         mode: str = "min", metric: str = "objective", sampler: Union[str, Any] = "tpe", scheduler: Any = None,
         seed: Optional[int] = None, tracker: Any = None, experiment: str = "tune", timeout: Optional[float] = None,
-        verbose: int = 1) -> Study:
+        verbose: int = 1, n_jobs: int = 1) -> Study:
     """Search ``space`` for the parameters that minimise (``mode="min"``) or maximise ``objective``.
 
     Args:
@@ -449,33 +511,48 @@ def run(objective: Callable[[Trial], Union[float, dict]], space: dict, num_sampl
             and call ``trial.report(value, step)`` during training to allow early stopping.
         space: ``{name: tune.uniform / loguniform / randint / choice / grid | list | constant}``.
         num_samples: number of trials (the grid sampler stops when the grid is exhausted).
-        sampler: ``"tpe"``, ``"random"``, ``"grid"`` or a sampler object.
+        sampler: ``"tpe"``, ``"random"``, ``"evolution"``, ``"grid"`` or a sampler object.
         scheduler: :class:`ASHA`, :class:`MedianStopping` or ``None``.
         seed: seeds the sampler and, per trial, ``ax.manual_seed(seed + trial.number)``.
         tracker: an :class:`axyvora.tracking.Tracker`; each trial becomes a run of ``experiment``.
         timeout: stop starting new trials after this many seconds.
+        n_jobs: trials run concurrently in this many threads. NumPy releases the GIL inside
+            BLAS and most array kernels, so CPU-heavy objectives overlap; Python-heavy ones do not.
+            With ``n_jobs > 1`` the sampler is still seeded but ``ax.manual_seed`` is not set per
+            trial (the global generator is shared between threads): seed inside the objective
+            (e.g. ``ax.random.key(trial.seed)``) for reproducible trials. Samplers see completed
+            trials only, so up to ``n_jobs - 1`` suggestions are made without the newest results.
     """
+    n_jobs = max(1, int(n_jobs))
     domains = _domains(space)
     study = Study(domains, mode, metric, scheduler)
     if isinstance(sampler, str):
-        samplers = {"tpe": TPESampler, "random": RandomSampler}
+        samplers = {"tpe": TPESampler, "random": RandomSampler, "evolution": EvolutionSampler}
         if sampler == "grid":
             sampler = GridSampler(domains)
         elif sampler in samplers:
             sampler = samplers[sampler]()
         else:
-            raise ValueError("sampler must be 'tpe', 'random', 'grid' or a sampler object")
+            raise ValueError("sampler must be 'tpe', 'random', 'evolution', 'grid' or a sampler object")
     rng = np.random.default_rng(seed)
     t_start = time.perf_counter()
-    for number in range(int(num_samples)):
-        if timeout is not None and time.perf_counter() - t_start > timeout:
-            break
-        params = sampler.suggest(study, rng)
-        if params is None:  # grid exhausted
-            break
-        trial = Trial(number, params, study, None if seed is None else int(seed) + number)
-        study.trials.append(trial)
-        if trial.seed is not None:
+    counter = itertools.count()
+
+    def next_trial() -> Optional[Trial]:
+        with study._lock:
+            number = next(counter)
+            if number >= int(num_samples) or (timeout is not None and time.perf_counter() - t_start > timeout):
+                return None
+            params = sampler.suggest(study, rng)
+            if params is None:  # grid exhausted
+                return None
+            trial = Trial(number, params, study, None if seed is None else int(seed) + number)
+            study.trials.append(trial)
+            return trial
+
+    def execute(trial: Trial) -> None:
+        number = trial.number
+        if trial.seed is not None and n_jobs == 1:  # the global RNG is shared: only seeded for serial runs
             from .random import manual_seed
 
             manual_seed(trial.seed)
@@ -485,6 +562,7 @@ def run(objective: Callable[[Trial], Union[float, dict]], space: dict, num_sampl
         try:
             result = objective(trial)
             if isinstance(result, dict):
+                trial.metrics = {str(k): float(v) for k, v in result.items() if isinstance(v, (int, float, np.number))}
                 result = result[metric]
             trial.value = float(result)
             trial.state = "COMPLETE" if math.isfinite(trial.value) else "FAILED"
@@ -510,9 +588,25 @@ def run(objective: Callable[[Trial], Union[float, dict]], space: dict, num_sampl
                 trial.run.set_tags(state=trial.state)
                 trial.run.end("FINISHED" if trial.state == "COMPLETE" else trial.state)
         if verbose:
-            v = "" if trial.value is None else f"{metric}={trial.value:.6g}"
-            best = f"  best={study.best_value:.6g}" if study.completed else ""
-            print(f"[tune] trial {number:>3} {trial.state:<8} {v:<24} {_short(trial.params)}{best}")
+            with study._lock:
+                v = "" if trial.value is None else f"{metric}={trial.value:.6g}"
+                best = f"  best={study.best_value:.6g}" if study.completed else ""
+                print(f"[tune] trial {number:>3} {trial.state:<8} {v:<24} {_short(trial.params)}{best}")
+
+    if n_jobs == 1:
+        while (trial := next_trial()) is not None:
+            execute(trial)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def worker() -> None:
+            while (trial := next_trial()) is not None:
+                execute(trial)
+
+        with ThreadPoolExecutor(max_workers=n_jobs) as pool:
+            for f in [pool.submit(worker) for _ in range(n_jobs)]:
+                f.result()
+        study.trials.sort(key=lambda t: t.number)
     if not study.completed:
         first = study.failed[0].error if study.failed else "all trials were pruned"
         raise RuntimeError(f"no trial completed. First failure:\n{first}")

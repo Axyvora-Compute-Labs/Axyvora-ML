@@ -31,3 +31,16 @@ def test_readme_tour_runs(tmp_path, monkeypatch):
     assert float(ns["loss"].item()) < 0.5
     study = ns["study"]
     assert len(study.trials) == 8 and study.best_value < 0.5 and study.pruned  # MoE + TPE + ASHA block
+
+
+def test_capabilities_table_lists_every_facet():
+    """The README's capability map stays complete as facets are added (see src/axyvora/_facets.py)."""
+    from axyvora import _facets
+
+    text = open(README, encoding="utf-8").read()
+    table = text[text.index("## Capabilities"):text.index("## Examples")]
+    listed = set(re.findall(r"`([a-z_]+)`", table))
+    missing = [f.name for f in _facets.FACETS if f.name not in listed]
+    assert not missing, f"add these facets to the Capabilities table in README.md: {missing}"
+    for title in _facets.AREAS.values():
+        assert f"**{title}**" in table, title
