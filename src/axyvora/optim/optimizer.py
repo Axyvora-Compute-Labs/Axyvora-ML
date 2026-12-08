@@ -81,8 +81,58 @@ class Optimizer:
                     p._version += 1
         return loss
 
+    def apply_gradients(self, grads_and_vars: Iterable[tuple[Any, Tensor]]) -> None:
+        """One step with explicit gradients, as ``tf.keras`` optimizers take them.
+
+        ``grads_and_vars`` holds ``(gradient, parameter)`` pairs, for example
+        ``zip(tape.gradient(loss, params), params)``. Only the parameters listed are updated (a
+        ``None`` gradient skips its parameter), and every parameter's ``.grad`` is left as it was.
+        """
+        pairs = list(grads_and_vars)
+        managed = {id(p): p for group in self.param_groups for p in group["params"]}
+        for g, p in pairs:
+            if id(p) not in managed:
+                raise ValueError("apply_gradients() got a parameter this optimizer does not manage")
+            if g is not None and tuple(np.shape(g.data if isinstance(g, Tensor) else g)) != p.shape:
+                raise ValueError(f"gradient shape {np.shape(g.data if isinstance(g, Tensor) else g)} does not "
+                                 f"match parameter shape {p.shape}")
+        saved = {pid: p.grad for pid, p in managed.items()}
+        try:
+            for p in managed.values():
+                p.grad = None
+            for g, p in pairs:
+                if g is not None:
+                    p.grad = g.detach() if isinstance(g, Tensor) else Tensor(np.asarray(g, dtype=p.dtype))
+            self.step()
+        finally:
+            for pid, p in managed.items():
+                p.grad = saved[pid]
+
     def _update(self, p: Tensor, g: np.ndarray, state: dict, group: dict) -> None:  # pragma: no cover
         raise NotImplementedError
+
+    def _scratch(self, like: Any, slot: int = 0) -> Any:
+        """A reusable work buffer shaped like ``like`` for in-place update arithmetic.
+
+        Update rules write their temporaries here instead of allocating a fresh array per
+        expression: for large parameters, NumPy hands each new buffer back to the OS and
+        page-faults the next one in, which used to cost more than the arithmetic itself. One
+        buffer per (shape, dtype, device, slot) is shared by every parameter of that shape; it is
+        never part of ``state`` or ``state_dict()``.
+        """
+        bufs = self.__dict__.get("_work")
+        if bufs is None:
+            bufs = self.__dict__["_work"] = {}
+        key = (like.shape, like.dtype.str, type(like), getattr(like, "device", None), slot)
+        buf = bufs.get(key)
+        if buf is None:
+            buf = bufs[key] = np.empty_like(like)
+        return buf
+
+    def __getstate__(self) -> dict:
+        state = dict(self.__dict__)
+        state.pop("_work", None)  # scratch space: not worth copying or pickling
+        return state
 
     # ------------------------------------------------------------------ #
     # serialisation

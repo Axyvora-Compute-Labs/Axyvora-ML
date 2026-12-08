@@ -43,7 +43,7 @@ flowchart TB
 | [Research tools](research.md) | Mixture-of-Experts, hyperparameter search, EMA and SWA, exact resume |
 | [Distributions, ODEs and vmap](scientific-and-probabilistic.md) | probability distributions, differentiable ODE solvers, batched vmap |
 | [Explainability and privacy](explainability-and-privacy.md) | attributions, adversarial robustness, DP-SGD |
-| [Distributed training and recommenders](distributed-and-recommenders.md) | data parallelism, launcher, sparse embeddings, recommender models |
+| [Distributed training and recommenders](distributed-and-recommenders.md) | data, tensor and pipeline parallelism, sharded checkpoints, launcher, sparse embeddings, recommender models |
 | [Data pipelines and MLOps](data-and-mlops.md) | streaming datasets, worker processes, experiment tracking, model registry, drift |
 | [Classical ML](classical-ml.md) | scikit-learn style estimators |
 

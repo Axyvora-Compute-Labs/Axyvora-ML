@@ -44,6 +44,32 @@ Large CPU workloads are dominated by convolutions and matrix multiplications tha
 graph-level fusion saves little there; it pays off for small, overhead-bound models (online inference, RL,
 batch-1 serving) and — through kernel generation — on GPUs, where it removes memory round-trips.
 
+### Memory planning and memory-aware scheduling
+
+Executors free each intermediate tensor right after its last use, so the order of the ops decides
+how many are alive at once. `compiled.memory_plan(*inputs)` measures every value once and simulates
+that liveness. It reports:
+
+* `peak_bytes` and the step and op where the peak happens;
+* `total_bytes`, what the intermediates would need with no reuse;
+* a static arena layout: `offsets[value]`, placed greedily by size so that tensors alive at the same
+  time never overlap, and `arena_bytes`, the single buffer that layout needs.
+
+`ax.compile(model, schedule="memory")` reorders the ops to lower that peak. The ops and their inputs
+do not change, so results are bit-identical. The new order is kept only if its simulated peak is
+lower, and graphs with random ops are left alone. `report["schedule"]` gives the peak before and
+after.
+
+| 6 parallel branches (d=256, width 2048), batch 256 | default order | `schedule="memory"` |
+|---|---|---|
+| simulated peak of intermediates | 14.0 MiB | 5.25 MiB |
+| measured peak (`tracemalloc`, one call) | 14.0 MiB | 5.28 MiB |
+| time per call | 10.3 ms | 9.6 ms |
+
+Models that are already a straight chain gain nothing: there is no other order. The functions are
+also available on raw graphs: `axyvora.compiler.plan_memory(graph, *inputs)` and
+`schedule_for_memory(graph, *inputs)`.
+
 ### Profiling
 
 `compiled.profile(*inputs, runs=10)` and `InferenceSession.profile(*inputs)` return an `ExecutionProfile`:
@@ -78,13 +104,23 @@ ms = gpu.time_kernel(lambda: model(x))  # CUDA-event timing
   `set_memory_limit`, `memory_summary`, `time_kernel`.
 * Fused element-wise chains are compiled into a single `cupy.ElementwiseKernel` (generated CUDA C, cached per
   program and dtype).
-* **float16** runs natively on GPUs and (emulated by NumPy, slower than float32) on CPUs; every core op's
+* **float16** runs natively on GPUs; on CPUs its matrix products run on the float32 BLAS and its elementwise
+  math is emulated by NumPy, slower than float32. Every core op's
   forward and backward pass is tested in float16 against float32. Use `axyvora.amp.MixedPrecisionOptimizer` to
   train in float16 — pure float16 Adam is unstable because `eps=1e-8` underflows.
 * **bfloat16** compute is not available: neither NumPy nor CuPy has a bfloat16 array type.
   `ax.dtypes.round_to_bfloat16` simulates its precision (bit-exact with PyTorch's conversion), and bfloat16
   safetensors checkpoints load as float32.
-* Apple-silicon (Metal) and AMD (ROCm) GPUs are not supported.
+* Apple-silicon (Metal) GPUs are not supported.
+* AMD GPUs: CuPy's ROCm build exposes the same API, and `gpu.platform()` reports `backend: "rocm"` when it is
+  installed. **This path has not been run on AMD hardware**, so treat it as untested.
+
+`gpu.platform()` says what this machine has: `{"backend": "cuda" | "rocm" | None, "devices", "runtime_version",
+"detected": [...]}`. `detected` lists hardware seen even without a usable backend, for example `"nvidia"`
+(the driver or `nvidia-smi`), `"amd-rocm"` or `"apple-metal"`. `gpu.utilization()` returns per-GPU busy time, memory,
+temperature and power through NVML (`pip install nvidia-ml-py`). It works without CuPy, so a monitoring process
+can watch GPUs that another process uses, and `axyvora dashboard` shows it. It returns `[]` where there is no
+NVIDIA driver.
 
 ### Testing status
 

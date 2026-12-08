@@ -20,7 +20,13 @@ CUDA 12). Without them every function below either reports "unavailable"
 Hardware notes: float16 runs natively on CUDA GPUs; bfloat16 *compute* is not
 available because NumPy and CuPy have no bfloat16 array dtype — use
 :func:`axyvora.dtypes.round_to_bfloat16` to simulate its precision, and bfloat16
-safetensors files load as float32. Apple-silicon / AMD GPUs are not supported.
+safetensors files load as float32.
+
+AMD GPUs run through CuPy's ROCm build (``cupy-rocm-*`` wheels), which exposes the same API.
+:func:`platform` reports which stack is active (CUDA or ROCm/HIP). It also reports GPUs that
+the system has but no usable backend can reach, such as AMD GPUs without a ROCm CuPy, or
+Apple-silicon GPUs, which Axyvora does not run on. The ROCm path has not been run on AMD
+hardware in this project's CI.
 """
 
 from __future__ import annotations
@@ -31,7 +37,7 @@ from .. import backend as _backend
 
 __all__ = ["GPUUnavailableError", "is_available", "device_count", "get_device_name", "get_device_properties",
            "synchronize", "memory_allocated", "memory_reserved", "max_memory_allocated", "reset_peak_memory_stats",
-           "empty_cache", "set_memory_limit", "memory_summary", "time_kernel"]
+           "empty_cache", "set_memory_limit", "memory_summary", "time_kernel", "platform", "utilization"]
 
 
 class GPUUnavailableError(RuntimeError):
@@ -146,3 +152,76 @@ def time_kernel(fn: Callable[[], Any], warmup: int = 3, iters: int = 20) -> floa
         times.append(cp.cuda.get_elapsed_time(start, end))
     times.sort()
     return float(times[len(times) // 2])
+
+
+def _exists(path: str) -> bool:
+    import os
+
+    return os.path.exists(path)
+
+
+def platform() -> dict:
+    """Which GPU stack is usable here, and which GPUs the system has.
+
+    Returns ``{"backend": "cuda" | "rocm" | None, "devices": int, "runtime_version": int | None,
+    "detected": [...]}``. ``backend`` is the stack Axyvora will use (CuPy built for CUDA, or for
+    ROCm/HIP). ``detected`` lists vendor stacks found on the system even when no backend can use
+    them: ``"nvidia"`` (driver), ``"amd-rocm"`` (``/opt/rocm`` or the ``kfd`` device) and
+    ``"apple-metal"``.
+    """
+    import platform as _pf
+    import shutil
+
+    detected = []
+    if _exists("/proc/driver/nvidia") or shutil.which("nvidia-smi"):
+        detected.append("nvidia")
+    if _exists("/opt/rocm") or _exists("/dev/kfd") or shutil.which("rocm-smi"):
+        detected.append("amd-rocm")
+    if _pf.system() == "Darwin" and _pf.machine() == "arm64":
+        detected.append("apple-metal")
+    info: dict = {"backend": None, "devices": 0, "runtime_version": None, "detected": detected}
+    if not is_available():
+        return info
+    cp = _cp()  # pragma: no cover - needs a GPU
+    rt = cp.cuda.runtime  # pragma: no cover
+    info["backend"] = "rocm" if getattr(rt, "is_hip", False) else "cuda"  # pragma: no cover
+    info["devices"] = int(rt.getDeviceCount())  # pragma: no cover
+    info["runtime_version"] = int(rt.runtimeGetVersion())  # pragma: no cover
+    return info  # pragma: no cover
+
+
+def utilization() -> list:
+    """Live per-GPU utilisation from NVIDIA's NVML (needs ``pynvml``); ``[]`` when unavailable.
+
+    Each entry: ``index``, ``name``, ``gpu_percent`` and ``memory_percent`` (busy time over the
+    last sample period), ``memory_used`` / ``memory_total`` (bytes), ``temperature_c`` and
+    ``power_w`` (``None`` where the device does not report it). It works without CuPy, so a
+    monitoring process can watch GPUs used by another process.
+    """
+    try:
+        import pynvml  # type: ignore
+    except ImportError:
+        return []
+    try:
+        pynvml.nvmlInit()
+    except Exception:  # noqa: BLE001 - no driver / no NVIDIA GPU
+        return []
+    out = []  # pragma: no cover - needs an NVIDIA GPU
+    for i in range(pynvml.nvmlDeviceGetCount()):  # pragma: no cover
+        h = pynvml.nvmlDeviceGetHandleByIndex(i)
+        rates = pynvml.nvmlDeviceGetUtilizationRates(h)
+        mem = pynvml.nvmlDeviceGetMemoryInfo(h)
+        name = pynvml.nvmlDeviceGetName(h)
+        entry = {"index": i, "name": name.decode() if isinstance(name, bytes) else str(name),
+                 "gpu_percent": int(rates.gpu), "memory_percent": int(rates.memory),
+                 "memory_used": int(mem.used), "memory_total": int(mem.total), "temperature_c": None, "power_w": None}
+        try:
+            entry["temperature_c"] = int(pynvml.nvmlDeviceGetTemperature(h, pynvml.NVML_TEMPERATURE_GPU))
+        except Exception:  # noqa: BLE001 - not reported by every device
+            pass
+        try:
+            entry["power_w"] = pynvml.nvmlDeviceGetPowerUsage(h) / 1000.0
+        except Exception:  # noqa: BLE001
+            pass
+        out.append(entry)
+    return out  # pragma: no cover

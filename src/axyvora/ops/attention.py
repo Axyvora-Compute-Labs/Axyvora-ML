@@ -23,7 +23,7 @@ import numpy as np
 
 from .._state import STATE
 from .._tensor import Function, Tensor, _make
-from ._helpers import unbroadcast, xp_of
+from ._helpers import matmul, unbroadcast, xp_of
 
 _BLOCK_ELEMS = 1 << 22  # max score-matrix elements materialised per block
 
@@ -82,7 +82,7 @@ def attention_forward(q: Any, k: Any, v: Any, mask: Any, scale: float, causal: b
         probs = xp.empty(np.broadcast_shapes(q.shape[:-2], k.shape[:-2]) + (lq, lk), dtype=out_dtype)
     for s in range(0, lq, block):
         e = min(lq, s + block)
-        scores = (q[..., s:e, :] @ kt) * scale
+        scores = matmul(q[..., s:e, :], kt) * scale
         if causal:
             rows = xp.arange(s, e)[:, None] + offset
             scores = xp.where(xp.arange(lk)[None, :] <= rows, scores, neg)
@@ -98,7 +98,7 @@ def attention_forward(q: Any, k: Any, v: Any, mask: Any, scale: float, causal: b
         scores /= scores.sum(axis=-1, keepdims=True)
         if probs is not None:
             probs[..., s:e, :] = scores
-        out[..., s:e, :] = scores @ v
+        out[..., s:e, :] = matmul(scores, v)
     if hk:
         out = out.reshape(out.shape[:-4] + (hk * g,) + out.shape[-2:])
     return (out, probs) if keep_probs else out
@@ -112,11 +112,11 @@ def _fast_backward(q: Any, k: Any, v: Any, g: Any, p: Any, scale: float, mask: A
         q = q.reshape(q.shape[:-3] + (hk, grp) + q.shape[-2:])
         g = g.reshape(g.shape[:-3] + (hk, grp) + g.shape[-2:])
         k, v = xp.expand_dims(k, -3), xp.expand_dims(v, -3)
-    dv = xp.swapaxes(p, -1, -2) @ g
-    dp = g @ xp.swapaxes(v, -1, -2)
+    dv = matmul(xp.swapaxes(p, -1, -2), g)
+    dp = matmul(g, xp.swapaxes(v, -1, -2))
     ds = p * (dp - (dp * p).sum(axis=-1, keepdims=True))
-    dq = (ds @ k) * scale
-    dk = (xp.swapaxes(ds, -1, -2) @ q) * scale
+    dq = matmul(ds, k) * scale
+    dk = matmul(xp.swapaxes(ds, -1, -2), q) * scale
     dm = ds
     if hk:
         dq = dq.reshape(dq.shape[:-4] + (hk * grp,) + dq.shape[-2:])

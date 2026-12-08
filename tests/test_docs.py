@@ -4,6 +4,11 @@ import importlib
 import importlib.util
 import os
 import re
+import sys
+
+import pytest
+
+from axyvora.library import find_cxx
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
@@ -75,7 +80,7 @@ def test_guide_examples_run():
 
     import axyvora as ax
 
-    (custom_op,) = _python_blocks("docs/extending.md", "## Custom operators", "## Plugins")
+    (custom_op,) = _python_blocks("docs/extending.md", "## Custom operators", "### C++ operators")
     ns: dict = {}
     exec(compile(custom_op, "docs/extending.md", "exec"), ns)
     assert set(ax.library.opcheck(ns["bias_gelu"], np.ones((2, 8), np.float32), np.zeros(8, np.float32),
@@ -84,6 +89,23 @@ def test_guide_examples_run():
     ns = {"ax": ax}
     exec(compile(linalg, "docs/tensors-and-autograd.md", "exec"), ns)
     assert ns["A"].grad is not None and not ns["w"].requires_grad
+
+
+@pytest.mark.skipif(find_cxx() is None or sys.platform == "win32",
+                    reason="needs a C++ compiler; cpp_op builds are untested on Windows")
+def test_cpp_op_guide_example_runs(tmp_path, monkeypatch):
+    """The C++ operator example in the extending guide builds and passes opcheck."""
+    import numpy as np
+
+    import axyvora as ax
+
+    monkeypatch.setenv("AXYVORA_CACHE_DIR", str(tmp_path))  # build into a scratch cache, not ~/.cache
+    (block,) = _python_blocks("docs/extending.md", "### C++ operators", "## Plugins")
+    ns = {"ax": ax}
+    exec(compile(block, "docs/extending.md", "exec"), ns)
+    x = ns["x"].numpy()
+    np.testing.assert_allclose(ns["swish"](ns["x"]).numpy(), x / (1 + np.exp(-x)), rtol=1e-5)
+    assert os.listdir(os.path.join(str(tmp_path), "cpp_ops"))
 
 
 def test_suite_and_domain_guides_run(tmp_path, monkeypatch):

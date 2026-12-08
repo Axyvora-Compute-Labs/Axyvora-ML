@@ -1,7 +1,7 @@
 PY ?= python
 
 .DEFAULT_GOAL := help
-.PHONY: help install test test-all lint format examples bench docs docs-serve dist check-dist release-check ci clean
+.PHONY: help install test test-all lint format examples usecases bench bench-accel docs docs-serve dist check-dist release-check ci clean
 
 help:               ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-14s %s\n", $$1, $$2}'
@@ -16,17 +16,23 @@ test-all:           ## + network tests (and PyTorch parity tests if torch is ins
 	AXYVORA_TEST_DOWNLOADS=1 $(PY) -m pytest -q
 
 lint:               ## ruff and the release-metadata check
-	ruff check src tests examples benchmarks tools
+	ruff check src tests examples benchmarks tools usecases
 	$(PY) tools/release.py check
 
 format:             ## apply ruff's automatic fixes
-	ruff check --fix src tests examples benchmarks tools
+	ruff check --fix src tests examples benchmarks tools usecases
 
 examples:           ## run every example (each asserts that it learned something)
 	$(PY) examples/run_all.py
 
+usecases:           ## run the production use cases (each checks its own quality gates)
+	$(PY) usecases/run_all.py
+
 bench:              ## micro-benchmarks
 	$(PY) benchmarks/run_benchmarks.py
+
+bench-accel:        ## backend sweep: eager, compile, ONNX Runtime, torch.compile, ... (docs/accel.md)
+	$(PY) benchmarks/bench.py --model mlp,cnn,transformer --backends eager,compile,onnxruntime,torch-eager,torch-compile --out results/accel
 
 docs:               ## build the documentation site strictly (needs ".[docs]")
 	mkdocs build --strict

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from .._tensor import Function
-from ._helpers import unbroadcast, xp_of
+from ._helpers import einsum, matmul, unbroadcast, xp_of
 
 
 class MatMul(Function):
     @staticmethod
     def forward(ctx, a, b):
-        return xp_of(a).matmul(a, b)
+        return matmul(a, b)
 
     @staticmethod
     def backward(ctx, g):
@@ -45,9 +45,9 @@ class Linear(Function):
     @staticmethod
     def forward(ctx, x, w, *b):
         if x.ndim > 2:
-            out = (x.reshape(-1, x.shape[-1]) @ w.T).reshape(x.shape[:-1] + (w.shape[0],))
+            out = matmul(x.reshape(-1, x.shape[-1]), w.T).reshape(x.shape[:-1] + (w.shape[0],))
         else:
-            out = x @ w.T
+            out = matmul(x, w.T)
         if b:
             out = out + b[0]
         return out
@@ -72,7 +72,7 @@ class Einsum(Function):
 
     @staticmethod
     def forward(ctx, *xs, subscripts):
-        return xp_of(xs[0]).einsum(subscripts, *xs, optimize=True)
+        return einsum(subscripts, *xs)
 
     @staticmethod
     def backward(ctx, g):

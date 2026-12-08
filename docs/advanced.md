@@ -91,8 +91,9 @@ newton_sqrt.stats, newton_sqrt.num_specializations
 - exp, log, softmax, reductions and normalisation run in float32;
 - parameter casts are cached, and gradients reach the float32 parameters.
 
-Combine it with `amp.GradScaler`. On the NumPy backend float16 is emulated: it saves activation
-memory, but it is slower than float32.
+Combine it with `amp.GradScaler`. On the NumPy backend float16 matrix products run on the float32
+BLAS (rounded back to float16) and elementwise float16 math is emulated: it saves activation memory,
+but it is slower than float32.
 
 **Gradient checkpointing.**
 - `ax.func.checkpoint(fn, *args)` (existing) recomputes activations in backward instead of storing them.

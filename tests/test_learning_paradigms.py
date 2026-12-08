@@ -145,6 +145,27 @@ def test_windows_metrics_and_baselines(seasonal_series):
     f = hw.forecast(24)
     naive = ts.naive_forecast(seasonal_series[:600], 24)
     assert ts.mae(seasonal_series[600:624], f) < ts.mae(seasonal_series[600:624], naive)
+    np.testing.assert_array_equal(ts.seasonal_mean_forecast(np.arange(10.0), 4, season=2, cycles=2), [7, 8, 7, 8])
+
+
+def test_holt_winters_trend_options():
+    t = np.arange(140.0)
+    clean = 20 + 0.5 * t + 3 * np.tile([1.0, -1, 0, 2, -2, 0.5, -0.5], 20)
+    hw = ts.HoltWinters(season=7).fit(clean[:126])  # exact level, trend and season: the fit is exact
+    np.testing.assert_allclose(hw.forecast(14), clean[126:], atol=1e-6)
+    noisy = clean + np.random.default_rng(1).normal(0, 2, 140)
+    damped = ts.HoltWinters(season=7, damped=True).fit(noisy[:126])
+    assert damped.phi in ts.HoltWinters.PHIS
+    steps = np.diff(damped.forecast(70)[::7])  # same weekday, week over week: the trend fades
+    assert np.all(np.abs(steps[1:]) <= np.abs(steps[:-1]) + 1e-9)
+    flat = ts.HoltWinters(season=7, trend=False).fit(noisy[:126]).forecast(14)
+    np.testing.assert_allclose(flat[:7], flat[7:])  # no trend: the forecast repeats each season
+    with pytest.raises(ValueError):
+        ts.HoltWinters(trend=False, damped=True)
+    with pytest.raises(ValueError):
+        ts.HoltWinters(season=7).fit(noisy[:7])
+    with pytest.raises(ValueError):
+        ts.seasonal_mean_forecast(np.ones(3), 2, season=7)
 
 
 def test_dlinear_and_nbeats_beat_seasonal_naive(seasonal_series):

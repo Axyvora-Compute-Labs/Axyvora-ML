@@ -17,10 +17,13 @@ MODULES = [
     ("axyvora.nn", "Layers, containers and losses", None),
     ("axyvora.nn.functional", "Functional versions of layers and losses", None),
     ("axyvora.nn.init", "Parameter initialisation", None),
+    ("axyvora.nn.preprocessing", "Keras-style preprocessing layers: normalisation, lookups, text, images", None),
+    ("axyvora.nn.utils", "Gradient clipping, weight and spectral norm", None),
     ("axyvora.autograd", "Gradient computation and custom functions", None),
     ("axyvora.func", "JAX-style function transforms", None),
     ("axyvora.jit", "Tracing compiler", None),
     ("axyvora.sparse", "Sparse COO/CSR tensors and differentiable sparse-dense products", None),
+    ("axyvora.ragged", "Ragged tensors: variable-length rows without padding", None),
     ("axyvora.library", "Custom operator SDK: define, check, export and distribute ops", None),
     ("axyvora.plugins", "Entry-point plugins: custom ops, CLI commands and extensions", None),
     ("axyvora.scaffold", "Project templates behind `axyvora init`", None),
@@ -62,6 +65,7 @@ MODULES = [
     ("axyvora.llm.engine", "LLM serving engine: paged KV cache, prefix caching, continuous batching", None),
     ("axyvora.llm.speculative", "Speculative decoding", None),
     ("axyvora.distributed.tensor_parallel", "Tensor (model) parallelism", None),
+    ("axyvora.distributed.pipeline_parallel", "Pipeline parallelism (GPipe, 1F1B)", None),
     ("axyvora.compiler.autotune", "Compiler autotuning", None),
     ("axyvora.memory", "Caching memory allocator", None),
     ("axyvora.hardware", "Hardware inventory and measured scheduling decisions", None),
@@ -80,6 +84,9 @@ MODULES = [
     ("axyvora.firmware", "C99 firmware for microcontrollers: int8, budgets, host verification, bundles", None),
     ("axyvora.hft", "High-frequency trading: order books, features, backtests, fast inference, risk", None),
     ("axyvora.suite", "Suites: curated toolkits per team, doctor checks and environment files", None),
+    ("axyvora.accel",
+     "Compiler-accelerated execution: optimize() over every backend, graph-break reports, memory limits, benchmarks",
+     None),
 ]
 
 

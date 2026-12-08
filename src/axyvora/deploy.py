@@ -9,6 +9,9 @@ elimination) and packages it with its weights into a single ``.axm`` file
 Axyvora op kernels: no Python model code, no autograd, thread-safe, with
 liveness-based buffer freeing.
 
+:func:`to_javascript` writes a model (MLP, CNN, Transformer encoder, LSTM, ...) as a dependency-free
+JavaScript module for browsers and Node.
+
 Dynamic dimensions (``dynamic_batch=True`` or ``dynamic_axes``) are inferred by
 re-tracing with different sizes and fitting every shape-dependent attribute as
 an integer polynomial of the named dimensions (e.g. ``batch*seq``).  Models whose
@@ -50,7 +53,7 @@ from .jit.tracer import RANDOM_OPS, Node, scope_stack
 from .serialization import FILE_MODE, load_safetensors_bytes, safetensors_bytes
 from .tree import tree_unflatten
 
-__all__ = ["export", "load_model", "ExportedProgram", "InferenceSession", "TensorSpec", "ExportError"]
+__all__ = ["export", "load_model", "ExportedProgram", "InferenceSession", "TensorSpec", "ExportError", "to_javascript"]
 
 FORMAT = "axyvora.axm/1"
 NO_FOLD = {"Dequantize"}
@@ -734,3 +737,18 @@ def load_model(path: Union[str, bytes], precompute: bool = True, optimize: bool 
     if onnx_options:
         raise TypeError(f"unexpected options for an .axm model: {sorted(onnx_options)}")
     return InferenceSession(path, precompute=precompute, optimize=optimize)
+
+
+def to_javascript(model: Any, example_inputs: Any = None, path: Optional[str] = None, *,
+                  quantize: Optional[str] = None, module: str = "esm", name: str = "model") -> str:
+    """A dependency-free JavaScript module running ``model`` in browsers, Node, Deno and Bun.
+
+    Covers MLPs, CNNs, residual graphs, norms, attention and Transformer encoders, embeddings and
+    LSTM / GRU; ops that would mix the samples of a batch, or that the module's interpreter lacks,
+    raise ``ChainError``. See :func:`axyvora._javascript.to_javascript`: weights are embedded
+    (float32, or int8 with ``quantize="int8"``); the module exports ``predict(x)``. For speed,
+    export to ONNX instead (``ax.onnx.export`` + onnxruntime-web).
+    """
+    from ._javascript import to_javascript as _to_js
+
+    return _to_js(model, example_inputs, path, quantize=quantize, module=module, name=name)

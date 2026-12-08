@@ -20,6 +20,13 @@ def _check(lr: float, **named: float) -> None:
             raise ValueError(f"Invalid {k} value: {v}")
 
 
+def _decayed(g: Any, w: Any, weight_decay: float, out: Any) -> Any:
+    """``g + weight_decay * w`` written into ``out`` (never into ``g``, which is the parameter's ``.grad``)."""
+    np.multiply(w, weight_decay, out=out)
+    out += g
+    return out
+
+
 class SGD(Optimizer):
     """Stochastic gradient descent with optional (Nesterov) momentum and weight decay."""
 
@@ -32,8 +39,9 @@ class SGD(Optimizer):
                                       nesterov=nesterov, maximize=maximize))
 
     def _update(self, p, g, state, group):
+        tmp = self._scratch(p.data)
         if group["weight_decay"]:
-            g = g + group["weight_decay"] * p.data
+            g = _decayed(g, p.data, group["weight_decay"], self._scratch(p.data, 1))
         mom = group["momentum"]
         if mom:
             buf = state.get("momentum_buffer")
@@ -41,9 +49,19 @@ class SGD(Optimizer):
                 buf = state["momentum_buffer"] = np.array(g, copy=True)
             else:
                 buf *= mom
-                buf += (1.0 - group["dampening"]) * g
-            g = g + mom * buf if group["nesterov"] else buf
-        p.data -= group["lr"] * g
+                np.multiply(g, 1.0 - group["dampening"], out=tmp)
+                buf += tmp
+            if group["nesterov"]:
+                np.multiply(buf, mom, out=tmp)
+                tmp += g
+                g = tmp
+            else:
+                g = buf
+        if g is not tmp:
+            g = np.multiply(g, group["lr"], out=tmp)
+        else:
+            tmp *= group["lr"]
+        p.data -= tmp
 
 
 class Adam(Optimizer):
@@ -72,21 +90,28 @@ class Adam(Optimizer):
             if self._decoupled:
                 p.data *= 1.0 - lr * wd
             else:
-                g = g + wd * p.data
+                g = _decayed(g, p.data, wd, self._scratch(p.data, 1))
         m, v = state["exp_avg"], state["exp_avg_sq"]
+        tmp = self._scratch(p.data)
         m *= b1
-        m += (1.0 - b1) * g
+        np.multiply(g, 1.0 - b1, out=tmp)
+        m += tmp
         v *= b2
-        v += (1.0 - b2) * (g * g)
+        np.multiply(g, g, out=tmp)
+        tmp *= 1.0 - b2
+        v += tmp
         bc1 = 1.0 - b1 ** t
         bc2 = 1.0 - b2 ** t
         if group["amsgrad"]:
             vmax = state["max_exp_avg_sq"]
             np.maximum(vmax, v, out=vmax)
-            denom = np.sqrt(vmax) / math.sqrt(bc2) + group["eps"]
-        else:
-            denom = np.sqrt(v) / math.sqrt(bc2) + group["eps"]
-        p.data -= (lr / bc1) * m / denom
+            v = vmax
+        denom = np.sqrt(v, out=tmp)  # PyTorch's order: (sqrt(v) / sqrt(bc2) + eps), then m / denom * step
+        denom /= math.sqrt(bc2)
+        denom += group["eps"]
+        np.divide(m, denom, out=tmp)
+        tmp *= lr / bc1
+        p.data -= tmp
 
 
 class AdamW(Adam):
@@ -207,25 +232,35 @@ class RMSprop(Optimizer):
                 state["grad_avg"] = np.zeros_like(p.data)
         state["step"] += 1
         if group["weight_decay"]:
-            g = g + group["weight_decay"] * p.data
+            g = _decayed(g, p.data, group["weight_decay"], self._scratch(p.data, 1))
         a = group["alpha"]
         sq = state["square_avg"]
+        tmp = self._scratch(p.data)
         sq *= a
-        sq += (1.0 - a) * (g * g)
+        np.multiply(g, g, out=tmp)
+        tmp *= 1.0 - a
+        sq += tmp
         if group["centered"]:
             ga = state["grad_avg"]
             ga *= a
-            ga += (1.0 - a) * g
-            avg = np.sqrt(np.maximum(sq - ga * ga, 0.0)) + group["eps"]
+            np.multiply(g, 1.0 - a, out=tmp)
+            ga += tmp
+            avg = np.multiply(ga, ga, out=tmp)
+            np.subtract(sq, avg, out=avg)
+            np.maximum(avg, 0.0, out=avg)
+            np.sqrt(avg, out=avg)
         else:
-            avg = np.sqrt(sq) + group["eps"]
+            avg = np.sqrt(sq, out=tmp)
+        avg += group["eps"]
+        np.divide(g, avg, out=avg)  # g / avg
         if group["momentum"] > 0:
             buf = state["momentum_buffer"]
             buf *= group["momentum"]
-            buf += g / avg
-            p.data -= group["lr"] * buf
+            buf += avg
+            np.multiply(buf, group["lr"], out=avg)
         else:
-            p.data -= group["lr"] * g / avg
+            avg *= group["lr"]
+        p.data -= avg
 
 
 class Adagrad(Optimizer):
@@ -241,10 +276,15 @@ class Adagrad(Optimizer):
             state["sum"] = np.full_like(p.data, group["initial_accumulator_value"])
         state["step"] += 1
         if group["weight_decay"]:
-            g = g + group["weight_decay"] * p.data
+            g = _decayed(g, p.data, group["weight_decay"], self._scratch(p.data, 1))
         clr = group["lr"] / (1.0 + (state["step"] - 1) * group["lr_decay"])
-        state["sum"] += g * g
-        p.data -= clr * g / (np.sqrt(state["sum"]) + group["eps"])
+        tmp = self._scratch(p.data)
+        state["sum"] += np.multiply(g, g, out=tmp)
+        np.sqrt(state["sum"], out=tmp)
+        tmp += group["eps"]
+        np.divide(g, tmp, out=tmp)
+        tmp *= clr
+        p.data -= tmp
 
 
 class Adadelta(Optimizer):
@@ -286,6 +326,13 @@ class Lion(Optimizer):
         m = state["exp_avg"]
         if group["weight_decay"]:
             p.data *= 1.0 - group["lr"] * group["weight_decay"]
-        p.data -= group["lr"] * np.sign(b1 * m + (1.0 - b1) * g)
+        tmp, tmp2 = self._scratch(p.data), self._scratch(p.data, 1)
+        np.multiply(m, b1, out=tmp)
+        np.multiply(g, 1.0 - b1, out=tmp2)
+        tmp += tmp2
+        np.sign(tmp, out=tmp)
+        tmp *= group["lr"]
+        p.data -= tmp
         m *= b2
-        m += (1.0 - b2) * g
+        np.multiply(g, 1.0 - b2, out=tmp)
+        m += tmp

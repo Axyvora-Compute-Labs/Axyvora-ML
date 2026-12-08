@@ -123,6 +123,41 @@ def test_autocast_disabled_decorator_and_cache():
         ax.amp.autocast(dtype=np.int32)
 
 
+def test_float16_products_run_on_the_float32_blas():
+    """float16 GEMMs (matmul, linear, einsum, conv, attention) keep their dtype and equal a float32
+    product rounded to float16, instead of running NumPy's scalar float16 loop."""
+    rng = np.random.default_rng(0)
+
+    def h(*shape):
+        return rng.standard_normal(shape).astype(np.float16)
+
+    a, b = h(16, 32), h(32, 8)
+    ref = (a.astype(np.float32) @ b.astype(np.float32)).astype(np.float16)
+    out = (ax.tensor(a) @ ax.tensor(b)).numpy()
+    assert out.dtype == np.float16 and np.array_equal(out, ref)
+    e = ax.einsum("ij,jk->ik", ax.tensor(a), ax.tensor(b)).numpy()
+    assert e.dtype == np.float16 and np.array_equal(e, ref)
+    w, bias = h(8, 32), h(8)
+    y = nn.functional.linear(ax.tensor(a), ax.tensor(w), ax.tensor(bias)).numpy()
+    assert y.dtype == np.float16
+    np.testing.assert_allclose(y.astype(np.float32), a.astype(np.float32) @ w.astype(np.float32).T + bias,
+                               rtol=1e-2, atol=1e-2)
+    x, k = h(2, 3, 8, 8), h(4, 3, 3, 3)
+    c16 = nn.functional.conv2d(ax.tensor(x), ax.tensor(k)).numpy()
+    c32 = nn.functional.conv2d(ax.tensor(x.astype(np.float32)), ax.tensor(k.astype(np.float32))).numpy()
+    assert c16.dtype == np.float16
+    np.testing.assert_allclose(c16.astype(np.float32), c32, rtol=1e-2, atol=1e-2)
+    q = h(2, 4, 5, 8)
+    s16 = nn.functional.scaled_dot_product_attention(ax.tensor(q), ax.tensor(q), ax.tensor(q)).numpy()
+    s32 = nn.functional.scaled_dot_product_attention(*(ax.tensor(q.astype(np.float32)),) * 3).numpy()
+    assert s16.dtype == np.float16
+    np.testing.assert_allclose(s16.astype(np.float32), s32, atol=1e-2)
+    assert (ax.tensor(a) @ ax.tensor(b.astype(np.float32))).dtype == np.float32  # NumPy promotion is kept
+    ta, tb = ax.tensor(a, requires_grad=True), ax.tensor(b, requires_grad=True)
+    (ta @ tb).sum().backward()
+    assert ta.grad.dtype == np.float16 and tb.grad.dtype == np.float16
+
+
 # --------------------------------------------------------------------------- #
 # gradient checkpointing
 # --------------------------------------------------------------------------- #

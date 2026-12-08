@@ -8,8 +8,8 @@ from typing import Any
 import numpy as np
 
 from .. import backend as _backend
-from .._tensor import Function
-from ._helpers import unbroadcast, xp_of
+from .._tensor import Function, _make
+from ._helpers import first_order_backward, unbroadcast, xp_of
 
 _SQRT2 = math.sqrt(2.0)
 _INV_SQRT2 = 1.0 / _SQRT2
@@ -23,20 +23,36 @@ except Exception:  # pragma: no cover - depends on environment
     _scipy_erf = None
 
 
+# Abramowitz & Stegun 7.1.26: erfc(z) ~ t * P(t) * exp(-z^2), t = 1 / (1 + p z), |error| < 1.5e-7.
+# PyTorch's vectorised CPU kernels use the same formula for float32.
+_AS_P = 0.3275911
+_AS_COEFFS = (1.061405429, -1.453152027, 1.421413741, -0.284496736, 0.254829592)
+
+
+def _as_poly(xp: Any, t: Any) -> Any:
+    """``t * P(t)`` of A&S 7.1.26 (Horner, in place; ``t`` is left untouched)."""
+    poly = t * _AS_COEFFS[0]
+    for c in _AS_COEFFS[1:]:
+        poly += c
+        poly *= t
+    return poly
+
+
 def erf_array(x: Any) -> Any:
     """Vectorised error function.
 
-    Uses SciPy when installed.  Otherwise float64 inputs use the Chebyshev-fitted
-    ``erfc`` from *Numerical Recipes* (fractional error < 1.2e-7) and lower
-    precisions use Abramowitz & Stegun 7.1.26 (absolute error < 1.5e-7), both
-    evaluated with in-place NumPy kernels.
+    float64 uses SciPy when it is installed (exact to double precision), otherwise the
+    Chebyshev-fitted ``erfc`` from *Numerical Recipes* (fractional error < 1.2e-7). Lower
+    precisions use Abramowitz & Stegun 7.1.26 (absolute error < 1.5e-7, the formula PyTorch's
+    vectorised CPU kernels use) evaluated in float32 with in-place NumPy kernels: SciPy's
+    float32 ``erf`` is a scalar loop, several times slower than these SIMD passes.
     """
-    if _scipy_erf is not None and type(x) is np.ndarray:
-        return _scipy_erf(x).astype(x.dtype, copy=False)
     xp = xp_of(x)
     if x.dtype.kind != "f":
         x = x.astype(np.float64)
     if x.dtype == np.float64:
+        if _scipy_erf is not None and type(x) is np.ndarray:
+            return _scipy_erf(x)
         z = xp.abs(x)
         t = 1.0 / (1.0 + 0.5 * z)
         poly = t * 0.17087277
@@ -51,20 +67,21 @@ def erf_array(x: Any) -> Any:
         poly *= t  # erfc(|x|)
         xp.subtract(1.0, poly, out=poly)
         return xp.copysign(poly, x)
+    dtype = x.dtype
+    if dtype != np.float32:  # float16 and friends: compute in float32, round once at the end
+        x = x.astype(np.float32)
     a = xp.abs(x)
-    t = a * 0.3275911
+    t = a * _AS_P
     t += 1.0
     xp.reciprocal(t, out=t)
-    poly = t * 1.061405429
-    for c in (-1.453152027, 1.421413741, -0.284496736, 0.254829592):
-        poly += c
-        poly *= t
+    poly = _as_poly(xp, t)
     a *= a
     xp.negative(a, out=a)
     xp.exp(a, out=a)
     poly *= a  # erfc(|x|)
     xp.subtract(1.0, poly, out=poly)
-    return xp.copysign(poly, x)
+    xp.copysign(poly, x, out=poly)
+    return poly if dtype == np.float32 else poly.astype(dtype)
 
 
 def stable_sigmoid(x: Any) -> Any:
@@ -439,6 +456,53 @@ class Elu(Function):
         return (where(x > 0, g, g * (ctx.output + ctx.attrs["alpha"])),)
 
 
+def _gelu_exact(x: Any, want_grad: bool) -> tuple[Any, Any]:
+    """``(GELU(x), GELU'(x) or None)`` for the exact (erf) GELU.
+
+    For float32 (and lower precisions, computed in float32) the CDF uses A&S 7.1.26 on
+    ``|x| / sqrt(2)``, whose ``exp(-x^2 / 2)`` is also the Gaussian density: value and derivative
+    cost one transcendental pass between them (the previous kernels needed three).
+    """
+    xp = xp_of(x)
+    if x.dtype.kind != "f" or x.dtype == np.float64:
+        cdf = erf_array(x * _INV_SQRT2)
+        cdf += 1.0
+        cdf *= 0.5
+        out = x * cdf
+        if not want_grad:
+            return out, None
+        pdf = x * x
+        pdf *= -0.5
+        xp.exp(pdf, out=pdf)
+        pdf *= _INV_SQRT_2PI * x
+        cdf += pdf
+        return out, cdf
+    dtype = x.dtype
+    xf = x if dtype == np.float32 else x.astype(np.float32)
+    e = xp.abs(xf)
+    t = e * (_AS_P * _INV_SQRT2)
+    t += 1.0
+    xp.reciprocal(t, out=t)
+    cdf = _as_poly(xp, t)  # erfc(|x| / sqrt2) = cdf * exp(-x^2 / 2)
+    xp.multiply(xf, xf, out=e)
+    e *= -0.5
+    xp.exp(e, out=e)
+    cdf *= e
+    cdf *= 0.5  # Phi(-|x|)
+    xp.subtract(0.5, cdf, out=cdf)
+    xp.copysign(cdf, xf, out=cdf)
+    cdf += 0.5  # Phi(x)
+    out = xf * cdf
+    if dtype != np.float32:
+        out = out.astype(dtype)
+    if not want_grad:
+        return out, None
+    e *= _INV_SQRT_2PI
+    e *= xf
+    e += cdf  # Phi(x) + x phi(x)
+    return out, (e if dtype == np.float32 else e.astype(dtype))
+
+
 def _gelu_grad_array(x: Any, approximate: str) -> Any:
     """d/dx GELU(x) as one fused array expression."""
     xp = xp_of(x)
@@ -446,19 +510,15 @@ def _gelu_grad_array(x: Any, approximate: str) -> Any:
         x2 = x * x
         t = xp.tanh(_SQRT_2_OVER_PI * (x + 0.044715 * x2 * x))
         return 0.5 * (1.0 + t) + 0.5 * x * (1.0 - t * t) * (_SQRT_2_OVER_PI * (1.0 + 0.134145 * x2))
-    cdf = erf_array(x * _INV_SQRT2)
-    cdf += 1.0
-    cdf *= 0.5
-    pdf = x * x
-    pdf *= -0.5
-    xp.exp(pdf, out=pdf)
-    pdf *= _INV_SQRT_2PI * x
-    cdf += pdf
-    return cdf
+    return _gelu_exact(x, True)[1]
 
 
 class Gelu(Function):
-    """GELU; ``approximate`` is ``"none"`` (exact, erf based) or ``"tanh"``."""
+    """GELU; ``approximate`` is ``"none"`` (exact, erf based) or ``"tanh"``.
+
+    When the output is part of an autograd graph, the forward pass also keeps ``GELU'(x)`` (it
+    shares the forward's transcendental work), so a first-order backward is one multiply.
+    """
 
     @staticmethod
     def forward(ctx, x, approximate):
@@ -466,14 +526,18 @@ class Gelu(Function):
         if approximate == "tanh":
             inner = _SQRT_2_OVER_PI * (x + 0.044715 * x * x * x)
             return 0.5 * x * (1.0 + xp.tanh(inner))
-        out = erf_array(x * _INV_SQRT2)
-        out += 1.0
-        out *= 0.5 * x
-        return out
+        if getattr(ctx, "requires_grad", False):
+            out, d = _gelu_exact(x, True)
+            ctx.save_for_backward(d)
+            return out
+        return _gelu_exact(x, False)[0]
 
     @staticmethod
     def backward(ctx, g):
         (x,) = ctx.parents
+        saved = ctx.__dict__.get("saved")
+        if saved and first_order_backward():
+            return (_make(g.data * saved[0]),)
         return (GeluBackward.apply(g, x, approximate=ctx.attrs["approximate"]),)
 
 

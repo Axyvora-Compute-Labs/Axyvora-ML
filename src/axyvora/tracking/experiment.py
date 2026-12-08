@@ -7,6 +7,7 @@ Layout (plain files — easy to inspect, diff, sync and back up)::
         <run_id>/
           meta.json        name, status, start/end time, params, tags, environment
           metrics.jsonl    one line per logged value: {"key", "value", "step", "time"}
+          histograms.jsonl one line per histogram: {"key", "step", "time", "edges", "counts"}
           artifacts/       files saved with log_artifact / log_model
           tensorboard/     optional TensorBoard event files (tensorboard=True)
 
@@ -66,6 +67,7 @@ class Run:
         self.path, self.meta = path, meta
         self._lock = threading.Lock()
         self._metrics = open(os.path.join(path, "metrics.jsonl"), "a", encoding="utf-8")
+        self._hist: Any = None
         self.writer = None
         if tensorboard:
             from .tensorboard import SummaryWriter
@@ -109,6 +111,32 @@ class Run:
         for k, v in metrics.items():
             self.log_metric(k, v, step)
 
+    def log_histogram(self, key: str, values: Any, step: Optional[int] = None, bins: int = 30) -> None:
+        """Record the distribution of ``values`` (weights, gradients, activations) at ``step``.
+
+        Stored as bin edges and counts in ``histograms.jsonl`` (shown by ``axyvora dashboard``);
+        non-finite values are dropped.
+        """
+        import numpy as np
+
+        arr = np.asarray(values.numpy() if hasattr(values, "numpy") else values, dtype=np.float64).ravel()
+        arr = arr[np.isfinite(arr)]
+        if arr.size == 0:
+            return
+        lo, hi = float(arr.min()), float(arr.max())
+        if lo == hi:
+            lo, hi = lo - 0.5, hi + 0.5
+        counts, edges = np.histogram(arr, bins=int(bins), range=(lo, hi))
+        rec = {"key": key, "step": step, "time": time.time(), "edges": [float(e) for e in edges],
+               "counts": counts.tolist()}
+        with self._lock:
+            if self._hist is None:
+                self._hist = open(os.path.join(self.path, "histograms.jsonl"), "a", encoding="utf-8")
+            self._hist.write(json.dumps(rec) + "\n")
+            self._hist.flush()
+        if self.writer is not None:
+            self.writer.add_histogram(key, arr, step)
+
     def log_artifact(self, source: Union[str, bytes], name: Optional[str] = None) -> str:
         """Copy a file (or write bytes) into the run's ``artifacts/``; returns the stored path."""
         art = os.path.join(self.path, "artifacts")
@@ -150,6 +178,8 @@ class Run:
                                                                                         - self.meta["_t0"], 3)})
             self._save_meta()
             self._metrics.close()
+            if self._hist is not None:
+                self._hist.close()
         if self.writer is not None:
             self.writer.close()
 
@@ -217,6 +247,19 @@ class Tracker:
                         out.setdefault(rec["key"], []).append((rec["step"], rec["value"]))
         return out.get(key, []) if key is not None else out
 
+    @staticmethod
+    def read_histograms(run_path: str, key: Optional[str] = None) -> Union[dict, list]:
+        """``{key: [{"step", "edges", "counts"}, ...]}`` (or the list for one ``key``)."""
+        out: dict[str, list] = {}
+        path = os.path.join(run_path, "histograms.jsonl")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        rec = json.loads(line)
+                        out.setdefault(rec.pop("key"), []).append(rec)
+        return out.get(key, []) if key is not None else out
+
     def list_runs(self, experiment: Optional[str] = None) -> list[dict]:
         """Run metadata plus the last value of every metric (``metrics``)."""
         runs = []
@@ -256,10 +299,15 @@ class Tracker:
 
 
 class TrackingCallback(Callback):
-    """Log the Trainer's per-epoch metrics (and optionally per-batch loss) to a :class:`Run`."""
+    """Log the Trainer's per-epoch metrics (and optionally per-batch loss) to a :class:`Run`.
 
-    def __init__(self, run: Run, log_batches_every: int = 0) -> None:
+    ``histograms=True`` also records every parameter's distribution (``weights/<name>``) and,
+    when gradients are present, its gradient's (``grads/<name>``) at the end of each epoch.
+    """
+
+    def __init__(self, run: Run, log_batches_every: int = 0, histograms: bool = False) -> None:
         self.run, self.every = run, int(log_batches_every)
+        self.histograms = bool(histograms)
         self._step = 0
 
     def on_batch_end(self, trainer: Any, step: int, logs: dict) -> None:
@@ -269,6 +317,11 @@ class TrackingCallback(Callback):
 
     def on_epoch_end(self, trainer: Any, epoch: int, logs: dict) -> None:
         self.run.log_metrics({k: v for k, v in logs.items() if isinstance(v, (int, float))}, epoch)
+        if self.histograms:
+            for name, p in trainer.model.named_parameters():
+                self.run.log_histogram(f"weights/{name}", p, epoch)
+                if p.grad is not None:
+                    self.run.log_histogram(f"grads/{name}", p.grad, epoch)
 
 
 class TensorBoardCallback(Callback):

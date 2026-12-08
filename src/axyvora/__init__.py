@@ -37,6 +37,7 @@ from . import jit as _jit_pkg
 from ._state import enable_grad, inference_mode, is_grad_enabled, no_grad, set_grad_enabled
 from ._tensor import Parameter, Tensor, as_tensor, tensor
 from ._version import __version__
+from .autograd import GradientTape
 from .backend import Device, device, is_cuda_available
 
 # I/O, export & deployment ---------------------------------------------------- #
@@ -87,10 +88,12 @@ _NN_NAMES = (
     "SmoothL1Loss", "HuberLoss", "CrossEntropyLoss", "NLLLoss", "BCELoss", "BCEWithLogitsLoss", "KLDivLoss",
     "CosineEmbeddingLoss", "MarginRankingLoss", "TripletMarginLoss", "HingeEmbeddingLoss", "GaussianNLLLoss",
     "PoissonNLLLoss", "FocalLoss",
+    "Input", "Model", "SymbolicTensor", "Add", "Concatenate", "Lambda",  # the functional API
 )
 
 if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names visible for autocompletion
     from . import (
+        accel,
         amp,
         compiler,
         data,
@@ -123,6 +126,7 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         prune,
         quantization,
         rag,
+        ragged,
         recommender,
         rl,
         scaffold,
@@ -152,6 +156,7 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         SELU,
         AdaptiveAvgPool1d,
         AdaptiveAvgPool2d,
+        Add,
         AvgPool1d,
         AvgPool2d,
         BatchNorm1d,
@@ -159,6 +164,7 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         BCELoss,
         BCEWithLogitsLoss,
         Bilinear,
+        Concatenate,
         Conv1d,
         Conv2d,
         ConvTranspose1d,
@@ -180,9 +186,11 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         HingeEmbeddingLoss,
         HuberLoss,
         Identity,
+        Input,
         InstanceNorm2d,
         KLDivLoss,
         L1Loss,
+        Lambda,
         LayerNorm,
         LeakyReLU,
         Linear,
@@ -193,6 +201,7 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         MaxPool1d,
         MaxPool2d,
         Mish,
+        Model,
         Module,
         ModuleDict,
         ModuleList,
@@ -219,6 +228,7 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         Softplus,
         Softsign,
         Swish,
+        SymbolicTensor,
         Tanh,
         Threshold,
         Transformer,

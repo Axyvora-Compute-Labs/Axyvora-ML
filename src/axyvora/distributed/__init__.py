@@ -9,7 +9,11 @@
 * :class:`DistributedSampler` — disjoint, equally sized index shards per rank;
 * :func:`launch` — run a function in ``nprocs`` processes on one machine with the
   environment set, propagate the first failure (other workers are terminated) and
-  optionally restart the group (``max_restarts``).
+  optionally restart the group (``max_restarts``);
+* :func:`save_sharded` / :func:`load_sharded` — sharded checkpoints, one file per rank,
+  reshardable to a different number of ranks (:mod:`axyvora.distributed.checkpoint`);
+* model parallelism: :mod:`axyvora.distributed.tensor_parallel` (Megatron-style layers) and
+  :mod:`axyvora.distributed.pipeline_parallel` (GPipe and 1F1B pipelines over the ranks).
 
 Collectives time out (``timeout`` seconds) instead of hanging when a peer dies.
 Tensors on a GPU are moved to host memory for communication (no NCCL); the
@@ -33,7 +37,8 @@ from .._tensor import Tensor, _make
 
 __all__ = ["DistributedError", "init_process_group", "destroy_process_group", "is_initialized", "get_rank",
            "get_world_size", "all_reduce", "broadcast", "all_gather", "barrier", "DistributedDataParallel",
-           "DistributedSampler", "launch", "save_on_rank0"]
+           "DistributedSampler", "launch", "save_on_rank0", "save_sharded", "load_sharded", "latest_checkpoint",
+           "sharding_spec"]
 
 
 class DistributedError(RuntimeError):
@@ -499,3 +504,6 @@ def launch(fn: Callable, nprocs: int, args: Sequence[Any] = (), timeout: float =
             return results
         last_error = failed
     raise DistributedError(f"distributed job failed after {max_restarts + 1} attempt(s):\n{last_error}")
+
+
+from .checkpoint import latest_checkpoint, load_sharded, save_sharded, sharding_spec  # noqa: E402

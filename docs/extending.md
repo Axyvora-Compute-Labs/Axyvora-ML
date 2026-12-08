@@ -74,6 +74,53 @@ Without a lowering, an op exports to ONNX as a node in a custom domain named aft
 standard operators instead, so any ONNX runtime can run it. The `extension` template has a complete
 lowering.
 
+### C++ operators
+
+`ax.library.cpp_op(name, source)` compiles C++ kernels into such an op. It needs `c++`, `clang++` or `g++` (or
+`$CXX`), and no Python headers or pybind11. The kernels see contiguous buffers of `scalar_t`, which is built once
+as `float` and once as `double`:
+
+```python
+swish = ax.library.cpp_op("mylib::swish", """
+    void forward(const scalar_t* x, scalar_t* y, int64_t n) {
+        for (int64_t i = 0; i < n; ++i) y[i] = x[i] / (1 + std::exp(-x[i]));
+    }
+    void backward(const scalar_t* x, const scalar_t* y, const scalar_t* g, scalar_t* dx, int64_t n) {
+        for (int64_t i = 0; i < n; ++i) {
+            scalar_t s = 1 / (1 + std::exp(-x[i]));
+            dx[i] = g[i] * (s + x[i] * s * (1 - s));
+        }
+    }""")
+x = ax.randn(4, 8)
+ax.library.opcheck(swish, x)     # float64 finite differences, ax.jit, .axm round trip, ONNX export
+```
+
+**Kinds of kernel.**
+
+* `kind="elementwise"` (the default): the inputs are broadcast together, and gradients of broadcast
+  inputs are summed back to their shapes.
+* `kind="rows"`: the kernels get `rows, cols`, for softmax- or norm-like ops.
+* `inputs=k`: the number of inputs.
+* `attrs=("alpha",)` or `{"alpha": 1.0}`: named numeric attributes, passed as trailing `double`
+  arguments.
+
+**Build and cache.** The library is cached under `$AXYVORA_CACHE_DIR/cpp_ops` (default
+`~/.cache/axyvora`), keyed by the source, compiler and flags. The first build took 1.4 s here; a
+later import loads it from the cache in about 1 ms. `flags=("-march=native",)` passes compiler
+flags. The tests run on Linux and macOS. Windows builds are untested, and the tests skip there.
+
+**Constraints.**
+
+* Kernels run in-process on CPU arrays with the GIL released, so an out-of-bounds write crashes
+  Python.
+* Gradients are first order: they are treated as constants in higher-order derivatives, and a
+  warning says so.
+* Export works like any custom op: import the definition before `load_model`.
+
+**Speed.** On 1M float32 swish values, the C++ kernel took 2.96 ms, against 3.35 ms for the same
+NumPy expression and 2.6 ms for the built-in `nn.functional.silu`. C++ is for ops Axyvora does not
+have, or for fusing several NumPy passes; a single elementwise built-in is not a speed win.
+
 ## Plugins
 
 A plugin is any installed distribution that declares entry points in one of three groups. The

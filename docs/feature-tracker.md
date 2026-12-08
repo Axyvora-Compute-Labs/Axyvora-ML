@@ -1,0 +1,187 @@
+# Feature tracker
+
+What Axyvora ML implements, measured against the capabilities of a full machine-learning platform
+such as TensorFlow. Each row points at the module that implements the feature and the tests that
+check it. **Done** means implemented and tested on this repository's CI. **Partial** means
+implemented, with the gap named. **Pending** means not implemented yet.
+
+Last updated: 2026-12-08. Measured results for the features added in this round are at the end,
+from `benchmarks/features.py`.
+
+| Status | Count |
+|---|---|
+| Done | 75 |
+| Partial | 8 |
+| Pending | 1 |
+
+## 1. Core execution
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Eager execution | Done | `axyvora` (`Tensor`, `ops`) | define-by-run, the default |
+| Static graph execution | Done | `ax.export` → `InferenceSession`, `ax.compile` | whole-program graphs with a dynamic batch dimension |
+| Function compilation with decorators | Done | `@ax.jit`, `ax.compile(fn)` | `jit` traces per input signature with guards; `compile` optimises the graph |
+| Automatic differentiation | Done | `autograd`, `func` (`grad`, `vjp`, `jvp`, `jacrev`, `hessian`, `vmap`) | any order; `gradcheck` |
+| Gradient tapes | Done | `ax.GradientTape` (`autograd/tape.py`), `tests/test_tape.py` | TensorFlow-style tape over the autograd engine: `watch`, persistent tapes, nested sources, `jacobian`, `stop_recording` |
+| Dynamic computational graphs | Done | autograd | the graph is rebuilt on every call; Python control flow works |
+| Sparse tensors | Done | `ax.sparse` | COO and CSR, differentiable sparse-dense products |
+| Ragged tensors | Done | `ax.ragged`, `tests/test_ragged.py` | values + row splits; differentiable row reductions (gradient-checked), padding/masks, `map_values`, ragged batching |
+| JIT compilation | Done | `ax.jit`, `ax.compile`, `compiler` (CUDA/Triton code generation) | |
+
+## 2. Graph optimisation
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Automatic operator fusion | Done | `compiler.passes`: `fuse_elementwise`, `fuse_normalization`, `fuse_attention`, `fold_affine_into_linear` | |
+| Kernel fusion | Done | `compiler` (fused element-wise kernels; generated CUDA/Triton kernels on GPUs) | GPU code generation is not exercised on the CPU-only test machine |
+| Constant folding | Done | `deploy._fold_constants` (every export, `compile`) | |
+| Dead-code elimination | Done | `deploy` optimiser, `compiler.passes` | |
+| Common-subexpression elimination | Done | `compiler.passes.eliminate_common_subexpressions` | |
+| Execution scheduling | Done | `compiler.schedule.schedule_for_memory`, `tests/test_schedule.py` | memory-aware topological order |
+| Memory optimisation | Done | `compiler.schedule.plan_memory`; `CodegenExecutor` frees dead values; `accel` memory limits | static liveness plan with peak-bytes report |
+| Graph profiling | Done | `CompiledModel` profiling, `utils.Profiler`, `compiler.schedule.plan_memory` | per-node time and memory |
+
+## 3. Neural-network development
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Sequential API | Done | `nn.Sequential` | |
+| Functional API | Done | `nn.Input`, `nn.Model`, `tests/test_functional_model.py` | Keras-style graphs of layers: several inputs and outputs, shared layers, nested models |
+| Model subclassing | Done | `nn.Module` | |
+| CNN, RNN, LSTM, GRU layers | Done | `nn` (`Conv1d/2d`, `ConvTranspose`, pooling, `RNN`, `LSTM`, `GRU` and cells) | |
+| Transformer and attention layers | Done | `nn.Transformer*`, `MultiheadAttention`, fused attention op | |
+| Embedding layers | Done | `nn.Embedding`, `recommender` sparse embeddings | |
+| Advanced normalisation | Done | `LayerNorm`, `RMSNorm`, `GroupNorm`, `InstanceNorm2d`, `BatchNorm`, `nn.utils.weight_norm`, `nn.utils.spectral_norm` | |
+| Custom loss functions | Done | any differentiable function; 20+ built-in losses | |
+| AdamW, RMSprop, SGD | Done | `optim` (and Adam, NAdam, RAdam, Lion, LBFGS, ...) | |
+| Learning-rate scheduling | Done | `optim.lr_scheduler` | |
+| Custom training loops | Done | autograd + optimizers; `Trainer` for the standard loop | |
+
+## 4. Data processing
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Scalable dataset API | Done | `data.Dataset`, `data.Pipeline`, `tests/test_pipeline.py` | `Pipeline`: `map`, `filter`, `shuffle`, `batch`, `padded_batch`, `ragged_batch`, `prefetch`, `cache`, `repeat`, `take`, `interleave` |
+| Parallel data loading | Done | `DataLoader(num_workers=, worker_type="thread"/"process")`, `Pipeline.map(num_parallel_calls=)` | |
+| Batching and prefetching | Done | `DataLoader(prefetch_factor=)`, `Pipeline.batch/prefetch` | |
+| Dataset caching | Done | `Pipeline.cache()` (memory or files) | |
+| Streaming datasets | Done | `data.StreamingDataset`, `ShardedDataset`, `Pipeline.from_generator` | |
+| Image augmentation | Done | `data.transforms` (crops, flips, colour jitter, erasing, noise); `nn.preprocessing` random layers | |
+| Text vectorisation | Done | `nn.preprocessing.TextVectorization` | int, multi-hot, count and TF-IDF outputs, n-grams |
+| Tokenisation | Done | `data.CharTokenizer`, `WordTokenizer`, `BPETokenizer`; `llm` Hugging Face tokenizers | |
+| Preprocessing layers | Done | `nn.preprocessing`, `tests/test_preprocessing.py` | `Normalization`, `Rescaling`, `Discretization`, `CategoryEncoding`, `Hashing`, `StringLookup`, `IntegerLookup`, `TextVectorization`, random image layers |
+
+## 5. Hardware acceleration
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Automatic CPU/GPU detection | Done | `hardware.inventory`, `hardware.choose_device`, `gpu.is_available` | |
+| CUDA acceleration | Partial | `gpu`, `backend` (CuPy), `compiler` CUDA/Triton code generation | implemented, but not exercised by CI (no NVIDIA GPU) |
+| AMD GPU backend | Partial | `gpu.platform()` detects ROCm builds of CuPy | runs through CuPy's HIP build; never run on AMD hardware here |
+| Mixed-precision execution | Done | `amp` (autocast, loss scaling, `MixedPrecisionOptimizer`) | |
+| FP16, BF16, INT8 | Partial | fp16 everywhere; int8 in `quantization` and `firmware`; bf16 in `accel` torch backends and `dtypes.round_to_bfloat16` | NumPy has no bfloat16 arithmetic |
+| SIMD optimisation | Partial | delegated to NumPy's SIMD kernels and the BLAS | no hand-written SIMD |
+| Hardware-specific kernel dispatch | Partial | `backend` (array module per device), float16 GEMMs on the float32 BLAS, `compiler.autotune`, `accel` backends | no per-CPU-feature kernel registry |
+| Memory pooling | Done | `memory.CachingAllocator` | |
+
+## 6. Distributed computing
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Multi-GPU execution | Partial | `distributed` process groups + `gpu` | one process per device; no NCCL |
+| Multi-node training | Done | `distributed.init_process_group(master_addr=, master_port=)` | TCP process group |
+| Data parallelism | Done | `distributed.DistributedDataParallel`, `DistributedSampler` | |
+| Model parallelism | Done | tensor parallelism (`distributed.tensor_parallel`) and pipeline parallelism (`distributed.pipeline_parallel`) | |
+| Pipeline parallelism | Done | `distributed.pipeline_parallel`, `tests/test_pipeline_parallel.py` | GPipe and 1F1B schedules, balanced splits, gradients equal to one process; one pipeline per group |
+| Gradient synchronisation | Done | `all_reduce` in `DistributedDataParallel` | |
+| Distributed checkpointing | Done | `distributed.save_sharded` / `load_sharded`, `tests/test_distributed_checkpoint.py` | per-rank shards + manifest, atomic, resharding on load |
+| Fault-tolerant training | Done | `distributed.launch(max_restarts=)`, `train.TrainingCheckpoint` (exact resume) | |
+
+## 7. Visualisation and monitoring
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| TensorBoard-like dashboard | Done | `tracking.dashboard` (`axyvora dashboard`), TensorBoard event files | live scalars and histograms in the browser, no dependencies |
+| Real-time training metrics | Done | `TrackingCallback`, `TensorBoardCallback`, the dashboard | |
+| Computational graph visualisation | Done | `viewer` (`axyvora view`) | `.axm` and `.onnx` |
+| Model architecture visualisation | Done | `utils.summary`, `viewer` | |
+| Weight and gradient histograms | Done | `SummaryWriter.add_histogram`, dashboard | |
+| GPU utilisation monitoring | Partial | `gpu.utilization()` (NVML), dashboard tiles, `energy` (NVML power), `gpu.memory_*` | implemented through NVML; never run on an NVIDIA GPU here |
+| Memory profiling | Done | `accel.measure_peak`, `gpu.memory_summary`, `compiler.schedule.plan_memory` | |
+| Experiment tracking | Done | `tracking.Tracker`, `ModelRegistry` | |
+| Training performance analysis | Done | `utils.Profiler`, `accel` benchmarks, `hardware.measure` | |
+
+## 8. Production and deployment
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Production inference server | Done | `serving.ModelServer`, `axyvora serve` | CORS for browser clients is opt-in (`cors_origins`) |
+| HTTP and gRPC APIs | Done | `serving` (`GrpcServer`, `GrpcClient`) | gRPC needs `grpcio` |
+| Dynamic batching | Done | `serving` micro-batching | |
+| Model versioning | Done | `ModelServer.add_version`, traffic splits | |
+| Model hot reloading | Done | `ModelServer.reload`, `ModelRepository.poll` | |
+| Model quantisation | Done | `quantization` (int8 weights and activations) | |
+| Lightweight edge runtime | Done | `axyvora-runtime` wheel, `firmware` (C99 for microcontrollers) | |
+| Browser and Node.js inference | Done | `deploy.to_javascript` (`_javascript.py`), `tests/test_javascript.py` | dependency-free module with a small interpreter: MLPs, CNNs (1-D, 2-D and transposed convolutions, pooling, BatchNorm), residual and other branching graphs, norms, attention and Transformer encoders, embeddings, LSTM / GRU, every `nn` activation; checked in Node against the model; ops that would mix the samples of a batch are refused; plain JavaScript without SIMD, 2-6x slower than NumPy (faster: ONNX + onnxruntime-web, not bundled) |
+| Model checkpointing | Done | `ax.save`/`load`, `ModelCheckpoint`, `TrainingCheckpoint`, safetensors | |
+| ONNX import and export | Done | `onnx` (no `onnx` package needed) | |
+| Model serialisation | Done | `serialization`, `.axm` | |
+| Model registry | Done | `tracking.ModelRegistry` | |
+
+## 9. Developer ecosystem
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Python API | Done | PyTorch-style modules, JAX-style transforms, TensorFlow-style tape and functional models | |
+| C++ integration | Partial | `library.cpp_op`, `tests/test_cpp_op.py`; `firmware` (C99) | C++ kernels become operators with gradients (system compiler, cached); running models from C++ is C99 code for MLPs (`firmware`) or ONNX Runtime's C++ API on an ONNX export: there is no native C++ API. `cpp_op` is untested on Windows |
+| JavaScript bindings | Done | `deploy.to_javascript` (inference in the page), `serving.javascript_client` and `axyvora js-client` (`serving/_js_client.py`, `tests/test_js_client.py`) | a dependency-free client for the HTTP API: JSON, KServe v2 binary tensors for every datatype, admin calls, timeouts, cancellation, typed errors. The server's opt-in CORS lets pages on other origins call it. Tested in Node against a live server, not in a browser |
+| Custom operator development | Done | `library.custom_op`, `opcheck`, ONNX domains | |
+| Plugin-based backend architecture | Done | `backend` array modules, `plugins` entry points, `accel.register_backend` | |
+| Model conversion tools | Done | ONNX import/export, Hugging Face checkpoints, safetensors, PyTorch state dicts | |
+| CLI tools | Done | `axyvora` (`serve`, `js-client`, `convert`, `inspect`, `view`, `predict`, `benchmark`, `dashboard`, `accel`, `firmware`, `hft`, `suite`, `init`) | |
+| API documentation | Done | `API_REFERENCE.md`, the guides in `docs/` | |
+| Profiling utilities | Done | `utils.Profiler`, `utils.Timer`, `accel` | |
+
+## Pending
+
+| Feature | Why it is not done |
+|---|---|
+| NCCL collectives for multi-GPU | needs NVIDIA hardware to build and test |
+
+## Measured results for this round
+
+From `python benchmarks/features.py` on the development machine: an 8-core arm64 Mac running in
+Low Power Mode, so absolute times are inflated and the ratios are what matter. Rerun the script to
+get numbers for your machine.
+
+| Feature | Baseline | Result |
+|---|---|---|
+| `GradientTape` + `apply_gradients` training step | `backward()` + `step()`: 0.80 ms | 0.87 ms (1.09x) |
+| `tape.batch_jacobian` (32x4 wrt 32x8) | full `func.jacrev`: 5.0 ms | 0.23 ms |
+| Ragged mean of embeddings, skewed lengths (4% fill) | padding + mask: 91 ms | 3.9 ms (23.5x faster) |
+| Same, uniform lengths 32-64 (76% fill) | padding + mask: 11.5 ms | 9.1 ms (1.27x faster) |
+| `Pipeline.from_tensor_slices().batch(128)`, 20k rows | `DataLoader`: 3.3 ms per epoch | 0.54 ms |
+| `Pipeline.map`, 8 threads, 2 ms of I/O per item | serial: 340 items/s | 2,700 items/s (8.0x) |
+| `Pipeline.map`, 4 threads, CPU-bound SVD | serial | 1.2x (the GIL and BLAS threads limit it) |
+| `TextVectorization` | | adapt 107k docs/s, vectorize 70k docs/s |
+| `compile(schedule="memory")`, 6-branch model | 14.0 MiB peak (tracemalloc) | 5.3 MiB, same results, 0.93x the time |
+| `save_sharded` / `load_sharded`, 48 MB, 1 rank | `ax.save` 0.5-0.96 GB/s (varies between runs), `ax.load` 3.2 GB/s | 1.0 GB/s, 6.2 GB/s |
+| `to_javascript` MLP in Node, batch 1 / 64 | NumPy session: 26 us / 92 us | 80-82 us / 3.7 ms (slower: no BLAS) |
+| `to_javascript` MNIST-size CNN in Node, batch 1 / 32 | NumPy session: 195-197 us / 1.95 ms | 381-385 us / 12.1-12.3 ms |
+| `javascript_client` from Node to a local server, MLP 784-256-10, batch 1 / 64 | JSON `predict()`: 1.02 ms / 29.0-29.2 ms (Python client: 1.36 ms / 49.3-49.6 ms) | binary `infer()`: 0.52-0.57 ms / 0.85-0.87 ms |
+| `cpp_op` swish, 1M float32 | NumPy expression 3.35 ms; built-in `silu` 2.6 ms | 2.96 ms; first build 1.4 s, cached load 1 ms |
+| Functional `nn.Model` forward | `nn.Sequential`: 28.5 us | 31.3 us (1.10x) |
+| `Module.__call__` symbolic-call hook | `nn.Linear(4, 4)` call: 5.6 us | +0.03 to 0.17 us per call across runs, when nothing is being built |
+| Dashboard metrics API, 200k logged values | | first load 1.2 s, then 0.6 ms per poll |
+| Pipeline parallelism, 4 processes, 8 x `Linear(1024)` MLP | one process: 32.1 MiB of parameters, 49.1 MiB peak | 8.0 MiB of parameters and 22.8 MiB peak per rank (1F1B; 27.9 MiB with GPipe), but 0.48-1.04x the speed: slower or equal on one CPU |
+
+Three results changed the code during this round:
+
+* `Pipeline` batching first measured 9.5x slower than `DataLoader`. `batch()` now slices whole
+  batches from `from_tensor_slices`.
+* The JavaScript dense kernel was register-blocked: batch 1 went from 139 to 77 us, and batch 64
+  from 9.1 to 3.8 ms. The later general interpreter (CNNs, attention, ...) costs about 5% at batch 1
+  on that MLP (81 us) and is about 5% faster at batch 64, measured side by side; passing each
+  convolution group its own weight views instead of an offset made batch 64 about 7% faster.
+* `nn.Model` got a fast path for single-input layer calls: its overhead over `Sequential` went from
+  1.27x to 1.10x.

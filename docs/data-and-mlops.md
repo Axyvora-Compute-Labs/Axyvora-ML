@@ -2,6 +2,9 @@
 
 ## Data loading with worker processes
 
+For a `tf.data`-style chained pipeline (`map` on threads, `shuffle`, `padded_batch` / `ragged_batch`,
+`prefetch`, `cache`), see `ax.data.Pipeline` in [Coming from TensorFlow](tensorflow-style.md#input-pipelines).
+
 ```python
 loader = DataLoader(dataset, batch_size=64, shuffle=True, num_workers=4, worker_type="process",
                     persistent_workers=True, transform=augment)
@@ -81,6 +84,41 @@ print(tracker.compare("cifar10", ["test_accuracy"], params=["lr"]))
 
 Runs are plain files (`meta.json`, `metrics.jsonl`, `artifacts/`); a run that raises is marked `FAILED`. The
 environment (versions, git commit) is recorded automatically.
+
+### Live dashboard
+
+```bash
+axyvora dashboard --root experiments          # http://127.0.0.1:6006 (opens a browser tab)
+```
+
+```python
+from axyvora.tracking import serve_dashboard
+dash = serve_dashboard("experiments", block=False)      # next to training, or in a notebook
+print(dash.url); ...; dash.shutdown()
+```
+
+The page polls every two seconds, so a run being trained in another process appears and updates
+while it logs. It shows:
+
+* one chart per metric with up to eight runs overlaid. Each run keeps its colour while it is
+  selected. The charts have a crosshair tooltip with every run's value at a step (arrow keys work
+  too), and smoothing with the raw values kept faint behind the smoothed line;
+* weight and gradient histograms over time, as a heat map. Log them with `run.log_histogram(key, values, step)`
+  or `TrackingCallback(run, histograms=True)`;
+* tiles for CPU load, memory (with `psutil`) and GPU utilisation (with NVML);
+* a run table with status, parameters and last values.
+
+The page works in light and dark mode and needs no external assets.
+
+**How it reads data.** Metrics and histograms are read incrementally: each poll asks for the bytes
+past the offset it already has. In the benchmark, the first load of a run with 200,000 logged values
+(13 MB) took 1.2 s, and later polls took 0.6 ms. A diverged loss (`NaN`, `inf`) is shown as such:
+Python writes `NaN` to `metrics.jsonl`, and the server sends it as a string, because browsers reject
+it as JSON.
+
+**Security.** The server only opens run directories found under `--root`, and it binds to
+`127.0.0.1` by default. It has no authentication: bind to another address only on a trusted
+network.
 
 ## TensorBoard
 

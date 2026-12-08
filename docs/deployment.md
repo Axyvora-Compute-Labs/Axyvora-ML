@@ -118,6 +118,68 @@ matmul), so Axyvora, the `.axm` file and the ONNX export (`Round` / `Clip` / `Ca
 agree. **Speed:** NumPy has no int8 GEMM, so in Axyvora's own runtime the int8 modes are slower than fp32. In
 ONNX Runtime they are faster (BENCHMARKS.md, run 3). The int8 modes are inference-only (not differentiable).
 
+## JavaScript (browsers, Node, Deno, Bun)
+
+`ax.deploy.to_javascript(model, example_inputs, "model.mjs")` writes one dependency-free ES module (or CommonJS
+with `module="cjs"`). The weights are embedded in it: float32, or int8 with per-row scales with
+`quantize="int8"`, about 4× smaller. No WebAssembly, runtime library or fetch is needed:
+
+```js
+import { predict, INPUT_SHAPE, INPUT_SIZE, OUTPUT_SHAPE } from "./model.mjs";
+const y = predict(new Float32Array(batch * INPUT_SIZE));   // Float32Array(batch * OUTPUT_SIZE)
+```
+
+The module holds a small interpreter (26 KB of source, 7 KB gzipped) and the program it runs: the
+exported graph after common-subexpression elimination, BatchNorm folding and LayerNorm fusion. It
+covers:
+
+| Kind | Layers and ops |
+|---|---|
+| Dense | `Linear`, `MatMul` (with a constant or between two activations), embeddings (`Embedding`) |
+| Convolution | `Conv2d` and `Conv1d` with any stride, padding, dilation and groups (depthwise too), `ConvTranspose2d` / `1d`, max and average pooling, adaptive and global average pooling |
+| Normalization | BatchNorm (folded into the convolution, or per-channel arithmetic), `LayerNorm`, `RMSNorm`, `GroupNorm`, `InstanceNorm2d` |
+| Sequence | attention (`MultiheadAttention`, `TransformerEncoderLayer` with `batch_first=True`, `F.scaled_dot_product_attention` with causal or constant masks and grouped key/value heads), `LSTM` / `GRU` (unrolled by the exporter) |
+| Elementwise | every activation in `nn` (ReLU family, GELU, SiLU, ELU / CELU / SELU, softplus, PReLU, hardswish, ...), arithmetic with NumPy broadcasting, comparisons, `where`, `clip`, `exp` / `log` / `sqrt` / trigonometry, `round` (half to even), casts |
+| Reductions | `sum`, `mean`, `max`, `min`, `prod`, `var` / `std`, `logsumexp`, `argmax` / `argmin`, `any` / `all`, softmax and log-softmax over any axis, `cumsum` |
+| Data movement | reshape / flatten / squeeze (free: no copy), transpose, slicing, `concatenate`, padding, `flip`, `repeat` / `tile`, nearest and bilinear `Upsample`, `PixelShuffle` |
+
+Residual connections and other branches are fine: the program is a graph over value slots. Each
+buffer is released after its last read, and elementwise ops write into their input when nothing
+else reads it (never into the caller's array). The batch size is free at run time, even for a
+program exported with a fixed batch, because every sample is computed on its own. So an op that
+would mix the samples of a batch is refused with `ChainError` instead of being compiled wrongly:
+a reduction, softmax or concatenation over the batch axis, a reshape that merges the batch with
+another axis (use `x.reshape(x.shape[0], -1)`), indexing the batch, or a model whose output does
+not have the batch first. Ops outside the table (random sampling, `linalg`, two model inputs, an
+attention mask computed at run time) are refused the same way, with the reason. The data
+movement ops are compiled from what they do: each is run once on an input holding every element's
+own index, and the result is stored as a strided view, a scatter or an explicit index map.
+
+Values are float32 and sums run in double precision, so outputs match the float32 model to about
+1e-7 relative (the tests allow 1e-4). The tests run every model family above in Node against the
+model, and also check repeated calls, batch 1 against a larger batch, and that the input array is
+left untouched. `quantize="int8"` stores dense and convolution weights as int8 with per-output-row
+scales: about 4× less weight data, and outputs equal to the float32 model with those rounded
+weights. Integer outputs (`argmax`) come back as whole numbers in the `Float32Array`; integer inputs
+(token ids) are passed as numbers and must be row indices of the embedding table.
+
+**Speed.** The kernels are plain JavaScript (register-blocked matrix product; convolutions as
+im2col plus that product), with no SIMD. In Node 24 on the development machine (macOS, Low Power
+Mode on, `python benchmarks/features.py --only js`, two runs):
+
+| Model | Batch | JavaScript | NumPy `InferenceSession` |
+|---|---|---|---|
+| 64-256-256-10 MLP | 1 | 80-82 µs | 26 µs |
+| 64-256-256-10 MLP | 64 | 3.7 ms | 0.09 ms (BLAS) |
+| MNIST-size CNN (two 3×3 conv + ReLU + 2×2 max pool, dense) | 1 | 381-385 µs | 195-197 µs |
+| MNIST-size CNN | 32 | 12.1-12.3 ms | 1.95 ms |
+
+That is fine for interactive single predictions, not for bulk scoring. Compared with the earlier
+MLP-only runtime on the same machine, the general interpreter is about 5% slower on the MLP at
+batch 1 (81 µs against 77 µs) and about 5% faster at batch 64. For speed, and for models outside
+the table, export to ONNX (`ax.onnx.export`) and run it with onnxruntime-web (WebAssembly SIMD,
+WebGPU).
+
 ## Runtime-only package
 
 To run or serve exported models on a machine that never trains, build the inference-only wheel:
@@ -167,6 +229,7 @@ with ModelServer({"digits": "digits.axm"}, host="0.0.0.0", port=8080) as server:
 | `POST /v1/repository:reload` | *admin* — re-scan the model repository now |
 | `GET /v2`, `/v2/health/{live,ready}`, `/v2/models/<name>[/versions/<v>][/ready]` | KServe v2 server/model metadata and readiness |
 | `POST /v2/models/<name>[/versions/<v>]/infer` | KServe v2 inference (JSON tensors or Triton's binary tensor extension) |
+| `OPTIONS <any path>` | CORS preflight, answered only when `cors_origins` is set (see [Browsers and CORS](#browsers-and-cors)) |
 
 Request bodies (JSON):
 
@@ -196,6 +259,93 @@ from axyvora.serving import ModelClient
 client = ModelClient("http://localhost:8080")
 client.health(); client.models(); client.predict("digits", images)["probs"]
 ```
+
+### JavaScript client
+
+```bash
+axyvora js-client axyvora-client.mjs      # or axyvora.serving.javascript_client("axyvora-client.mjs")
+```
+
+This writes one dependency-free file of about 24 KB for browsers, Node 18+, Deno and Bun. It is an ES module;
+pass `--module cjs`, or a name ending in `.cjs`, for CommonJS. It covers what the Python client does, plus the
+KServe v2 protocol with binary tensors:
+
+```js
+import { ModelClient, tensor, toNested } from "./axyvora-client.mjs";
+
+const client = new ModelClient("http://localhost:8080", { apiKey: "key-for-apps-1", timeout: 10000 });
+const { outputs, modelVersion } = await client.predict("digits", rows);   // JSON: nested arrays in and out
+const res = await client.infer("digits", tensor(pixels, [1, 784]));       // v2: typed arrays as raw bytes
+res.outputs.output.data;           // Float32Array
+toNested(res.outputs.output);      // nested arrays
+```
+
+| Call | Request |
+|---|---|
+| `health()`, `ready()`, `models()`, `metadata(model, {version})`, `metrics()` | probes, signatures, Prometheus text |
+| `predict(model, inputs, {version, routingKey, requestId})` | `POST /v1/models/<model>:predict` (JSON) |
+| `infer(model, inputs, {version, routingKey, outputs, binary, id})` | `POST /v2/models/<model>/infer`, binary tensors unless `binary: false` |
+| `setTraffic(model, weights)`, `setDefaultVersion`, `unloadVersion`, `reload()` | the admin calls (an admin key) |
+| `request(method, path, {body})` | any other endpoint |
+
+* **Results:** `predict` resolves to `{outputs, modelVersion, latencyMs, requestId}`. `infer` resolves to
+  `{outputs, modelName, modelVersion, id, requestId}`. Each result names the version that answered it, so the
+  calls are safe to run concurrently with `Promise.all`. `client.lastModelVersion` mirrors the Python client's
+  `last_model_version`.
+* **Inputs:** nested arrays, typed arrays, or `tensor(data, shape, datatype)`, given as `{name: value}` or alone
+  for a single-input model. `predict` sends them as JSON numbers. `infer` keeps a typed array's type:
+  `Float32Array` is sent as FP32, `BigInt64Array` as INT64, and so on. It gives a plain array the datatype the
+  model declares, looking the signature up once per model and caching it.
+* **`infer` outputs:** typed arrays. FP16 is decoded to `Float32Array`; the client encodes FP16 with a single
+  rounding to nearest even. INT64 and UINT64 are `BigInt64Array` and `BigUint64Array`, exact beyond 2^53. BOOL
+  is a `Uint8Array`.
+* **NaN and Infinity:** JSON cannot carry them. `predict` returns them as `null`, and `infer` with
+  `binary: false` fails with an error that says so. Binary `infer`, the default, carries them exactly.
+* **Errors:** an HTTP error rejects with `ServerError`, which has `status`, a `message` such as
+  `HTTP 404: model 'x' not found`, and the `requestId`. A timeout rejects with a `TimeoutError`; `timeout` is in
+  milliseconds, 30000 by default, and can be set per call. An `AbortSignal` passed as `signal` cancels a call
+  with an `AbortError`. A network failure rejects with the runtime's `fetch` error.
+
+The client uses only web-standard APIs: `fetch`, `AbortController`, typed arrays and `TextEncoder`.
+`tests/test_js_client.py` runs it in Node against a live server: every datatype, FP16 rounding, traffic splits
+with 48 concurrent calls, errors, timeouts, cancellation and the admin calls. It is not tested in a browser.
+
+Measured from Node 24 against a local server (MLP 784-256-10, one request at a time, no micro-batching wait;
+`python benchmarks/features.py --only js_client`):
+
+| Request | batch 1 | batch 64 |
+|---|---|---|
+| `predict()`, JSON | 1.02 ms | 29.0-29.2 ms |
+| `infer()`, binary tensors | 0.52-0.57 ms | 0.85-0.87 ms |
+| Python `ModelClient.predict()`, JSON, for reference | 1.36 ms | 49.3-49.6 ms |
+
+Binary `infer()` was about 2x faster than JSON at batch 1 and about 34x faster at batch 64. At that size most
+of the JSON time goes to writing 50,000 numbers as text and parsing them back. The ranges come from two runs.
+The machine was in Low Power Mode, and the client and server shared it.
+
+### Browsers and CORS
+
+A page on another origin, such as a web app at `https://app.example.com`, can call the server only if the
+server allows that origin:
+
+```bash
+axyvora serve digits=digits.axm --cors-origin https://app.example.com    # repeatable; '*' allows any origin
+```
+
+```python
+ModelServer({"digits": "digits.axm"}, cors_origins=["https://app.example.com"])
+```
+
+The server then:
+
+* answers preflight `OPTIONS` requests, without credentials, because browsers send preflights without them;
+* allows the request headers the API uses: `Authorization`, `Content-Type`, `X-API-Key`, `X-Request-ID`,
+  `X-Routing-Key` and `Inference-Header-Content-Length`;
+* lets pages read `X-Request-ID`, `X-Model-Version` and `Inference-Header-Content-Length`.
+
+Without `cors_origins` (the default) nothing changes. CORS is not authentication: clients outside a browser can
+still call the server, so keep API keys on. An API key in a public web page is visible to every visitor. Give
+pages a key with only the `predict` role, or put your own backend or an API gateway in front.
 
 ### Versions, A/B tests and canaries
 
@@ -298,6 +448,8 @@ not supported.
 
 With `access_log=True` (default) every request emits one JSON line on the `axyvora.serving.access` logger:
 `{"rid", "method", "path", "status", "latency_ms", "client", "principal", "model", "version", "rows"}`.
+`status` is 499 when the client closed the connection before the response arrived, after its timeout or a
+cancel. Such requests are logged at INFO, not as errors.
 
 ### Throughput
 
@@ -327,3 +479,5 @@ accepting requests, finishes in-flight batches).
   those. Enable `APIKeyAuth` (or your own authenticator) whenever the server is reachable beyond localhost;
   the CLI warns when binding to a public address without keys.
 * Request bodies are limited (`--max-body-mb`, default 16 MB) and slow clients time out.
+* CORS is off by default. `--cors-origin` / `cors_origins` lets pages on those origins read responses; it is not
+  access control. An API key shipped in a web page is public.

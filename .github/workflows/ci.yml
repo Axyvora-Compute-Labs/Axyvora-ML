@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install "ruff>=0.5"
-      - run: ruff check src tests examples benchmarks tools
+      - run: ruff check src tests examples benchmarks tools usecases
       - name: Lint the GitHub Actions workflows (actionlint, with shellcheck)
         uses: docker://rhysd/actionlint:1.7.12
         with:

@@ -1,4 +1,4 @@
-"""Automatic differentiation: graph engine, grad-mode control and custom ops.
+"""Automatic differentiation: graph engine, grad-mode control, gradient tapes and custom ops.
 
 Custom differentiable ops subclass :class:`Function`::
 
@@ -18,8 +18,9 @@ from .._state import enable_grad, inference_mode, is_grad_enabled, no_grad, set_
 from .._tensor import Context, Function
 from .engine import backward, grad
 from .gradcheck import gradcheck, gradgradcheck
+from .tape import GradientTape
 
 __all__ = [
     "Function", "Context", "backward", "grad", "gradcheck", "gradgradcheck", "no_grad",
-    "enable_grad", "set_grad_enabled", "is_grad_enabled", "inference_mode",
+    "enable_grad", "set_grad_enabled", "is_grad_enabled", "inference_mode", "GradientTape",
 ]

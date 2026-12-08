@@ -130,8 +130,8 @@ for x, y in loader:
 scale and skip the step on inf/NaN, double it after `growth_interval` clean steps). A test shows a gradient of
 1e-8 — below float16's smallest subnormal — survives with loss scaling and vanishes without it.
 
-On the NumPy (CPU) backend float16 arithmetic is emulated by NumPy: it halves memory but runs *slower* than
-float32. bfloat16 compute is not available on the NumPy backend.
+On the NumPy (CPU) backend float16 matrix products run on the float32 BLAS and elementwise float16 math is
+emulated by NumPy: it halves the memory of weights and caches but runs *slower* than float32. bfloat16 compute is not available on the NumPy backend.
 
 ## Limitations
 

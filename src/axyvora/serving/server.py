@@ -22,7 +22,9 @@ Endpoints::
     POST   /v2/models/<name>[/versions/<v>]/infer                                  KServe v2 inference
 
 Responses carry ``X-Request-ID`` and ``X-Model-Version``. Send ``X-Routing-Key``
-to pin a caller to one side of a traffic split. TLS is not terminated here: put
+to pin a caller to one side of a traffic split. Browser pages on other origins
+may call the API when their origin is listed in ``cors_origins`` (CORS headers
+and ``OPTIONS`` preflights; off by default). TLS is not terminated here: put
 a reverse proxy or load balancer in front when exposing the server.
 """
 
@@ -37,7 +39,7 @@ import time
 import uuid
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Optional, Sequence, Union
 
 import numpy as np
 
@@ -311,6 +313,27 @@ _V1_MODEL = re.compile(r"^/v1/models/([^/:]+)(?:/versions/([^/:]+))?$")
 _V2_INFER = re.compile(r"^/v2/models/([^/]+)(?:/versions/([^/]+))?/infer$")
 _V2_MODEL = re.compile(r"^/v2/models/([^/]+)(?:/versions/([^/]+))?(/ready)?$")
 _ADMIN = re.compile(r"^/v1/models/([^/:]+)(?::reload|/traffic|/default|/versions/([^/:]+))$")
+_CORS_ALLOW_HEADERS = ("Authorization, Content-Type, X-API-Key, X-Request-ID, X-Routing-Key, "
+                       "Inference-Header-Content-Length")
+_CORS_EXPOSE_HEADERS = "X-Request-ID, X-Model-Version, Inference-Header-Content-Length"
+_ORIGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^/?#\s]+$", re.IGNORECASE)
+
+
+def _cors_origins(origins: Union[str, Sequence[str], None]) -> frozenset:
+    """``None`` -> no CORS; ``"*"`` -> any origin; else exact ``scheme://host[:port]`` origins (case-insensitive)."""
+    if origins is None:
+        return frozenset()
+    out = set()
+    for o in [origins] if isinstance(origins, str) else origins:
+        o = str(o).strip().rstrip("/")
+        if o != "*" and not _ORIGIN.match(o):
+            raise ValueError(f"CORS origin {o!r} must be '*' or scheme://host[:port], e.g. https://app.example.com")
+        out.add(o.lower())
+    return frozenset(out)
+
+
+class _ClientGone(Exception):
+    """Writing the response failed because the client closed the connection (its timeout, a cancel)."""
 
 
 class _Reply(Exception):
@@ -338,14 +361,22 @@ class _Handler(BaseHTTPRequestHandler):
               headers: Optional[dict] = None) -> None:
         body = payload if isinstance(payload, bytes) else (
             payload.encode() if isinstance(payload, str) else json.dumps(payload).encode())
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Request-ID", getattr(self, "_rid", ""))
-        for k, v in (headers or {}).items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
+        self._respond(code, {"Content-Type": content_type, "Content-Length": str(len(body)),
+                             "X-Request-ID": getattr(self, "_rid", ""), **self._cors(), **(headers or {})}, body)
+
+    def _respond(self, code: int, headers: dict, body: bytes = b"") -> None:
+        try:
+            self._discard_body()
+            self.send_response(code)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError) as e:
+            raise _ClientGone() from e
         self._status = code
 
     def _error(self, code: int, message: str) -> None:
@@ -359,6 +390,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._status = 0
         self._principal = None
         self._log_extra: dict = {}
+        self._body_read = False
         path = self.path.split("?", 1)[0].rstrip("/") or "/"
         self._v2 = path == "/v2" or path.startswith("/v2/")
         return path
@@ -378,11 +410,46 @@ class _Handler(BaseHTTPRequestHandler):
         self._principal = principal
 
     def _raw_body(self) -> bytes:
-        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0:
+            raise _Reply(400, "invalid Content-Length")
         if length > self.app.max_body_bytes:
-            self.close_connection = True
             raise _Reply(413, f"request body exceeds {self.app.max_body_bytes} bytes")
+        self._body_read = True
         return self.rfile.read(length)
+
+    def _discard_body(self) -> None:
+        """Consume a request body the handler did not read (an error or a body-less route), so the next
+        request on this keep-alive connection starts at its request line, as nginx discards request bodies.
+        Closing instead would reset a client that is still uploading, which then loses the response. Bodies
+        over ``max_body_bytes`` (or with an invalid length) close the connection after the response."""
+        if getattr(self, "_body_read", True):
+            return
+        self._body_read = True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if 0 < length <= self.app.max_body_bytes:
+            self.rfile.read(length)
+        elif length != 0:
+            self.close_connection = True
+
+    def _cors(self) -> dict:
+        """CORS response headers for the request's ``Origin`` (empty when CORS is off or the origin is not allowed)."""
+        allowed = self.app.cors_origins
+        origin = self.headers.get("Origin")
+        if not allowed or not origin:
+            return {}
+        if "*" in allowed:
+            return {"Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": _CORS_EXPOSE_HEADERS}
+        if origin.lower() in allowed:
+            return {"Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": _CORS_EXPOSE_HEADERS,
+                    "Vary": "Origin"}
+        return {"Vary": "Origin"}
 
     def _body(self) -> Any:
         try:
@@ -407,12 +474,19 @@ class _Handler(BaseHTTPRequestHandler):
     def _dispatch(self, fn: Callable[[str], None]) -> None:
         path = self._begin()
         try:
-            fn(path)
-        except _Reply as r:
-            self._error(r.code, str(r))
-        except Exception:  # noqa: BLE001 - never leak internals to clients
-            logger.exception("request %s failed", self._rid)
-            self._error(500, "internal server error")
+            try:
+                fn(path)
+            except _Reply as r:
+                self._error(r.code, str(r))
+            except _ClientGone:
+                raise
+            except Exception:  # noqa: BLE001 - never leak internals to clients
+                logger.exception("request %s failed", self._rid)
+                self._error(500, "internal server error")
+        except _ClientGone:  # the client timed out or cancelled: nobody is left to answer
+            self.close_connection = True
+            self._status = 499
+            logger.info("request %s: the client closed the connection before the response", self._rid)
         finally:
             self._access_log(path)
 
@@ -427,6 +501,21 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         self._dispatch(self._delete)
+
+    def do_OPTIONS(self) -> None:  # noqa: N802 - CORS preflight
+        if not self.app.cors_origins:  # unchanged behaviour without CORS: the stdlib's 501
+            self.send_error(501, f"Unsupported method ({self.command!r})")
+            return
+        self._dispatch(self._options)
+
+    def _options(self, path: str) -> None:
+        # Browsers send preflights without credentials, so they are answered before any authentication.
+        cors = self._cors()
+        if "Access-Control-Allow-Origin" not in cors:
+            raise _Reply(403, "origin not allowed by the server's CORS settings")
+        self._respond(204, {**cors, "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+                            "Access-Control-Allow-Headers": _CORS_ALLOW_HEADERS, "Access-Control-Max-Age": "600",
+                            "X-Request-ID": self._rid, "Content-Length": "0"})
 
     # -- GET --------------------------------------------------------------- #
     def _get(self, path: str) -> None:
@@ -635,6 +724,9 @@ class ModelServer:
         public_paths: paths reachable without credentials (probes and metrics by default).
         grpc_port: also serve the KServe v2 gRPC protocol on this port (needs ``grpcio``).
         access_log: emit one JSON line per request on the ``axyvora.serving.access`` logger.
+        cors_origins: browser origins allowed to call the API from their pages (``"https://app.example.com"``,
+            a list of them, or ``"*"`` for any). ``None`` (default) sends no CORS headers. CORS only lets
+            browsers read responses; it is not authentication, so combine it with ``auth``.
 
     Example::
 
@@ -649,7 +741,9 @@ class ModelServer:
                  max_body_bytes: int = 16 * 1024 * 1024, *, repository: Optional[str] = None,
                  poll_interval: Optional[float] = None, auth: Optional[Authenticator] = None,
                  public_paths: Optional[set] = None, grpc_port: Optional[int] = None,
-                 access_log: bool = True, monitors: Optional[dict] = None) -> None:
+                 access_log: bool = True, monitors: Optional[dict] = None,
+                 cors_origins: Union[str, Sequence[str], None] = None) -> None:
+        cors = _cors_origins(cors_origins)  # validated before any model is loaded
         if models is None:
             models = {}
         elif not isinstance(models, dict):
@@ -676,6 +770,7 @@ class ModelServer:
         self.public_paths = set(public_paths) if public_paths is not None else {
             "/healthz", "/livez", "/readyz", "/metrics", "/v2/health/live", "/v2/health/ready"}
         self.access_log = access_log
+        self.cors_origins = cors
         self.max_body_bytes = max_body_bytes
         self.httpd = _Server((host, port), _Handler)
         self.httpd.app = self  # type: ignore[attr-defined]

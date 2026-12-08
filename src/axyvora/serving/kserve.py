@@ -116,8 +116,10 @@ def rest_response(model: str, version: str, outputs: dict[str, np.ndarray], want
     for name, arr in outputs.items():
         if wanted is not None and "*" not in wanted and name not in wanted:
             continue
-        arr = np.ascontiguousarray(np.asarray(arr))
-        entry = {"name": name, "datatype": DTYPE_TO_V2.get(arr.dtype, "FP32"), "shape": list(arr.shape)}
+        arr = np.asarray(arr)
+        shape = list(arr.shape)  # before ascontiguousarray, which turns 0-d (scalar) outputs into shape [1]
+        arr = np.ascontiguousarray(arr)
+        entry = {"name": name, "datatype": DTYPE_TO_V2.get(arr.dtype, "FP32"), "shape": shape}
         if wanted is not None and wanted.get(name, wanted.get("*", False)):
             data = arr.astype(arr.dtype.newbyteorder("<"), copy=False).tobytes()
             entry["parameters"] = {"binary_data_size": len(data)}
@@ -201,11 +203,13 @@ def encode_infer_response(model: str, version: str, request_id: str, outputs: di
     for name, arr in outputs.items():
         if wanted is not None and name not in wanted:
             continue
-        arr = np.ascontiguousarray(np.asarray(arr))
+        arr = np.asarray(arr)
+        shape = list(arr.shape)  # kept for 0-d outputs, which ascontiguousarray makes 1-d
+        arr = np.ascontiguousarray(arr)
         dt = DTYPE_TO_V2.get(arr.dtype)
         if dt is None:
             arr, dt = arr.astype(np.float32), "FP32"
-        tensors.append({"name": name, "datatype": dt, "shape": list(arr.shape)})
+        tensors.append({"name": name, "datatype": dt, "shape": shape})
         raw.append(arr.astype(arr.dtype.newbyteorder("<"), copy=False).tobytes())
     return {"model_name": model, "model_version": version, "id": request_id or None, "outputs": tensors,
             "raw_output_contents": raw}

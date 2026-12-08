@@ -30,6 +30,10 @@ class _RemovableHandle:
 
 _hook_id = 0
 
+#: ``(is_symbolic(args, kwargs), record(module, args, kwargs))``, installed by the functional API
+#: (``nn.Input``) the first time it is used; until then ``Module.__call__`` pays one global lookup.
+_symbolic_hook: Optional[tuple] = None
+
 
 def _next_hook_id() -> int:
     global _hook_id
@@ -180,6 +184,8 @@ class Module:
         raise NotImplementedError(f"Module [{type(self).__name__}] is missing the required \"forward\" function")
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        if _symbolic_hook is not None and _symbolic_hook[0](args, kwargs):
+            return _symbolic_hook[1](self, args, kwargs)  # building an nn.Model graph
         d = self.__dict__
         pre, post = d["_forward_pre_hooks"], d["_forward_hooks"]
         if pre:

@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 
 from .._tensor import Function
-from ._helpers import xp_of
+from ._helpers import matmul, xp_of
 
 
 # --------------------------------------------------------------------------- #
@@ -113,12 +113,12 @@ def conv2d_forward(x, w, stride, padding, dilation, groups):
     m = n * ho * wo
     cols = _im2col_nhwc(xp, xt, (kh, kw), (ho, wo), stride, dilation)  # (N, Ho, Wo, K, C)
     if groups == 1:
-        out = cols.reshape(m, k * c) @ w.transpose(2, 3, 1, 0).reshape(k * c, o)
+        out = matmul(cols.reshape(m, k * c), w.transpose(2, 3, 1, 0).reshape(k * c, o))
     else:
         og = o // groups
         cgrp = cols.reshape(m, k, groups, cg).transpose(2, 0, 1, 3).reshape(groups, m, k * cg)
         wg = w.reshape(groups, og, cg, kh, kw).transpose(0, 3, 4, 2, 1).reshape(groups, k * cg, og)
-        out = (cgrp @ wg).transpose(1, 0, 2).reshape(m, o)
+        out = matmul(cgrp, wg).transpose(1, 0, 2).reshape(m, o)
     return xp.ascontiguousarray(out.reshape(n, ho, wo, o).transpose(0, 3, 1, 2))
 
 
@@ -136,12 +136,12 @@ def conv2d_input_grad(gy, w, in_hw, stride, padding, dilation, groups):
     dh, dw = dilation
     g2 = gy.transpose(0, 2, 3, 1).reshape(m, o)
     if groups == 1:
-        cols = g2 @ w.transpose(0, 2, 3, 1).reshape(o, k * c)
+        cols = matmul(g2, w.transpose(0, 2, 3, 1).reshape(o, k * c))
     else:
         og = o // groups
         gg = g2.reshape(m, groups, og).transpose(1, 0, 2)
         wg = w.reshape(groups, og, cg, kh, kw).transpose(0, 1, 3, 4, 2).reshape(groups, og, k * cg)
-        cols = (gg @ wg).reshape(groups, m, k, cg).transpose(1, 2, 0, 3).reshape(m, k * c)
+        cols = matmul(gg, wg).reshape(groups, m, k, cg).transpose(1, 2, 0, 3).reshape(m, k * c)
     cols = cols.reshape(n, ho, wo, kh, kw, c)
     gx = xp.zeros((n, h + pt + pb, wdt + pl + pr, c), dtype=xp.result_type(gy, w))
     for i in range(kh):
@@ -162,12 +162,12 @@ def conv2d_weight_grad(x, gy, kernel, stride, padding, dilation, groups):
     cols = _im2col_nhwc(xp, _nhwc_padded(xp, x, padding), kernel, (ho, wo), stride, dilation)
     g2 = gy.transpose(0, 2, 3, 1).reshape(m, o)
     if groups == 1:
-        gw = (g2.T @ cols.reshape(m, k * c)).reshape(o, kh, kw, c).transpose(0, 3, 1, 2)
+        gw = matmul(g2.T, cols.reshape(m, k * c)).reshape(o, kh, kw, c).transpose(0, 3, 1, 2)
     else:
         cg, og = c // groups, o // groups
         cgrp = cols.reshape(m, k, groups, cg).transpose(2, 0, 1, 3).reshape(groups, m, k * cg)
         gg = g2.reshape(m, groups, og).transpose(1, 2, 0)
-        gw = (gg @ cgrp).reshape(groups, og, kh, kw, cg).transpose(0, 1, 4, 2, 3).reshape(o, cg, kh, kw)
+        gw = matmul(gg, cgrp).reshape(groups, og, kh, kw, cg).transpose(0, 1, 4, 2, 3).reshape(o, cg, kh, kw)
     return xp.ascontiguousarray(gw)
 
 

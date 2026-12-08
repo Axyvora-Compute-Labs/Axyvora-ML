@@ -47,11 +47,14 @@ nav:
       - Classical ML: classical-ml.md
       - HFT toolkit: hft.md
       - Firmware for microcontrollers: firmware.md
+      - Accel: accel.md
   - Performance: performance.md
   - Compiler, profiling & GPU: compiler-and-gpu.md
   - Coming from PyTorch / JAX: coming-from-pytorch.md
+  - Coming from TensorFlow / Keras: tensorflow-style.md
   - Develop:
       - Architecture: architecture.md
       - Extending Axyvora: extending.md
       - CI/CD: ci-cd.md
       - Roadmap: roadmap.md
+      - Feature tracker: feature-tracker.md

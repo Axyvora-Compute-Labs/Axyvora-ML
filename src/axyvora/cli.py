@@ -1,4 +1,4 @@
-"""Command line interface: ``axyvora {info,init,suite,serve,inspect,view,predict,benchmark,convert,firmware,hft}``.
+"""Command line interface: ``axyvora <command>`` (``axyvora -h`` lists them).
 
 Every command that reads a model accepts ``.axm`` and ``.onnx`` files. Installed packages can add
 commands through the ``axyvora.cli`` entry-point group (see :mod:`axyvora.plugins`).
@@ -146,7 +146,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
                          max_batch_size=args.max_batch_size, batch_timeout_ms=args.batch_timeout_ms,
                          max_body_bytes=args.max_body_mb * 1024 * 1024, repository=args.repository,
                          poll_interval=args.poll_interval if args.repository else None, auth=auth,
-                         grpc_port=args.grpc_port, access_log=not args.no_access_log)
+                         grpc_port=args.grpc_port, access_log=not args.no_access_log, cors_origins=args.cors_origin)
 
     def stop(signum: int, frame: object) -> None:
         logging.getLogger("axyvora.serving").info("received signal %s, shutting down", signum)
@@ -158,6 +158,19 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     print(f"Axyvora model server listening on {server.url}{grpc_note} (models: {', '.join(server.models)})",
           flush=True)
     server.serve_forever()
+    return 0
+
+
+def _cmd_js_client(args: argparse.Namespace) -> int:
+    from .serving import javascript_client
+
+    module = args.module or ("cjs" if args.out and args.out.endswith(".cjs") else "esm")
+    out = args.out or ("axyvora-client.cjs" if module == "cjs" else "axyvora-client.mjs")
+    if out == "-":
+        sys.stdout.write(javascript_client(module=module))
+        return 0
+    src = javascript_client(out, module=module)
+    print(f"wrote {out} ({len(src.encode()):,} bytes, {'CommonJS' if module == 'cjs' else 'ES module'})")
     return 0
 
 
@@ -379,6 +392,32 @@ def _cmd_firmware(args: argparse.Namespace) -> int:
     return 2
 
 
+def _cmd_dashboard(args: argparse.Namespace) -> int:
+    from .tracking import serve_dashboard
+
+    srv = serve_dashboard(args.root, host=args.host, port=args.port, browse=not args.no_browser, block=False)
+    root = os.path.abspath(args.root)
+    print(f"Axyvora dashboard: {srv.url}  (runs in {root}; Ctrl+C stops it)", flush=True)
+    if not os.path.isdir(root):
+        print("  no runs there yet: the page fills in when a Tracker starts writing", flush=True)
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"  warning: no authentication; anyone who can reach {args.host}:{args.port} can read these runs",
+              file=sys.stderr, flush=True)
+    try:
+        srv.wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.shutdown()
+    return 0
+
+
+def _cmd_accel(args: argparse.Namespace) -> int:
+    from .accel.cli import main as accel_main
+
+    return accel_main(args.accel_args or ["-h"])
+
+
 def _cmd_hft(args: argparse.Namespace) -> int:
     from . import hft
 
@@ -471,6 +510,20 @@ def build_parser() -> argparse.ArgumentParser:
         fc = fws.add_parser("check", help="check a .axfw bundle's hashes (and signature)")
         fc.add_argument("path", help=".axfw file")
 
+        db = sub.add_parser("dashboard", help="live training dashboard for tracked runs (in the browser)",
+                            description="Serve a page with metric charts, weight/gradient histograms and machine "
+                                        "load for the runs axyvora.tracking.Tracker writes under --root. It has no "
+                                        "authentication: keep the default 127.0.0.1 unless the network is trusted.")
+        db.add_argument("--root", default="experiments", help="tracking directory (default: experiments)")
+        db.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
+        db.add_argument("--port", type=int, default=6006, help="port (default: 6006; 0 picks a free one)")
+        db.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
+
+        ac = sub.add_parser("accel", add_help=False,
+                            help="optimize/benchmark models across backends: bench, explain, backends, models "
+                                 "(`axyvora accel -h`)")
+        ac.add_argument("accel_args", nargs=argparse.REMAINDER, help="arguments for `python -m axyvora.accel`")
+
     s = sub.add_parser("serve", help="serve .axm / .onnx models over HTTP (and gRPC)",
                        description="API keys are read from $AXYVORA_API_KEYS / $AXYVORA_ADMIN_KEYS "
                                    "(comma-separated) or from key files, never from the command line.")
@@ -482,12 +535,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--api-keys-file", help="file with predict-role API keys, one per line")
     s.add_argument("--admin-keys-file", help="file with admin-role API keys, one per line")
     s.add_argument("--no-access-log", action="store_true", help="disable JSON access logs")
+    s.add_argument("--cors-origin", action="append", metavar="ORIGIN",
+                   help="let browser pages from ORIGIN (e.g. https://app.example.com) call the API; repeatable, "
+                        "'*' allows any origin. CORS is not authentication: combine it with API keys")
     s.add_argument("--host", default="127.0.0.1", help="bind address (use 0.0.0.0 in containers)")
     s.add_argument("--port", type=int, default=8080)
     s.add_argument("--max-batch-size", type=int, default=32)
     s.add_argument("--batch-timeout-ms", type=float, default=2.0)
     s.add_argument("--max-body-mb", type=int, default=16)
     s.add_argument("--log-level", default="info")
+
+    j = sub.add_parser("js-client", help="write the JavaScript client for `axyvora serve` (browsers, Node, Deno, Bun)")
+    j.add_argument("out", nargs="?", help="output file (default axyvora-client.mjs; '-' prints it)")
+    j.add_argument("--module", choices=("esm", "cjs"), help="ES module (default) or CommonJS (default for .cjs files)")
 
     i = sub.add_parser("inspect", help="describe an exported model")
     i.add_argument("model")
@@ -541,9 +601,10 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-_BUILTIN = {"info": _cmd_info, "init": _cmd_init, "serve": _cmd_serve, "inspect": _cmd_inspect, "view": _cmd_view,
+_BUILTIN = {"info": _cmd_info, "init": _cmd_init, "serve": _cmd_serve, "js-client": _cmd_js_client,
+            "inspect": _cmd_inspect, "view": _cmd_view,
             "predict": _cmd_predict, "benchmark": _cmd_benchmark, "convert": _cmd_convert, "suite": _cmd_suite,
-            "firmware": _cmd_firmware, "hft": _cmd_hft}
+            "firmware": _cmd_firmware, "hft": _cmd_hft, "accel": _cmd_accel, "dashboard": _cmd_dashboard}
 
 
 def _add_plugin_commands(sub: argparse._SubParsersAction) -> dict:

@@ -57,11 +57,14 @@ class CompiledModel:
     :meth:`profile` times every op.
     """
 
-    def __init__(self, model: Any, passes: Sequence[str], dynamic_batch: bool, max_cache_size: int) -> None:
+    def __init__(self, model: Any, passes: Sequence[str], dynamic_batch: bool, max_cache_size: int,
+                 executor: str = "interpreter", schedule: Optional[str] = None) -> None:
         self.model = model
         self.passes = tuple(passes)
         self.dynamic_batch = dynamic_batch
         self.max_cache_size = max_cache_size
+        self.executor = executor
+        self.schedule = schedule
         self._cache: dict[tuple, tuple] = {}
         self.report: dict = {}
 
@@ -83,7 +86,18 @@ class CompiledModel:
         g = Graph(prog.graph.nodes, prog.graph.inputs, prog.graph.outputs, consts)
         g, self.report = optimize_graph(g, self.passes)
         dims_of = [{ax: s for ax, s in enumerate(spec.shape) if isinstance(s, str)} for spec in prog.inputs]
-        entry = (g, Executor(g), prog.out_tree, dims_of)
+        if self.schedule == "memory":
+            from .schedule import schedule_for_memory
+
+            dims = {name: a.shape[ax] for a, d in zip(arrays, dims_of) for ax, name in d.items()}
+            g, self.report["schedule"] = schedule_for_memory(g, *arrays, dims=dims)
+        if self.executor == "codegen":
+            from .pyexec import CodegenExecutor
+
+            ex: Any = CodegenExecutor(g)
+        else:
+            ex = Executor(g)
+        entry = (g, ex, prog.out_tree, dims_of)
         if len(self._cache) >= self.max_cache_size:
             self._cache.pop(next(iter(self._cache)))
         self._cache[key] = entry
@@ -107,6 +121,15 @@ class CompiledModel:
         """The optimised graph used for inputs like ``args``."""
         return self._entry(self._arrays(args))[0]
 
+    def memory_plan(self, *args: Any) -> Any:
+        """Liveness and static arena plan of the graph for ``args`` (see :mod:`axyvora.compiler.schedule`)."""
+        from .schedule import plan_memory
+
+        arrays = self._arrays(args)
+        g, _, _, dims_of = self._entry(arrays)
+        dims = {name: a.shape[ax] for a, d in zip(arrays, dims_of) for ax, name in d.items()}
+        return plan_memory(g, *arrays, dims=dims)
+
     def profile(self, *args: Any, runs: int = 10, warmup: int = 2) -> ExecutionProfile:
         """Time every op of the optimised graph on ``args`` (averaged over ``runs``)."""
         entry = self._entry(self._arrays(args))
@@ -122,7 +145,8 @@ class CompiledModel:
 
 
 def compile(model: Any, *, passes: Sequence[str] = DEFAULT_PASSES, dynamic_batch: bool = True,  # noqa: A001
-            max_cache_size: int = 16, autotune: Any = None) -> Any:
+            max_cache_size: int = 16, autotune: Any = None, executor: str = "interpreter",
+            schedule: Optional[str] = None) -> Any:
     """Compile ``model`` (an ``nn.Module`` in eval mode, or a function of tensors) for fast inference.
 
     The model is traced on the first call for each input signature (with a
@@ -135,6 +159,16 @@ def compile(model: Any, *, passes: Sequence[str] = DEFAULT_PASSES, dynamic_batch
     ``autotune=example_inputs`` (a tensor or tuple) measures candidate pass pipelines and
     kernel parameters on those inputs and returns the fastest as a
     :class:`~axyvora.compiler.autotune.TunedModel` (see :func:`axyvora.compiler.autotune`).
+
+    ``executor="codegen"`` runs each graph through generated straight-line Python
+    (:class:`~axyvora.compiler.pyexec.CodegenExecutor`) instead of the plan interpreter: same
+    ops and results, less per-op overhead, which helps small inputs (about 8% at batch 1 on a
+    small MLP; nothing measurable once ops are large).
+
+    ``schedule="memory"`` reorders each graph's ops to lower the peak of live intermediates
+    (:func:`~axyvora.compiler.schedule.schedule_for_memory`); results are unchanged and
+    ``report["schedule"]`` shows the simulated peak before and after. :meth:`CompiledModel.memory_plan`
+    reports liveness and a static arena layout.
     """
     if autotune is not None:
         from .autotune import autotune as _autotune
@@ -144,4 +178,8 @@ def compile(model: Any, *, passes: Sequence[str] = DEFAULT_PASSES, dynamic_batch
     unknown = [p for p in passes if p not in PASSES]
     if unknown:
         raise ValueError(f"unknown compiler passes {unknown}")
-    return CompiledModel(model, passes, dynamic_batch, max_cache_size)
+    if executor not in ("interpreter", "codegen"):
+        raise ValueError(f"executor must be 'interpreter' or 'codegen', got {executor!r}")
+    if schedule not in (None, "memory"):
+        raise ValueError(f"schedule must be None or 'memory', got {schedule!r}")
+    return CompiledModel(model, passes, dynamic_batch, max_cache_size, executor, schedule)

@@ -24,8 +24,11 @@ from .passes import (
     fuse_normalization,
     optimize_graph,
 )
+from .pyexec import CodegenExecutor
+from .schedule import MemoryPlan, measure_values, plan_memory, schedule_for_memory
 
 __all__ = ["compile", "CompiledModel", "ExecutionProfile", "optimize_program", "optimize_graph", "PASSES",
            "DEFAULT_PASSES", "eliminate_common_subexpressions", "fold_affine_into_linear", "fuse_normalization",
            "fuse_attention", "fuse_elementwise", "FusedLayerNorm", "FusedRMSNorm", "FusedElementwise", "autotune",
-           "TunedModel", "triton_source"]
+           "TunedModel", "triton_source", "CodegenExecutor", "MemoryPlan", "measure_values", "plan_memory",
+           "schedule_for_memory"]

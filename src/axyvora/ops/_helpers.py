@@ -8,6 +8,7 @@ import numpy as np
 
 from .. import backend as _backend
 from .. import dtypes as _dt
+from .._state import STATE
 from .._tensor import Tensor, _make, _to_array
 
 
@@ -128,8 +129,50 @@ def binary_args(a: Any, b: Any) -> tuple[Tensor, Tensor]:
     return a, b
 
 
+def first_order_backward() -> bool:
+    """True when a backward rule may compute its gradient in array code from values its forward
+    pass saved, instead of recording tensor ops: no higher-order graph is being built
+    (``create_graph`` off) and no tracer (``jit``, ``export``, ``vmap``) needs to see the ops."""
+    if STATE.grad_enabled:
+        return False
+    obs = STATE.observer
+    return obs is None or not getattr(obs, "records_ops", True)
+
+
 def xp_of(arr: Any) -> Any:
     return np if type(arr) is np.ndarray else _backend.array_module(arr)
+
+
+_F16 = np.dtype(np.float16)
+_F32 = np.dtype(np.float32)
+
+
+def matmul(a: Any, b: Any) -> Any:
+    """``a @ b`` that keeps float16 NumPy products on the float32 BLAS.
+
+    NumPy has no float16 GEMM: ``float16 @ float16`` runs a scalar loop that is 15-500x
+    slower than the float32 product (measured on an Apple M2 for 32x512x512 and larger).
+    Multiplying float32 copies and rounding the product back to float16 returns the same
+    dtype at float32 speed: the two casts are O(n^2) against the O(n^3) product, and the
+    accumulation happens in float32, as on GPU tensor cores. The price is transient memory:
+    float32 copies of both operands and of the product exist for the duration of the call.
+    Other dtypes, and arrays of other backends (CuPy runs float16 GEMMs natively), go
+    straight to ``@``.
+    """
+    # identity tests first: they keep the float32 path within ~70 ns of a bare ``@``
+    # (a byte-swapped float16 array is not the builtin descriptor and takes the slow path)
+    if a.dtype is _F16 or b.dtype is _F16:
+        if isinstance(a, np.ndarray) and isinstance(b, np.ndarray) and np.result_type(a, b) == _F16:
+            return np.matmul(a.astype(_F32), b.astype(_F32)).astype(_F16)
+    return a @ b
+
+
+def einsum(subscripts: str, *xs: Any) -> Any:
+    """``einsum(subscripts, *xs, optimize=True)``; float16 NumPy operands contract in float32 (see :func:`matmul`)."""
+    if any(x.dtype is _F16 for x in xs) and all(isinstance(x, np.ndarray) for x in xs) \
+            and np.result_type(*xs) == _F16:
+        return np.einsum(subscripts, *(x.astype(_F32) for x in xs), optimize=True).astype(_F16)
+    return xp_of(xs[0]).einsum(subscripts, *xs, optimize=True)
 
 
 # ---- index (de)serialisation used by GetItem & friends -------------------- #

@@ -10,8 +10,10 @@
     report = ts.backtest(lambda hist: model_forecast(hist), series, input_len=96, horizon=24, n_windows=20)
     ts.mase(y_true, y_pred, y_train, season=24)
 
-* **Baselines** — :func:`naive_forecast`, :func:`seasonal_naive_forecast`, :class:`HoltWinters`
-  (additive trend + seasonality, smoothing constants fitted by minimising one-step squared error).
+* **Baselines** — :func:`naive_forecast`, :func:`seasonal_naive_forecast`,
+  :func:`seasonal_mean_forecast` (same weekday averaged over the last weeks), :class:`HoltWinters`
+  (additive level, optional damped trend and season, smoothing constants fitted by minimising
+  one-step squared error).
   Always compare against them: on many series they are hard to beat.
 * **DLinear** (Zeng et al. 2023): moving-average decomposition into trend and remainder, one
   linear map each from the input window to the horizon.
@@ -38,8 +40,8 @@ from .nn import functional as F
 from .nn.modules.layers import Linear
 from .nn.modules.module import Module, ModuleList
 
-__all__ = ["make_windows", "naive_forecast", "seasonal_naive_forecast", "HoltWinters", "DLinear", "NBeats",
-           "mae", "rmse", "mape", "smape", "mase", "backtest", "BacktestReport"]
+__all__ = ["make_windows", "naive_forecast", "seasonal_naive_forecast", "seasonal_mean_forecast", "HoltWinters",
+           "DLinear", "NBeats", "mae", "rmse", "mape", "smape", "mase", "backtest", "BacktestReport"]
 
 
 def make_windows(series: Any, input_len: int, horizon: int, stride: int = 1) -> tuple[np.ndarray, np.ndarray]:
@@ -69,42 +71,90 @@ def seasonal_naive_forecast(history: np.ndarray, horizon: int, season: int) -> n
     return np.concatenate([last] * reps, axis=-1)[..., :horizon]
 
 
+def seasonal_mean_forecast(history: np.ndarray, horizon: int, season: int, cycles: int = 4) -> np.ndarray:
+    """The mean of the same seasonal position over the last ``cycles`` seasons (for daily retail data:
+    the average of the same weekday over the last ``cycles`` weeks). Less noisy than the seasonal
+    naive forecast and often hard to beat; ``cycles`` is capped by the history available."""
+    h = np.asarray(history, dtype=np.float64)
+    k = min(cycles, h.shape[-1] // season)
+    if k < 1:
+        raise ValueError(f"need at least one season ({season}) of history; got {h.shape[-1]}")
+    last = h[..., -k * season:].reshape(h.shape[:-1] + (k, season)).mean(axis=-2)
+    reps = -(-horizon // season)
+    return np.concatenate([last] * reps, axis=-1)[..., :horizon]
+
+
 class HoltWinters:
-    """Additive Holt-Winters (level + trend + season), constants fitted by grid search on one-step error."""
+    """Additive Holt-Winters exponential smoothing: level, optional (damped) trend, optional season.
 
-    def __init__(self, season: Optional[int] = None, grid: int = 6) -> None:
-        self.season, self.grid = season, grid
+    The smoothing constants (and the damping factor with ``damped=True``) minimise the one-step-ahead
+    squared error over a grid; all grid points are run at once as arrays. Initial states follow the
+    usual heuristic: the level is the mean of the first season, the trend the change between the
+    means of the first two seasons, the seasonal indices the first season's deviations from that trend,
+    and smoothing starts after the first season (without a season: ``y[0]`` and ``y[1] - y[0]``).
+
+    ``trend=False`` smooths level and season only (ETS(A,N,A)); ``damped=True`` lets the trend fade
+    over the horizon (``phi`` from ``(0.8, 0.9, 0.98)``), usually the safer choice for multi-step
+    forecasts of noisy series. ``params`` holds the chosen ``(alpha, beta, gamma)``, ``phi`` the
+    damping factor (1 without damping).
+    """
+
+    PHIS = (0.8, 0.9, 0.98)
+
+    def __init__(self, season: Optional[int] = None, grid: int = 6, *, trend: bool = True,
+                 damped: bool = False) -> None:
+        if damped and not trend:
+            raise ValueError("damped=True needs trend=True")
+        self.season, self.grid, self.trend, self.damped = season, grid, trend, damped
         self.params: Optional[tuple[float, float, float]] = None
+        self.phi = 1.0
 
-    def _run(self, y: np.ndarray, a: float, b: float, g: float) -> tuple[float, float, np.ndarray, float]:
+    def _initial(self, y: np.ndarray) -> tuple[float, float, np.ndarray, int]:
         m = self.season or 0
-        level, trend = y[0], (y[1] - y[0]) if len(y) > 1 else 0.0
-        season = (y[:m] - y[:m].mean()) if m else np.zeros(0)
-        sse = 0.0
-        season = season.copy()
-        for t in range(1, len(y)):
-            s = season[t % m] if m else 0.0
-            pred = level + trend + s
-            sse += (y[t] - pred) ** 2
-            new_level = a * (y[t] - s) + (1 - a) * (level + trend)
-            trend = b * (new_level - level) + (1 - b) * trend
+        if m:
+            if len(y) <= m:
+                raise ValueError(f"Holt-Winters with season={m} needs more than {m} observations; got {len(y)}")
+            mean0 = float(y[:m].mean())
+            trend = float(y[m:2 * m].mean() - mean0) / m if self.trend and len(y) >= 2 * m else 0.0
+            centred = (np.arange(m) - (m - 1) / 2) * trend  # the trend inside the first season
+            return mean0 + (m - 1) / 2 * trend, trend, y[:m] - mean0 - centred, m
+        if len(y) < 2:
+            raise ValueError("Holt-Winters needs at least 2 observations")
+        return float(y[0]), float(y[1] - y[0]) if self.trend else 0.0, np.zeros(0), 1
+
+    def _run(self, y: np.ndarray, a: np.ndarray, b: np.ndarray, g: np.ndarray, phi: np.ndarray) -> tuple:
+        """The smoothing recursion for every parameter set at once (arrays of equal length)."""
+        level0, trend0, season0, t0 = self._initial(y)
+        m = self.season or 0
+        level, trend = np.full(a.shape, level0), np.full(a.shape, trend0)
+        season = np.tile(season0, (a.size, 1))
+        sse = np.zeros(a.shape)
+        for t in range(t0, len(y)):
+            yt = y[t]
+            s = season[:, t % m] if m else 0.0
+            damped_trend = phi * trend
+            err = yt - (level + damped_trend + s)
+            sse += err * err
+            new_level = a * (yt - s) + (1 - a) * (level + damped_trend)
+            if self.trend:
+                trend = b * (new_level - level) + (1 - b) * damped_trend
             if m:
-                season[t % m] = g * (y[t] - new_level) + (1 - g) * s
+                season[:, t % m] = g * (yt - new_level) + (1 - g) * s
             level = new_level
         return level, trend, season, sse
 
     def fit(self, y: Any) -> "HoltWinters":
         y = np.asarray(y, dtype=np.float64)
         vals = np.linspace(0.05, 0.95, self.grid)
-        best = None
-        for a in vals:
-            for b in vals[: max(2, self.grid // 2)]:
-                for g in (vals if self.season else [0.0]):
-                    sse = self._run(y, a, b, g)[3]
-                    if best is None or sse < best[0]:
-                        best = (sse, a, b, g)
-        self.params = best[1:]
-        self._state = self._run(y, *self.params)
+        betas = vals[: max(2, self.grid // 2)] if self.trend else np.zeros(1)
+        gammas = vals if self.season else np.zeros(1)
+        phis = np.array(self.PHIS if self.damped else (1.0,))
+        a, b, g, phi = (v.reshape(-1) for v in np.meshgrid(vals, betas, gammas, phis, indexing="ij"))
+        level, trend, season, sse = self._run(y, a, b, g, phi)
+        k = int(np.argmin(sse))
+        self.params = (float(a[k]), float(b[k]), float(g[k]))
+        self.phi = float(phi[k])
+        self._state = (float(level[k]), float(trend[k]), season[k].copy(), float(sse[k]))
         self._n = len(y)
         return self
 
@@ -114,8 +164,9 @@ class HoltWinters:
         level, trend, season, _ = self._state
         m = self.season or 0
         steps = np.arange(1, horizon + 1)
+        growth = np.cumsum(self.phi ** steps) if self.damped else steps
         s = season[(self._n - 1 + steps) % m] if m else 0.0
-        return level + steps * trend + s
+        return level + growth * trend + s
 
 
 # --------------------------------------------------------------------------- #

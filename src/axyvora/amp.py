@@ -8,8 +8,10 @@ Gradients are computed on a scaled loss to avoid fp16 underflow;
 scale on overflow, double it after ``growth_interval`` clean steps), with the
 same semantics as ``torch.cuda.amp.GradScaler``.
 
-On CPUs NumPy runs float16 arithmetic in software, so expect *memory* savings
-but slower steps than float32; on GPUs (CuPy backend) fp16 runs natively.
+On CPUs NumPy has no float16 BLAS: float16 matrix products run on the float32
+BLAS (the result is rounded back to float16) and elementwise float16 arithmetic is
+emulated, so expect *memory* savings but slower steps than float32; on GPUs (CuPy
+backend) fp16 runs natively.
 ``bfloat16`` compute needs hardware support that NumPy does not expose and is
 not available on the NumPy backend.
 """
@@ -44,8 +46,9 @@ class autocast:  # noqa: N801 - mirrors torch.autocast
     Casts of the same parameter are cached for the duration of the context. Usable as a
     decorator. ``lower_ops`` / ``fp32_ops`` override the policy.
 
-    On the NumPy backend float16 arithmetic is emulated in software: it saves activation
-    memory but is slower than float32. On GPUs (CuPy) float16 matrix products run natively.
+    On the NumPy backend elementwise float16 arithmetic is emulated and float16 matrix
+    products run on the float32 BLAS: it saves activation memory but is slower than
+    float32. On GPUs (CuPy) float16 matrix products run natively.
     """
 
     def __init__(self, dtype: Any = np.float16, enabled: bool = True, lower_ops: Optional[Iterable[str]] = None,

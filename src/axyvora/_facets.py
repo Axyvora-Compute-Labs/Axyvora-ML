@@ -83,6 +83,8 @@ FACETS: tuple = (
           lazy=False, runtime=True, guide="training.md"),
     Facet("sparse", "core", "COO and CSR tensors with differentiable sparse-dense products", runtime=True,
           optional=(("scipy", "faster sparse products"),), guide="advanced.md"),
+    Facet("ragged", "core", "ragged tensors: variable-length rows without padding, differentiable row reductions",
+          runtime=True, guide="tensorflow-style.md"),
     Facet("library", "core", "custom-operator SDK: custom_op, opcheck, ONNX domains, entry-point plugins",
           runtime=True, optional=(("onnxruntime", "opcheck runs the exported ONNX graph"),), guide="extending.md"),
     # -- models and training ------------------------------------------------------------------- #
@@ -172,6 +174,13 @@ FACETS: tuple = (
     Facet("scaffold", "platform", "project templates behind `axyvora init`", guide="project-templates.md"),
     Facet("suite", "platform", "curated suites (research, production, enterprise, hft, edge, genai) with doctor "
           "checks and environment files", guide="suite.md"),
+    Facet("accel", "systems",
+          "compiler-accelerated execution: optimize() over every backend, graph-break reports, memory limits, "
+          "benchmarks",
+          optional=(("onnxruntime", "the onnxruntime backend"), ("torch", "torch-eager / torch-compile / torchscript "
+                    "/ torch-onnxrt backends and PyTorch twins"), ("torch_tensorrt", "the tensorrt backend"),
+                    ("tensorflow", "the tf-eager / tf-xla backends"), ("matplotlib", "latency plots")),
+          guide="accel.md"),
     # -- tools/new_facet.py inserts new facets above this line ---------------------------------- #
 )
 

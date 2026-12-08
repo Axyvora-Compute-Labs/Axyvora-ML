@@ -21,6 +21,37 @@ flowchart LR
 | Automation | `.github/workflows/release.yml`, explained in [docs/ci-cd.md](docs/ci-cd.md) |
 | Helper | `tools/release.py`: `version`, `bump`, `check`, `notes`, `dev-version` |
 
+## Where things stand (checked 2026-12-07)
+
+| Item | State | What to do |
+|---|---|---|
+| Version | `0.1.0` in `src/axyvora/_version.py`, no git tags | release **0.2.0** first ([§3](#3-prepare-the-release)) |
+| PyPI / TestPyPI names | `axyvora-ml` and `axyvora-runtime` unused on both (HTTP 404) | register them by publishing ([§1.1](#11-check-the-names-are-free)) |
+| GitHub repository | private | make it public before the release ([§1.2](#12-make-the-project-presentable)) |
+| Trusted publishers, environments | not configured | [§1.3](#13-create-the-pypi-and-testpypi-accounts)–[§1.5](#15-create-the-github-environments) |
+| Local build | both distributions build; `twine check --strict` and `tools/check_dist.py` pass; the wheel installs into a fresh virtual environment and imports | repeat with the local dry run below before tagging |
+
+The short path for the first release:
+
+1. One-time setup: §1.1–1.6 (accounts, trusted publishers, the `testpypi` and `pypi` environments).
+2. Local dry run (below), then the TestPyPI dry run (§2).
+3. `python tools/release.py bump 0.2.0`, review, merge (§3).
+4. `git tag -a v0.2.0 -m "Axyvora ML 0.2.0" && git push origin v0.2.0`, approve the `pypi` deployment (§4).
+5. `pip install axyvora-ml==0.2.0` in a clean environment (§5).
+
+### Local dry run (nothing is uploaded)
+
+```bash
+python -m pip install build twine          # or: uv pip install build twine
+make check-dist                            # builds dist/ (both packages), twine check --strict, contents check
+python -m venv /tmp/axwheel                # a clean environment, outside the checkout
+/tmp/axwheel/bin/pip install dist/axyvora_ml-*.whl
+cd /tmp && /tmp/axwheel/bin/axyvora info   # the installed package, not the source tree
+/tmp/axwheel/bin/python -c "import axyvora as ax; print(ax.__version__, ax.accel.backends())"
+```
+
+Without pip in the build environment, `python -m build --installer uv` builds the same files.
+
 ## 1. One-time setup
 
 Do these once, in this order. Allow about an hour, most of it waiting for emails and approvals.

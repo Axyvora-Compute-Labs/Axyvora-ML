@@ -8,6 +8,126 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+#### TensorFlow-style capabilities
+
+See [docs/tensorflow-style.md](docs/tensorflow-style.md) for the TensorFlow-to-Axyvora mapping, and
+[docs/feature-tracker.md](docs/feature-tracker.md) for the status of all 84 tracked features (done,
+partial and pending) with the measured results. `benchmarks/features.py` benchmarks every new
+feature against its baseline.
+
+- **`ax.GradientTape`**: TensorFlow's tape workflow on the autograd engine. It has:
+  - `watch`, `persistent`, `stop_recording` and `watch_accessed_variables`;
+  - nested tapes for higher derivatives;
+  - nested source and target structures, `output_gradients` and `unconnected_gradients`;
+  - `jacobian` and `batch_jacobian`.
+
+  **`Optimizer.apply_gradients(zip(grads, params))`** works for every optimizer.
+- **`ax.ragged`** (`RaggedTensor`): variable-length rows without padding.
+  - It has constructors, row indexing and masks, and arithmetic.
+  - It has differentiable row reductions (max and min split ties), `to_tensor` and a row softmax.
+  - It also provides `map_values` and `concat`.
+- **Functional models**: `nn.Input` and `nn.Model`, with several inputs and outputs, shared layers,
+  nested models, symbolic operators and `nn.Lambda` / `nn.Add` / `nn.Concatenate`. Shapes are
+  inferred when a layer is connected. Like the other layers, they are also at the top level
+  (`ax.Model`, `ax.Input`).
+- **`nn.utils.weight_norm` / `spectral_norm`** and their `remove_*` functions.
+- **`nn.preprocessing`**: 17 Keras-style preprocessing layers.
+  - Numeric: `Normalization`, `Rescaling`, `Discretization`, `CategoryEncoding`.
+  - Lookup: `Hashing`, `StringLookup`, `IntegerLookup`.
+  - Text: `TextVectorization`, with int, multi-hot, count and TF-IDF outputs, n-grams and ragged output.
+  - Image: resizing, cropping, and random flip, translation, rotation, zoom, contrast and brightness.
+- **`ax.data.Pipeline`**: a `tf.data`-style input pipeline.
+  - Elements: `map` on threads, `filter`.
+  - Order and length: `shuffle`, `repeat`, `take`, `skip`, `shard`, `interleave`.
+  - Batching: `batch`, `padded_batch`, `ragged_batch`.
+  - Performance: `prefetch`, and `cache` in memory or in pickle-free files.
+- **Memory-aware scheduling**: `ax.compile(model, schedule="memory")`, `CompiledModel.memory_plan()`,
+  and `compiler.plan_memory` / `schedule_for_memory`. They give liveness, peak bytes and a static
+  arena layout. On a 6-branch model the measured peak fell from 14.0 to 5.3 MiB with identical
+  results.
+- **Sharded distributed checkpoints**: `distributed.save_sharded`, `load_sharded`,
+  `latest_checkpoint` and `sharding_spec`.
+  - Each rank writes its own shards, and a manifest is written atomically.
+  - A checkpoint loads on a different number of ranks, and the optimizer state is resharded.
+- **Pipeline parallelism**: `distributed.pipeline_parallel` (`parallelize`, `PipelineParallel`, `partition`).
+  - It has the GPipe and 1F1B schedules, and splits by parameters, by measured time or by layer counts.
+  - The gradients equal those of one full-batch step on one process, also for uneven micro-batches.
+  - It clips with the norm over all stages, and loads stages from whole-model state dicts.
+  - Sends run on background threads without extra copies.
+  - On one CPU it divides memory, not time: 4 ranks each held 8 MiB of a 32 MiB model, and their
+    steps ran at 0.48 to 1.04x the speed of one process.
+- **Live training dashboard**: `axyvora dashboard` / `tracking.serve_dashboard`.
+  - The page shows metric charts for up to eight runs, weight and gradient histogram heat maps
+    (`Run.log_histogram`, `TrackingCallback(histograms=True)`), machine and GPU tiles, and a run
+    table.
+  - It reads the run files incrementally and shows NaN and infinite values.
+- **`gpu.platform()`** (CUDA, ROCm and Metal detection) and **`gpu.utilization()`** (NVML).
+- **`deploy.to_javascript`**: models as dependency-free JavaScript modules, ES or CommonJS, with
+  float32 or int8 weights.
+  - A small interpreter inside the module runs the exported graph: MLPs, CNNs (1-D, 2-D and
+    transposed convolutions, pooling, BatchNorm), residual and other branching graphs, LayerNorm,
+    RMSNorm and GroupNorm, attention and Transformer encoders, embeddings, LSTM and GRU, every `nn`
+    activation, and the broadcasting math, reductions and reshapes between them.
+  - Any batch size runs, even for a program exported with a fixed batch. Ops that would mix the
+    samples of a batch are refused with `ChainError`, like ops outside the list.
+  - The tests run each model family in Node against the model.
+- **JavaScript client for the model server**: `serving.javascript_client()` or `axyvora js-client` writes
+  one dependency-free file, ES module or CommonJS, for browsers, Node 18+, Deno and Bun.
+  - `predict()` uses the JSON API. `infer()` uses KServe v2 with binary tensors: typed arrays travel as raw
+    bytes, including FP16, exact INT64 / UINT64 and BOOL.
+  - It also covers the probes, metadata, the admin calls, timeouts, `AbortSignal` cancellation and
+    `ServerError`. Each result names the version that answered it.
+  - The tests run it in Node against a live server.
+- **CORS for the model server**: `ModelServer(cors_origins=...)` and `axyvora serve --cors-origin` let pages on
+  the listed origins call the API. The server answers preflights, and pages can read the version and request-id
+  headers. It is off by default.
+- **`library.cpp_op`**: C++ kernels compiled into custom operators.
+  - The kernels are built for float32 and float64, with gradients, broadcasting and numeric
+    attributes.
+  - The build is cached on disk, and the GIL is released during calls.
+  - It is tested on Linux and macOS. Windows builds are untested, and their tests skip.
+
+#### Accelerated execution, benchmarks and production use cases
+
+- **`axyvora.accel`** (`python -m axyvora.accel`, `axyvora accel`): one `optimize(model, backend,
+  mode, memory_limit)` over every way of running a model. The backends are plugins with graceful
+  degradation:
+  - Axyvora models: `eager`, `jit`, `compile` (`default`, `reduce-overhead`, `max-autotune`),
+    `export`, `onnxruntime`;
+  - PyTorch models: `torch-eager`, `torch-compile` (all modes), `torchscript`, `torch-onnxrt` and
+    `tensorrt`;
+  - Keras models: `tf-eager` and `tf-xla`.
+
+  Outputs are checked against eager, and `backend="auto"` keeps the fastest accurate backend. Also:
+  - `explain()` reports graph breaks with the source line and a fix, through a recording tracer
+    for Axyvora models and `torch._dynamo.explain` for PyTorch;
+  - memory limits for inference: micro-batching, with the peak verified by measurement;
+  - `plan_training_memory`: activation checkpointing and gradient accumulation, measured and chosen
+    under a limit;
+  - a benchmark harness (`benchmarks/bench.py`): warm-up, rounds, p50/p95/p99, throughput ± std,
+    peak memory, accuracy, geometric-mean speed-ups against eager and fp32 eager, environment
+    capture, and JSON/CSV/Markdown/plots.
+
+  See [docs/accel.md](docs/accel.md) for the measured results, including the backends that gained
+  nothing.
+- **`compile(..., executor="codegen")`** (`CodegenExecutor`): generated straight-line Python instead
+  of the graph interpreter. About 1% faster per call on small models; used by `accel`'s
+  `reduce-overhead` mode.
+- **`timeseries.seasonal_mean_forecast`** (same weekday averaged over the last weeks) and
+  `HoltWinters(trend=..., damped=...)`.
+- **Production use cases** (`usecases/`):
+  - card-fraud scoring behind the model server;
+  - demand forecasting driving a replenishment simulation;
+  - vibration diagnosis compiled to int8 microcontroller firmware.
+
+  Each one has quality gates; `usecases/run_all.py` runs them and `tests/test_usecases.py` runs them
+  in quick mode. See [usecases/README.md](usecases/README.md).
+- **Benchmarks**: `benchmarks/run_benchmarks.py` rewritten on a shared harness (per-call timing,
+  rounds, environment capture), and `benchmarks/compare.py --ab` for interleaved A/B runs of two
+  versions of the code.
+- The PyPI guide ([RELEASING.md](RELEASING.md)) starts with where the project stands and a local
+  dry run.
+
 #### Suites, HFT toolkit and microcontroller firmware
 
 - **Suites** (`axyvora.suite`, `axyvora suite`): curated toolkits for `research`, `production`,
@@ -239,6 +359,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Faster float16 on CPUs**: NumPy has no float16 matrix product, so matrix products, linear
+  layers, convolutions, einsum and attention now multiply float16 operands on the float32 BLAS and
+  round the result back to float16. Measured interleaved against the old path, fp16 eager inference
+  is 8× (MLP, batch 1) to 62× (MLP, batch 32) faster, and 21–28× faster on a CNN and a transformer,
+  with the same outputs. fp16 is still about 2× slower than fp32 on CPUs.
+- **Faster GELU**: exact GELU uses a vectorised erf, and its backward reuses the derivative saved in
+  the forward pass. The GELU benchmark is 5.98× faster and transformer training with AdamW 2.24×
+  faster (interleaved A/B runs).
+- Optimizers (SGD, Adam, AdamW, RMSprop, Adagrad, Lion) update parameters and state in place, with
+  scratch buffers that are not pickled. Their speed did not change measurably (Adam step 1.04×,
+  within noise).
+- `HoltWinters` initialises from the first two seasons, the usual heuristic, instead of a one-step
+  trend. Its initial seasonal indices exclude that trend. All smoothing constants are fitted at once
+  as arrays, 4–15× faster per fit. On daily retail data the 14-day MASE went from 1.17 (worse than
+  seasonal naive) to 0.92.
 - `import axyvora` derives its lazy subpackages and the runtime package's exclusions from the facet
   manifest (same contents as before, plus `plugins` and `scaffold`).
 - `library.load_plugins` reports a plugin that fails to import and skips it, instead of raising.
@@ -251,6 +386,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `docs/distributed-and-recommenders.md` said there was no tensor parallelism;
+  `distributed.tensor_parallel` has had it since the advanced-capabilities release.
 - **Attention with additive masks**: adding a mask that holds the dtype's minimum overflowed to `-inf`,
   which turned a fully masked row into NaN (and printed an overflow warning). Scores are now clamped,
   matching boolean masks.
@@ -301,6 +438,16 @@ All notable changes to this project are documented here. The format follows
   to the model's EOS token.
 - `ax.export` / `InferenceSession`: constant-folded 0-d values and 0-d inputs came back with shape `(1,)`
   instead of `()`.
+- **Model server keep-alive connections**: some responses were sent before the request body was read. These
+  were authentication failures, unknown models or routes, and `POST /v1/repository:reload`. The unread body
+  then corrupted the next request on the same connection, which failed with an HTML `400 Bad request
+  syntax`. This hit every keep-alive client: Node's `fetch`, browsers and `requests.Session`. Unread bodies are
+  now drained, up to `max_body_bytes`, the way nginx discards request bodies. Larger bodies, and bodies with an
+  invalid `Content-Length`, close the connection with `Connection: close`. A negative `Content-Length` used to
+  block the handler until its timeout; it now gets a 400.
+- **Clients that hang up**: when a client timed out or cancelled, the server logged an error with a traceback
+  and tried to send a 500 to the closed socket. It now logs the request at INFO with status 499.
+- KServe v2 responses, REST and gRPC, gave 0-d (scalar) outputs the shape `[1]` instead of `[]`.
 
 ## [0.1.0] - 2026-12-02
 

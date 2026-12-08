@@ -60,6 +60,10 @@ class Context:
     """
 
     released = False
+    #: True while ``forward`` runs for an op whose output will be part of an autograd graph, so a
+    #: primitive can keep extra arrays for a fast first-order backward only when one can happen.
+    #: (Replay contexts in compiled graphs never set it; read it with ``getattr(ctx, "requires_grad", False)``.)
+    requires_grad = False
 
     def save_for_backward(self, *values: Any) -> None:
         self.saved = values
@@ -164,6 +168,8 @@ class Function:
                     needs_grad = True
                     break
         ctx = Context()
+        if needs_grad:
+            ctx.requires_grad = True
         out = cls.forward(ctx, *[t.data for t in inputs], **attrs)
         if type(out) is not _ndarray:
             out = _ensure_array(out)
