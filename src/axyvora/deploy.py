@@ -10,7 +10,8 @@ Axyvora op kernels: no Python model code, no autograd, thread-safe, with
 liveness-based buffer freeing.
 
 :func:`to_javascript` writes a model (MLP, CNN, Transformer encoder, LSTM, ...) as a dependency-free
-JavaScript module for browsers and Node.
+JavaScript module for browsers and Node; :func:`to_cpp` writes the same models as one self-contained
+C++17 header.
 
 Dynamic dimensions (``dynamic_batch=True`` or ``dynamic_axes``) are inferred by
 re-tracing with different sizes and fitting every shape-dependent attribute as
@@ -53,7 +54,8 @@ from .jit.tracer import RANDOM_OPS, Node, scope_stack
 from .serialization import FILE_MODE, load_safetensors_bytes, safetensors_bytes
 from .tree import tree_unflatten
 
-__all__ = ["export", "load_model", "ExportedProgram", "InferenceSession", "TensorSpec", "ExportError", "to_javascript"]
+__all__ = ["export", "load_model", "ExportedProgram", "InferenceSession", "TensorSpec", "ExportError", "to_javascript",
+           "to_cpp"]
 
 FORMAT = "axyvora.axm/1"
 NO_FOLD = {"Dequantize"}
@@ -752,3 +754,17 @@ def to_javascript(model: Any, example_inputs: Any = None, path: Optional[str] = 
     from ._javascript import to_javascript as _to_js
 
     return _to_js(model, example_inputs, path, quantize=quantize, module=module, name=name)
+
+
+def to_cpp(model: Any, example_inputs: Any = None, path: Optional[str] = None, *, quantize: Optional[str] = None,
+           name: str = "model") -> str:
+    """A self-contained C++17 header running ``model``: no dependencies beyond the standard library.
+
+    The models :func:`to_javascript` covers, compiled to straight-line C++ with the weights embedded
+    (float32, or int8 with ``quantize="int8"``). ``name`` is the C++ namespace; the header defines
+    ``predict(x)`` (thread-safe) and ``Session`` (keeps its buffers between calls). See
+    :func:`axyvora._cpp.to_cpp`.
+    """
+    from ._cpp import to_cpp as _to_cpp
+
+    return _to_cpp(model, example_inputs, path, quantize=quantize, name=name)

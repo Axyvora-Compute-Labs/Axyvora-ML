@@ -797,7 +797,7 @@ class _Lowering:
     op runs per sample. Views (reshape, flatten, ...) reuse their input's slot.
     """
 
-    def __init__(self, prog: Any, quantize: Optional[str]) -> None:
+    def __init__(self, prog: Any, quantize: Optional[str], target: str = "JavaScript") -> None:
         from .compiler.passes import optimize_graph
         from .jit.graph import Graph
         from .jit.tracer import RANDOM_OPS, Node
@@ -830,6 +830,7 @@ class _Lowering:
             raise ChainError(f"random ops ({', '.join(rand)}) cannot be exported: the module would not match the model")
         self.g = g
         self.quantize = quantize
+        self.target = target
         self.env, self.attrs = _evaluate(g, spec, dims, self.B)
         self.rt: dict = {g.inputs[0]: (0, 0)}  # value -> (slot, batch axis)
         self.cv: dict = {v: self.env[v] for v in g.constants}  # constant (or folded) values
@@ -981,7 +982,7 @@ class _Lowering:
         elif op in _OTHER:
             getattr(self, "_op_" + op)(node)
         else:
-            raise ChainError(f"op {op!r} is not supported by the JavaScript exporter; supported: "
+            raise ChainError(f"op {op!r} is not supported by the {self.target} exporter; supported: "
                              f"{', '.join(sorted(SUPPORTED_OPS))}")
 
     # -- elementwise ------------------------------------------------------- #

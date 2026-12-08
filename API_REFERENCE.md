@@ -994,6 +994,7 @@ Export to .axm and the inference runtime.
 | `InferenceSession` | `InferenceSession(source: Union[str, bytes, ExportedProgram], precompute: bool = True, optimize: bool = False, passes: Optio...)` | Run an exported model: ``InferenceSession("model.axm").run(x)``. |
 | `load_model` | `load_model(path: Union[str, bytes], precompute: bool = True, optimize: bool = False, **onnx_options: Any) -> Inferenc...)` | Load a model file for inference. |
 | `TensorSpec` | `TensorSpec(name: str, dtype: Any, shape: Sequence[Union[int, str]]) -> None` | Name, dtype and shape (ints, or strings naming dynamic dimensions) of a graph input/output. |
+| `to_cpp` | `to_cpp(model: Any, example_inputs: Any = None, path: Optional[str] = None, *, quantize: Optional[str] = None, nam...)` | A self-contained C++17 header running ``model``: no dependencies beyond the standard library. |
 | `to_javascript` | `to_javascript(model: Any, example_inputs: Any = None, path: Optional[str] = None, *, quantize: Optional[str] = None, mod...)` | A dependency-free JavaScript module running ``model`` in browsers, Node, Deno and Bun. |
 
 ## axyvora.onnx
@@ -1179,7 +1180,7 @@ Attributions and adversarial robustness.
 | Name | Signature | Summary |
 |---|---|---|
 | `attribution_heatmap` | `attribution_heatmap(attr: Any, image: Any = None, alpha: float = 0.6) -> np.ndarray` | RGB ``uint8`` heatmap ``(H, W, 3)`` of a 2-D attribution (optionally blended over a grey/RGB image). |
-| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10a9b4400>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
+| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10a27c4a0>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
 | `input_x_gradient` | `input_x_gradient(model: Model, x: Any, target: Any = None) -> Tensor` |  |
 | `integrated_gradients` | `integrated_gradients(model: Model, x: Any, target: Any = None, baseline: Any = None, steps: int = 50, batch_size: int = 512, re...)` | Integrated gradients with the trapezoidal rule over ``steps`` intervals. |
 | `pgd` | `pgd(model: Model, x: Any, y: Any, eps: float, alpha: Optional[float] = None, steps: int = 10, norm: str = linf...)` | Projected gradient descent attack within an ``eps`` ball (``norm="linf"`` or ``"l2"``). |
@@ -1740,7 +1741,7 @@ Suites: curated toolkits per team, doctor checks and environment files.
 | Name | Signature | Summary |
 |---|---|---|
 | `Check` | `Check(/, *args, **kwargs)` | One line of a :func:`doctor` report. ``status`` is ``ok``, ``missing`` (optional) or ``error``. |
-| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x1093c3740>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
+| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x108cb3740>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
 | `environment` | `environment(name: str, fmt: str = conda, package: str = axyvora-ml, python: str = 3.12) -> str` | An environment file for suite ``name``. |
 | `get` | `get(name: str) -> Suite` | The suite called ``name``. |
 | `report` | `report(name: Optional[str] = None, rows: Optional[list] = None) -> str` | :func:`doctor` as text (ASCII only, so it prints on any console). |

@@ -180,6 +180,69 @@ batch 1 (81 µs against 77 µs) and about 5% faster at batch 64. For speed, and 
 the table, export to ONNX (`ax.onnx.export`) and run it with onnxruntime-web (WebAssembly SIMD,
 WebGPU).
 
+## C++ (one header)
+
+`ax.deploy.to_cpp(model, example_inputs, "classifier.hpp", name="classifier")` writes a self-contained
+C++17 header. It needs nothing beyond the standard library: no runtime library, no linking, no files to
+load. The weights are embedded as `constexpr` arrays, either exact float32 literals or int8 with
+per-row scales (`quantize="int8"`):
+
+```cpp
+#include "classifier.hpp"
+
+std::vector<float> y = classifier::predict(x);   // x: batch * INPUT_SIZE floats, row-major; thread-safe
+
+classifier::Session session;                     // keeps its buffers between calls: one per thread
+session.run(x.data(), batch, y.data());          // no allocation once a batch that large has run
+```
+
+The header also defines `INPUT_SHAPE`, `INPUT_SIZE`, `OUTPUT_SHAPE`, `OUTPUT_SIZE` and `QUANTIZED`.
+`name` is the namespace, and `"vision::classifier"` nests. Each model lives in its own namespace, so
+several headers can be included in one program, and a header can be included from several files.
+Errors are exceptions. A `std::vector` input whose size is not a multiple of `INPUT_SIZE` throws
+`std::invalid_argument`, and an embedding index outside the table throws `std::out_of_range`.
+
+The model goes through the same lowering as the JavaScript export, so the supported layers (the table
+above) and the refused ops are the same. The program is then written as straight-line C++: one
+function call or loop nest per op, with the sizes and strides as literals. Dense layers,
+convolutions (im2col; a 1×1 convolution reads its input directly), matrix products and attention
+share one register-tiled matrix product that sums in float32, as BLAS does. Normalization, softmax
+and reductions sum in double. Buffers are assigned when the header is generated: an intermediate
+reuses the memory of values that are already dead, elementwise ops overwrite an input that nothing
+reads afterwards, and the last op writes straight into the caller's output.
+
+Build with optimization (`-O2`) and without `-ffast-math`: NaN handling and the reductions rely on
+IEEE arithmetic. A batch of 1 gives the first row of a larger batch up to float rounding. Not
+bit for bit, because the compiler fuses multiply-adds (FMA) differently in tiles of different
+shapes. Repeated calls give identical results. The tests compile every model of the JavaScript
+tests into one program and compare each one with the Python model. They also check repeated
+calls, `Session` against `predict`, batch 1, the errors, and warnings under
+`-Wall -Wextra -Wpedantic`, and run the same program under AddressSanitizer and UBSan. They passed
+with Apple clang 17 and GCC 16. MSVC and Windows have not been tested.
+
+**Speed and size.** On the development machine (macOS arm64, Apple clang 17 `-O2`, Low Power Mode
+on, `python benchmarks/features.py --only cpp_export`, two runs):
+
+| Model | Batch | C++ header | NumPy `InferenceSession` | JavaScript (Node) |
+|---|---|---|---|---|
+| 64-256-256-10 MLP | 1 | 11.7-12.1 µs | 25.6-25.7 µs | 81 µs |
+| 64-256-256-10 MLP | 64 | 274-277 µs | 92 µs (BLAS) | 3.6 ms |
+| same, int8 weights | 1 / 64 | 12.6-13.0 µs / 340-367 µs | | |
+| MNIST-size CNN (two 3×3 conv + ReLU + 2×2 max pool, dense) | 1 | 68-96 µs | 195-227 µs | 389 µs |
+| MNIST-size CNN | 32 | 2.08-2.12 ms | 1.94-2.02 ms | 12.1 ms |
+| same, int8 weights | 1 / 32 | 70-81 µs / 2.08-2.88 ms | | |
+
+The MLP header is 1,221 KB (435 KB with int8 weights) and the CNN header 151 KB (65 KB). Each builds in
+0.8-1.7 s with a small `main`. The machine was busy during both runs (load average 7-12 on 8 CPUs),
+which explains the spread.
+
+At batch 1 there is no Python and no per-op dispatch, so the header is 2-3× faster than NumPy.
+For large batches, NumPy's BLAS (Accelerate here) is faster than the portable kernels on
+dense layers. int8 weights shrink the header 2-3× but do not speed it up: the product still
+runs in float. The header grows with the model. A 1M-parameter MLP (1024-1024-10) makes a 15.7 MB
+header, which takes 0.7 s to generate. It compiles in 4.3 s with clang (6 s with GCC 16), using about
+0.5 GB of memory. Include it from one `.cpp` file: every file that includes it compiles the weights.
+
 ## Runtime-only package
 
 To run or serve exported models on a machine that never trains, build the inference-only wheel:
