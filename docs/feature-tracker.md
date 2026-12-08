@@ -133,7 +133,7 @@ from `benchmarks/features.py`.
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Python API | Done | PyTorch-style modules, JAX-style transforms, TensorFlow-style tape and functional models | |
-| C++ integration | Partial | `library.cpp_op`, `tests/test_cpp_op.py`; `firmware` (C99) | C++ kernels become operators with gradients (system compiler, cached); running models from C++ is C99 code for MLPs (`firmware`) or ONNX Runtime's C++ API on an ONNX export: there is no native C++ API. `cpp_op` is untested on Windows |
+| C++ integration | Partial | `library.cpp_op`, `tests/test_cpp_op.py`; `deploy.to_cpp` (`_cpp.py`, `tests/test_cpp_export.py`); `firmware` (C99) | C++ kernels become operators with gradients (system compiler, cached); `deploy.to_cpp` runs models from C++: it writes a self-contained C++17 header with `predict` and `Session` that covers what the JavaScript export covers. It has been tested with Apple clang 17 and GCC 16 (also under ASan and UBSan), not yet on CI. Neither `cpp_op` nor `to_cpp` has run on Windows |
 | JavaScript bindings | Done | `deploy.to_javascript` (inference in the page), `serving.javascript_client` and `axyvora js-client` (`serving/_js_client.py`, `tests/test_js_client.py`) | a dependency-free client for the HTTP API: JSON, KServe v2 binary tensors for every datatype, admin calls, timeouts, cancellation, typed errors. The server's opt-in CORS lets pages on other origins call it. Tested in Node against a live server, not in a browser |
 | Custom operator development | Done | `library.custom_op`, `opcheck`, ONNX domains | |
 | Plugin-based backend architecture | Done | `backend` array modules, `plugins` entry points, `accel.register_backend` | |
@@ -169,6 +169,8 @@ get numbers for your machine.
 | `to_javascript` MLP in Node, batch 1 / 64 | NumPy session: 26 us / 92 us | 80-82 us / 3.7 ms (slower: no BLAS) |
 | `to_javascript` MNIST-size CNN in Node, batch 1 / 32 | NumPy session: 195-197 us / 1.95 ms | 381-385 us / 12.1-12.3 ms |
 | `javascript_client` from Node to a local server, MLP 784-256-10, batch 1 / 64 | JSON `predict()`: 1.02 ms / 29.0-29.2 ms (Python client: 1.36 ms / 49.3-49.6 ms) | binary `infer()`: 0.52-0.57 ms / 0.85-0.87 ms |
+| `to_cpp` header (clang -O2), 64-256-256-10 MLP, batch 1 / 64 | NumPy session: 25.6 us / 92 us; JS export 81 us / 3.6 ms | 11.7-12.1 us / 274-277 us (slower than BLAS at batch 64) |
+| `to_cpp` header, MNIST-size CNN, batch 1 / 32 | NumPy session: 195-227 us / 1.94-2.02 ms | 68-96 us / 2.08-2.12 ms |
 | `cpp_op` swish, 1M float32 | NumPy expression 3.35 ms; built-in `silu` 2.6 ms | 2.96 ms; first build 1.4 s, cached load 1 ms |
 | Functional `nn.Model` forward | `nn.Sequential`: 28.5 us | 31.3 us (1.10x) |
 | `Module.__call__` symbolic-call hook | `nn.Linear(4, 4)` call: 5.6 us | +0.03 to 0.17 us per call across runs, when nothing is being built |

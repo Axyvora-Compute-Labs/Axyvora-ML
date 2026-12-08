@@ -384,7 +384,9 @@ inline void softmax(const float* x, idx outer, idx N, idx I, bool log, float* y)
         const double ls = m + std::log(sum);
         for (idx k = 0; k < N; ++k) y[b + k * I] = static_cast<float>(x[b + k * I] - ls);
       } else {
-        for (idx k = 0; k < N; ++k) y[b + k * I] = static_cast<float>(std::exp(static_cast<double>(x[b + k * I]) - m) / sum);
+        for (idx k = 0; k < N; ++k) {
+          y[b + k * I] = static_cast<float>(std::exp(static_cast<double>(x[b + k * I]) - m) / sum);
+        }
       }
     }
   }
@@ -572,7 +574,8 @@ def _namespace(name: str) -> list:
     for p in parts:
         if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", p) or p in _KEYWORDS or "__" in p
                 or re.match(r"_[A-Z]", p)):
-            raise ValueError(f"name must be a C++ namespace name (identifiers, optionally joined by '::'); got {name!r}")
+            raise ValueError(f"name must be a C++ namespace name (identifiers, optionally joined by '::'); "
+                             f"got {name!r}")
     return parts
 
 
@@ -600,10 +603,14 @@ def _collapse(sizes: list, strides: list) -> tuple:
 
 
 def _index(strides: list, off: int = 0) -> str:
-    terms = [f"i{d}" if s == 1 else f"i{d} * {s}" for d, s in enumerate(strides) if s != 0]
+    """``i0 * 8 + i1 - i2 + 3``: the flat index of an element, for loop variables ``i0, i1, ...``."""
+    terms = [(s < 0, f"i{d}" if abs(s) == 1 else f"i{d} * {abs(s)}") for d, s in enumerate(strides) if s != 0]
     if off:
-        terms.append(str(off))
-    return " + ".join(terms) or "0"
+        terms.append((off < 0, str(abs(off))))
+    if not terms:
+        return "0"
+    out = ("-" if terms[0][0] else "") + terms[0][1]
+    return out + "".join(f" {'-' if neg else '+'} {t}" for neg, t in terms[1:])
 
 
 # --------------------------------------------------------------------------- #
@@ -831,8 +838,8 @@ class _Program:
         bm = _positions(e["sh"], e["sb"], 0).tolist()
         self._line(f"// {i}: matmul of two values\n{{\n  static constexpr int am[] = {{{', '.join(map(str, am))}}};\n"
                    f"  static constexpr int bm[] = {{{', '.join(map(str, bm))}}};\n"
-                   f"  batched_matmul({self._p(e['a'])}, {self._p(e['b'])}, B, {e['M']}, {e['K']}, {e['N']}, {e['nl']}, "
-                   f"am, bm, {e['na']}, {e['nb']}, {self._p(e['o'])});\n}}")
+                   f"  batched_matmul({self._p(e['a'])}, {self._p(e['b'])}, B, {e['M']}, {e['K']}, {e['N']}, "
+                   f"{e['nl']}, am, bm, {e['na']}, {e['nb']}, {self._p(e['o'])});\n}}")
 
     def _op_attn(self, i: int, e: dict) -> None:
         self.fscratch = max(self.fscratch, e["D"] * e["Lk"] + e["Lq"] * e["Lk"])
@@ -864,7 +871,7 @@ class _Program:
                    f"Red::{_REDUCE[e['m']]}, {e['dd']}, {self._p(e['o'])});")
 
 
-def _header(low: _Lowering, prog: _Program, parts: list, quantize: Optional[str]) -> str:
+def _header(low: _Lowering, prog: _Program, parts: list, quantize: Optional[str], file: str) -> str:
     name = "::".join(parts)
     guard = "AXYVORA_" + "_".join(p.upper() for p in parts) + "_HPP_"
     nin, nout = _prod(low.input_shape), _prod(low.output_shape)
@@ -891,7 +898,7 @@ def _header(low: _Lowering, prog: _Program, parts: list, quantize: Optional[str]
 {list(low.output_shape)} per sample{', int8 weights' if quantize else ''}, {nbytes:,} bytes of weights.
 // C++17, one header, nothing but the standard library. Build with optimization (-O2) and without -ffast-math.
 //
-//   #include "this_file.hpp"
+//   #include "{file}"
 //   std::vector<float> y = {name}::predict(x);  // x: batch * INPUT_SIZE floats, row-major; thread-safe
 //   {name}::Session session;                    // keeps its buffers between calls: one per thread
 //   session.run(x.data(), batch, y.data());
@@ -992,7 +999,8 @@ def to_cpp(model: Any, example_inputs: Any = None, path: Optional[str] = None, *
     low = _Lowering(_load(model, example_inputs), quantize, target="C++")
     if _prod(low.input_shape) == 0:
         raise ChainError(f"the input has no elements per sample (shape {list(low.input_shape)})")
-    source = _header(low, _Program(low), parts, quantize)
+    file = os.path.basename(path) if path is not None else f"{parts[-1]}.hpp"
+    source = _header(low, _Program(low), parts, quantize, file)
     if path is not None:
         tmp = f"{path}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:

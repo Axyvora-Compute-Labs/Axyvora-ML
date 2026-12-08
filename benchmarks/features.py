@@ -392,6 +392,76 @@ def bench_cpp(results):
     _row(results, "cpp", "builtin_silu_ms", s, "ms", "nn.functional.silu")
 
 
+CPP_TIMER = """
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include "model.hpp"
+int main(int argc, char** argv) {
+  const std::size_t batch = std::strtoul(argv[1], nullptr, 10);
+  const int iters = std::atoi(argv[2]);
+  std::vector<float> x(batch * model::INPUT_SIZE), y(batch * model::OUTPUT_SIZE);
+  for (std::size_t i = 0; i < x.size(); ++i) x[i] = std::sin(static_cast<float>(i));
+  model::Session s;
+  for (int i = 0; i < std::max(20, iters / 10); ++i) s.run(x.data(), batch, y.data());
+  std::vector<double> rounds;
+  for (int r = 0; r < 5; ++r) {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < iters; ++i) s.run(x.data(), batch, y.data());
+    rounds.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / iters);
+  }
+  std::sort(rounds.begin(), rounds.end());
+  std::printf("%.3f\\n", rounds[2]);
+}
+"""
+
+
+def bench_cpp_export(results):
+    """deploy.to_cpp (the generated header, -O2) vs NumPy (InferenceSession), for the JS section's MLP and CNN.
+    Also the header's size and its compile time."""
+    from axyvora.library import find_cxx
+
+    cxx = find_cxx()
+    if cxx is None:
+        _row(results, "cpp_export", "skipped", None, "", "no C++ compiler")
+        return
+    exe = "timer.exe" if os.name == "nt" else "timer"
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "timer.cpp"), "w") as f:
+            f.write(CPP_TIMER)
+        for key, desc, model, shape, runs in _js_models():
+            for quantize in (None, "int8"):
+                tag = key + ("_int8" if quantize else "")
+                src = ax.deploy.to_cpp(model, np.zeros((1,) + shape, np.float32), os.path.join(d, "model.hpp"),
+                                       quantize=quantize)
+                t0 = time.perf_counter()
+                proc = subprocess.run(cxx.split() + ["-std=c++17", "-O2", "timer.cpp", "-o", exe], cwd=d,
+                                      capture_output=True, text=True, timeout=900)
+                build_s = time.perf_counter() - t0
+                if proc.returncode != 0:
+                    raise RuntimeError(proc.stderr[-2000:])
+                _row(results, "cpp_export", f"{tag}_header_kb", len(src.encode()) / 1024, "KB",
+                     f"{desc}{', int8 weights' if quantize else ''}")
+                _row(results, "cpp_export", f"{tag}_compile_s", build_s, "s", f"{cxx} -O2, header + timer")
+                sess = ax.export(model, np.zeros((1,) + shape, np.float32), dynamic_batch=True).session()
+                for batch, iters in runs:
+                    iters = max(10, iters // 10) if MIN_TIME < 0.5 else iters  # --quick
+                    out = subprocess.run([os.path.join(d, exe), str(batch), str(iters)], capture_output=True,
+                                         text=True, timeout=600)
+                    cpp_us = float(out.stdout.strip())
+                    msg = ""
+                    if quantize is None:
+                        size = batch * int(np.prod(shape))
+                        xb = np.sin(np.arange(size, dtype=np.float32)).reshape((batch,) + shape)
+                        np_us = _ms(lambda xb=xb, sess=sess: sess.run(xb)) * 1e3
+                        _row(results, "cpp_export", f"{key}_numpy_session_batch{batch}_us", np_us, "us")
+                        msg = f"{np_us / cpp_us:.2f}x NumPy's speed"
+                    _row(results, "cpp_export", f"{tag}_cpp_batch{batch}_us", cpp_us, "us", msg)
+
+
 # --------------------------------------------------------------------------- #
 def bench_module_call(results):
     """Module.__call__ overhead: the functional-API hook unset (normal) vs set; Model vs Sequential."""
@@ -545,6 +615,7 @@ def bench_pipeline_parallel(results):
 
 SECTIONS = {"tape": bench_tape, "ragged": bench_ragged, "pipeline": bench_pipeline, "text": bench_text,
             "schedule": bench_schedule, "checkpoint": bench_checkpoint, "js": bench_js, "cpp": bench_cpp,
+            "cpp_export": bench_cpp_export,
             "module": bench_module_call, "dashboard": bench_dashboard, "pipeline_parallel": bench_pipeline_parallel,
             "js_client": bench_js_client}
 

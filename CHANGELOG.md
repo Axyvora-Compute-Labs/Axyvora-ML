@@ -71,6 +71,16 @@ feature against its baseline.
   - Any batch size runs, even for a program exported with a fixed batch. Ops that would mix the
     samples of a batch are refused with `ChainError`, like ops outside the list.
   - The tests run each model family in Node against the model.
+- **`deploy.to_cpp`**: the same models as one self-contained C++17 header, with no dependencies beyond the
+  standard library. It has float32 or int8 weights.
+  - The exporter reuses the JavaScript exporter's lowering, so the coverage and refusals are the same. The
+    program is written as straight-line C++: one call or loop nest per op, with literal sizes and strides.
+  - Buffers are planned ahead of time from liveness: memory is reused, elementwise ops run in place, and the
+    last op writes into the caller's output. Weights are `constexpr` arrays of exact float32 literals.
+  - `predict(x)` is thread-safe. `Session` keeps its buffers between calls.
+  - The tests compile every model of the JavaScript tests into one program and compare each one with the
+    model. They also build the same program under AddressSanitizer and UBSan, and check for compiler
+    warnings. They passed with Apple clang 17 and GCC 16.
 - **JavaScript client for the model server**: `serving.javascript_client()` or `axyvora js-client` writes
   one dependency-free file, ES module or CommonJS, for browsers, Node 18+, Deno and Bun.
   - `predict()` uses the JSON API. `infer()` uses KServe v2 with binary tensors: typed arrays travel as raw
