@@ -455,9 +455,9 @@ def launch(fn: Callable, nprocs: int, args: Sequence[Any] = (), timeout: float =
     after that a :class:`DistributedError` carrying the failing rank's traceback is raised.
     ``fn`` and ``args`` must be picklable (module-level function).
     """
-    import multiprocessing as mp
+    from .._multiprocessing import get_context
 
-    ctx = mp.get_context(start_method) if start_method else mp.get_context()
+    ctx = get_context(start_method)  # forkserver where the platform default is fork
     last_error = ""
     for _attempt in range(max_restarts + 1):
         port = _free_port()

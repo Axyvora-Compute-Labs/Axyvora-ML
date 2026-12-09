@@ -189,6 +189,11 @@ def bernoulli_like(x: Tensor, p: float, key: Any = None) -> Tensor:
     return C.RandomBernoulliLike.apply(to_tensor(x), *_key_inputs(key), p=float(p))
 
 
+def _dropout_mask(x: Tensor, p: float, key: Any = None) -> Tensor:
+    """Inverted-dropout mask shaped like ``x``: ``1/(1-p)`` with probability ``1-p``, else 0."""
+    return C.RandomDropoutMask.apply(to_tensor(x), *_key_inputs(key), p=float(p))
+
+
 # --------------------------------------------------------------------------- #
 # element-wise math
 # --------------------------------------------------------------------------- #

@@ -13,12 +13,13 @@ disjoint shards.
 
 from __future__ import annotations
 
-import multiprocessing as mp
 import queue
 import traceback
 from typing import Any, Callable, Iterator, Optional
 
 import numpy as np
+
+from .._multiprocessing import get_context
 
 __all__ = ["WorkerInfo", "get_worker_info", "WorkerError", "WorkerPool", "process_batches", "process_iterable"]
 
@@ -90,7 +91,7 @@ def _iter_worker(worker_id: int, num_workers: int, seed: int, make_iter: Callabl
 
 
 def _context(name: Optional[str]) -> Any:
-    return mp.get_context(name) if name else mp.get_context()
+    return get_context(name)  # forkserver where the platform default is fork
 
 
 def _check_alive(procs: list, timeout_left: Optional[float]) -> None:

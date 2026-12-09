@@ -1,7 +1,6 @@
 """library.cpp_op: C++ kernels compiled into custom ops (autograd, jit, export, caching, errors)."""
 
 import os
-import sys
 import threading
 
 import numpy as np
@@ -12,7 +11,6 @@ from axyvora.library import CppOpError, cpp_op, find_cxx, opcheck
 
 pytestmark = [
     pytest.mark.skipif(find_cxx() is None, reason="needs a C++ compiler (c++, clang++ or g++)"),
-    pytest.mark.skipif(sys.platform == "win32", reason="cpp_op builds are untested on Windows"),
 ]
 
 SWISH = """

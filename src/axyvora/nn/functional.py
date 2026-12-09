@@ -175,8 +175,9 @@ def dropout(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None) -
         if p == 1.0:
             return x * 0.0
         raise ValueError(f"dropout probability has to be in [0, 1), got {p}")
-    mask = _ops.bernoulli_like(x, 1.0 - p, key=key)
-    return x * mask * (1.0 / (1.0 - p))
+    if x.dtype.kind not in "fc":  # integer or bool input: the 0/1 mask, as before
+        return x * _ops.bernoulli_like(x, 1.0 - p, key=key) * (1.0 / (1.0 - p))
+    return x * _ops._dropout_mask(x, p, key=key)  # the mask already holds the 1/(1-p) scale
 
 
 def dropout2d(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None) -> Tensor:
@@ -184,8 +185,9 @@ def dropout2d(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None)
     if not training or p == 0.0:
         return x
     probe = x[:, :, :1, :1]
-    mask = _ops.bernoulli_like(probe, 1.0 - p, key=key)
-    return x * mask * (1.0 / (1.0 - p))
+    if x.dtype.kind not in "fc":
+        return x * _ops.bernoulli_like(probe, 1.0 - p, key=key) * (1.0 / (1.0 - p))
+    return x * _ops._dropout_mask(probe, p, key=key)
 
 
 def embedding(ids: Any, weight: Tensor, padding_idx: Optional[int] = None) -> Tensor:

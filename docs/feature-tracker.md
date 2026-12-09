@@ -185,6 +185,8 @@ get numbers for your machine.
 | `Module.__call__` symbolic-call hook | `nn.Linear(4, 4)` call: 5.6 us | +0.03 to 0.17 us per call across runs, when nothing is being built |
 | Dashboard metrics API, 200k logged values | | first load 1.2 s, then 0.6 ms per poll |
 | `numeric` dispatch, `nanmean` of 16 values | `np.nanmean`: 10.4-10.5 us | `backend="numpy"`: 14.0-14.2 us (+3.6-3.7 us per call); automatic (Bottleneck): 4.4 us |
+| Dropout forward + backward, 16x4x32x32, p = 0.1 | mask from float64 uniforms + two multiplies: 0.69 ms | one pre-scaled 16-bit mask op: 0.26 ms (2.65x) |
+| 12-layer d=64 Transformer encoder training step, batch 16x32, dropout 0.1 | previous dropout: 55.3-55.6 ms | 41.4-41.6 ms (1.34x); one run during a slow spell measured 1.16x (69.1 to 59.5 ms) |
 | `numeric.evaluate`, 2^20 values | NumPy expression: 17.5 ms | NumExpr, chosen automatically: 3.1-3.4 ms (5.2-5.7x) |
 | `numeric.move_mean`, window 20, 4 x 2^16 values | exact NumPy reference: 17.5-17.7 ms | Bottleneck, chosen automatically: 0.41 ms (43x) |
 | `numeric.fft`, 1024 x 1024 | `np.fft.fft`: 6.0-6.1 ms | SciPy, chosen automatically: 0.93 ms (6.5x) |

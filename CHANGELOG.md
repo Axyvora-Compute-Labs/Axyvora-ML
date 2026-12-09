@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Dropout is faster.** `F.dropout`, `F.dropout2d`, `nn.Dropout` and every layer built on them now draw
+  one pre-scaled mask op (`RandomDropoutMask`, from 16-bit random integers) and multiply once. Before,
+  they drew a 0/1 mask from float64 uniforms and multiplied twice. Forward and backward on a 16x4x32x32
+  activation are 2.65x faster (0.69 to 0.26 ms). A 12-layer d=64 Transformer encoder with its default
+  dropout of 0.1 trains 1.34x faster (55.4 to 41.4 ms per step, batch 16x32;
+  `python benchmarks/features.py --only dropout`). Kept values are bit-identical to
+  `x * mask * (1 / (1 - p))`. Because the masks are drawn differently, outputs for a given seed differ
+  from 0.2.0. For 0.01 <= p <= 0.99 the drop rate is within 2**-17 of `p`; other rates use float32
+  uniforms. `bernoulli_like` is unchanged.
+- **Process workers no longer fork by default.** `DataLoader(worker_type="process")` and
+  `distributed.launch` use `forkserver` where the platform default is `fork` (Linux before
+  Python 3.14). Forking a process that runs threads, and NumPy's BLAS starts a pool at import, can
+  deadlock the child, and Python 3.12 and later warn about it. Python 3.14 made the same change to its
+  default. A method passed as `multiprocessing_context=` or `start_method=`, or set with
+  `multiprocessing.set_start_method`, is still used as given: pass `"fork"` to keep fork.
+
+### Fixed
+
+- **`library.cpp_op` on Windows with MinGW.** The op's DLL links MinGW's C++ runtime statically, so
+  Python can load it without finding `libstdc++-6.dll` on `PATH`. Since 3.8, Python doesn't search
+  `PATH` for a DLL's dependencies. The tests now run on Windows too.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
