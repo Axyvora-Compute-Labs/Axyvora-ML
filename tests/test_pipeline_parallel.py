@@ -176,7 +176,8 @@ def test_one_process_accumulates_micro_batches_like_a_full_batch(schedule):
         np.testing.assert_allclose(p.grad.numpy(), ref[k], rtol=1e-5, atol=1e-7)
     assert pipe.last_stats["peak_live_micro_batches"] == (1 if schedule == "1f1b" else 4)
     out = pipe.predict(x)
-    np.testing.assert_allclose(out.numpy(), _model()(ax.tensor(x)).numpy(), rtol=1e-6)
+    # float32 in micro-batches of 3, 3, 2, 2 rows: BLAS picks kernels by size, so sums can round differently
+    np.testing.assert_allclose(out.numpy(), _model()(ax.tensor(x)).numpy(), rtol=1e-5, atol=1e-7)
 
 
 def test_bad_arguments_fail_clearly():
@@ -251,7 +252,7 @@ def test_predict_returns_the_outputs_on_the_last_stage():
     assert outs[0] is None and outs[1] is None
     x, _ = _data()
     with ax.no_grad():
-        np.testing.assert_allclose(outs[2], _model()(ax.tensor(x)).numpy(), rtol=1e-6)
+        np.testing.assert_allclose(outs[2], _model()(ax.tensor(x)).numpy(), rtol=1e-5, atol=1e-7)  # as above
 
 
 def test_clip_grad_norm_uses_the_norm_over_all_stages():

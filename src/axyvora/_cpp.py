@@ -118,11 +118,13 @@ inline void tile(idx N, idx K, const TA* A, const TB* B, float* C, idx m, idx n,
 // Columns [n, n + W) of C, every row.
 template <int W, class TA, class TB>
 inline void panel(idx M, idx N, idx K, const TA* A, const TB* B, float* C, idx n, const Epilogue& e) {
-  idx m = 0;
-  for (; m + 4 <= M; m += 4) tile<4, W>(N, K, A + m * K, B + n, C + m * N + n, m, n, e);
+  // The tail is M % 4 rather than whatever M - m is left after the loop: with M known, GCC 15 otherwise
+  // follows the unreachable tail cases past the end of A and the row bias and warns (-Warray-bounds).
+  const idx rest = M % 4, m = M - rest;
+  for (idx i = 0; i < m; i += 4) tile<4, W>(N, K, A + i * K, B + n, C + i * N + n, i, n, e);
   const TA* a = A + m * K;
   float* c = C + m * N + n;
-  switch (M - m) {
+  switch (rest) {
     case 3: tile<3, W>(N, K, a, B + n, c, m, n, e); break;
     case 2: tile<2, W>(N, K, a, B + n, c, m, n, e); break;
     case 1: tile<1, W>(N, K, a, B + n, c, m, n, e); break;
@@ -1003,7 +1005,7 @@ def to_cpp(model: Any, example_inputs: Any = None, path: Optional[str] = None, *
     source = _header(low, _Program(low), parts, quantize, file)
     if path is not None:
         tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:  # the same bytes on every OS
             f.write(source)
         os.replace(tmp, path)
     return source

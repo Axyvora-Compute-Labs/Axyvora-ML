@@ -163,18 +163,33 @@ def test_unknown_runs_bad_queries_and_paths_outside_root(served, tmp_path):
     assert e.value.code == 404
 
 
+def test_crlf_partial_and_empty_files(tmp_path):
+    path = tmp_path / "metrics.jsonl"
+    path.write_bytes(b"")
+    assert dash._read_lines(str(path), 0) == ([], 0, False, False)
+    first, second = b'{"key": "a", "value": 1, "step": 0}\r\n', b'{"key": "b", "value": 2, "step": 1}\r\n'
+    path.write_bytes(first + second + b'{"key": "c"')  # written on Windows, last line still being written
+    lines, offset, more, reset = dash._read_lines(str(path), 0)
+    assert [json.loads(x)["key"] for x in lines] == ["a", "b"] and not more and not reset
+    assert offset == len(first + second) and all(not x.endswith(b"\r") for x in lines)
+    with open(path, "ab") as f:
+        f.write(b', "value": 3, "step": 2}\r\n')
+    lines, offset, _, _ = dash._read_lines(str(path), offset)
+    assert [json.loads(x)["key"] for x in lines] == ["c"] and offset == path.stat().st_size
+
+
 def test_long_lines_and_replaced_files(tmp_path, monkeypatch):
     monkeypatch.setattr(dash, "_MAX_CHUNK", 64)
     path = tmp_path / "metrics.jsonl"
     short = '{"key": "a", "value": 1, "step": 0}\n'
-    path.write_text(short + '{"key": "b", "value": "' + "x" * 200 + '"}\n' + short)
+    path.write_bytes((short + '{"key": "b", "value": "' + "x" * 200 + '"}\n' + short).encode())  # no CRLF
     lines, offset, more, reset = dash._read_lines(str(path), 0)
     assert len(lines) == 1 and more and not reset
     lines, offset, more, _ = dash._read_lines(str(path), offset)  # the 200-byte line is skipped, not stuck on
     assert lines == [] and more
     lines, offset, more, _ = dash._read_lines(str(path), offset)
     assert [json.loads(x)["key"] for x in lines] == ["a"] and offset == path.stat().st_size
-    path.write_text(short)  # replaced by a shorter file: start over
+    path.write_bytes(short.encode())  # replaced by a shorter file: start over
     lines, offset, more, reset = dash._read_lines(str(path), offset)
     assert reset and len(lines) == 1 and offset == len(short)
     assert dash._read_lines(str(tmp_path / "missing.jsonl"), 0) == ([], 0, False, False)
@@ -195,7 +210,8 @@ def test_the_page_is_served_and_its_script_parses(served):
     if node is None:
         pytest.skip("node is not installed: page script syntax not checked")
     script = re.search(r"<script>\n(.*)</script>", page, re.S).group(1)
-    check = subprocess.run([node, "--check", "-"], input=script, capture_output=True, text=True, timeout=60)
+    check = subprocess.run([node, "--check", "-"], input=script, capture_output=True, encoding="utf-8",
+                           timeout=60)  # not the locale codec: cp1252 on Windows cannot encode the page's ∞
     assert check.returncode == 0, check.stderr
 
 
