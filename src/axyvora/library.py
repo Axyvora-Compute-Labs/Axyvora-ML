@@ -342,6 +342,17 @@ def _cpp_source(user: str, kind: str, n_in: int, attrs: tuple, dtypes: tuple, wi
     return "".join(out)
 
 
+def _targets_mingw(cxx: str) -> bool:
+    """True when ``cxx`` builds for MinGW (GCC or clang): its C++ runtime then lives in DLLs of its own."""
+    import subprocess
+
+    try:
+        out = subprocess.run(cxx.split() + ["-dumpmachine"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "mingw" in out.lower()
+
+
 def _compile_cpp(name: str, code: str, cxx: str, flags: tuple, cache_dir: Optional[str], verbose: bool,
                  hint: str = "") -> str:
     """Build ``code`` into a shared library (cached by content, compiler and flags); returns its path."""
@@ -358,7 +369,10 @@ def _compile_cpp(name: str, code: str, cxx: str, flags: tuple, cache_dir: Option
                                      or os.path.join(os.path.expanduser("~"), ".cache", "axyvora"), "cpp_ops")
     os.makedirs(root, exist_ok=True)
     pic = [] if os.name == "nt" else ["-fPIC"]  # DLLs have no -fPIC; clang targeting MSVC rejects it
-    cmd = cxx.split() + ["-O3", "-std=c++17", "-shared", *pic, *flags]
+    # MinGW links libstdc++, libgcc and winpthread as DLLs, and since Python 3.8 ctypes does not look on
+    # PATH for a DLL's dependencies ("Could not find module ... or one of its dependencies"): link them in.
+    static = ["-static"] if os.name == "nt" and _targets_mingw(cxx) else []
+    cmd = cxx.split() + ["-O3", "-std=c++17", "-shared", *pic, *static, *flags]
     key = hashlib.sha256("\0".join([__version__, code, " ".join(cmd), sys.platform, platform.machine()])
                          .encode()).hexdigest()[:20]
     stem = re.sub(r"[^A-Za-z0-9_.-]", "_", name)

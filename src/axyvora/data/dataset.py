@@ -322,7 +322,9 @@ class DataLoader:
             ``"process"`` (separate processes; best for Python-heavy decoding and
             augmentation — the dataset, collate and transform must be picklable).
         worker_init_fn: called with the worker id at the start of each worker process.
-        multiprocessing_context: ``"spawn"``, ``"fork"`` or ``"forkserver"`` (platform default if None).
+        multiprocessing_context: ``"spawn"``, ``"fork"`` or ``"forkserver"``. If None: the method
+            set with ``multiprocessing.set_start_method``, else the platform default with ``fork``
+            replaced by ``forkserver`` (forking a process that runs threads can deadlock).
         timeout: seconds to wait for a batch from process workers before raising.
         persistent_workers: keep process workers alive between epochs (starting a process
             costs ~0.5 s, which dominates short epochs); call :meth:`close` (or rely on

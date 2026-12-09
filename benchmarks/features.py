@@ -674,11 +674,62 @@ def bench_numeric(results):
         _row(results, "numeric", "nanstd_2^22_numba_ms", None, "ms", "skipped: Numba is not installed")
 
 
+def bench_dropout(results):
+    """Dropout as one pre-scaled 16-bit random mask op vs a 0/1 float64-drawn mask and two multiplies.
+
+    The reference is the formulation dropout used before (``bernoulli_like`` and a separate rescale),
+    written with public ops. Both sides run forward and backward on an attention-sized activation and,
+    for the end-to-end row, a 12-layer d=64 Transformer encoder with its default dropout of 0.1. Pairs are
+    timed in alternation (three rounds, median of each side)."""
+    import axyvora.nn.functional as F
+
+    def pair(ref, fn):
+        a, b = [], []
+        for _ in range(3):
+            a.append(_ms(ref, min_time=MIN_TIME / 3))
+            b.append(_ms(fn, min_time=MIN_TIME / 3))
+        return float(np.median(a)), float(np.median(b))
+
+    rng = np.random.default_rng(0)
+    x = ax.tensor(rng.standard_normal((16, 4, 32, 32)).astype(np.float32), requires_grad=True)
+
+    def old(v, p=0.1):
+        return v * ax.bernoulli_like(v, 1.0 - p) * (1.0 / (1.0 - p))
+
+    def run(fn):
+        x.grad = None
+        fn(x).sum().backward()
+
+    ref, t = pair(lambda: run(old), lambda: run(lambda v: F.dropout(v, 0.1)))
+    _row(results, "dropout", "dropout_fwd_bwd_16x4x32x32_ms", t, "ms",
+         f"{ref / t:.2f}x faster than mask + two multiplies ({ref:.2f} ms)")
+
+    ax.manual_seed(0)
+    model = nn.TransformerEncoder(nn.TransformerEncoderLayer(64, 4, 128, batch_first=True), 12)
+    xs = ax.tensor(rng.standard_normal((16, 32, 64)).astype(np.float32))
+    fused = F.dropout  # layers call F.dropout through the module, so swapping it swaps every dropout
+
+    def step():
+        model.zero_grad()
+        (model(xs) ** 2).mean().backward()
+
+    def step_old():
+        F.dropout = lambda v, p=0.5, training=True, key=None: v if not training or p == 0 else old(v, p)
+        try:
+            step()
+        finally:
+            F.dropout = fused
+
+    ref, t = pair(step_old, step)
+    _row(results, "dropout", "transformer12_d64_train_step_ms", t, "ms",
+         f"{ref / t:.2f}x faster ({ref:.1f} ms with the previous dropout); batch 16x32, dropout 0.1")
+
+
 SECTIONS = {"tape": bench_tape, "ragged": bench_ragged, "pipeline": bench_pipeline, "text": bench_text,
             "schedule": bench_schedule, "checkpoint": bench_checkpoint, "js": bench_js, "cpp": bench_cpp,
             "cpp_export": bench_cpp_export,
             "module": bench_module_call, "dashboard": bench_dashboard, "pipeline_parallel": bench_pipeline_parallel,
-            "js_client": bench_js_client, "numeric": bench_numeric}
+            "js_client": bench_js_client, "numeric": bench_numeric, "dropout": bench_dropout}
 
 
 def _fmt(v):

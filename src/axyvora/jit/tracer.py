@@ -38,7 +38,8 @@ def scope_stack() -> list:
     return stack
 
 RANDOM_OPS = {
-    "RandomUniform", "RandomNormal", "RandomNormalLike", "RandomInt", "RandomBernoulliLike", "RandomPermutation",
+    "RandomUniform", "RandomNormal", "RandomNormalLike", "RandomInt", "RandomBernoulliLike", "RandomDropoutMask",
+    "RandomPermutation",
 }
 
 
