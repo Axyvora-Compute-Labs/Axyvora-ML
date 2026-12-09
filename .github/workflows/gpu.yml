@@ -18,9 +18,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: nvidia-smi
-      - run: pip install -e ".[dev,cuda]"
+      - run: pip install -e ".[dev,cuda,gpu,distributed]" "jax[cuda12]"   # JAX on the GPU for the DLPack test
       - name: CUDA tests must run (not skip) on this runner
         run: |
           pytest tests/test_gpu.py -q -rs | tee gpu.log
           ! grep -q "SKIPPED" gpu.log
+      - name: axyvora.numeric on CuPy (must not skip here)
+        env:
+          AXYVORA_REQUIRE_NUMERIC: cupy,dask,jax
+        run: |
+          pytest tests/test_numeric_gpu.py -q -rs | tee numeric-gpu.log
+          ! grep -q "SKIPPED" numeric-gpu.log
+      - name: Numeric GPU benchmarks (time and GPU utilisation)
+        run: python benchmarks/numeric.py --only gpu,matmul,elementwise | tee -a "$GITHUB_STEP_SUMMARY"
       - run: python benchmarks/run_benchmarks.py --quick

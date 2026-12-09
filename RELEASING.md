@@ -1,62 +1,188 @@
-# Releasing Axyvora ML to PyPI
+# Releasing Axyvora ML
 
-This guide takes Axyvora ML from a repository to `pip install axyvora-ml`, and then through every
-release after that. The automation does the building, checking and uploading; you prepare the
-version, push a tag and approve the upload.
+Axyvora ML is released on GitHub: a tag `vX.Y.Z` makes the release workflow build the wheel and the
+source archive, test them, and publish a GitHub release with the files, their `SHA256SUMS` and a
+Homebrew formula attached. Users install with `pip` from the repository or the release files, or
+with Homebrew from the tap. PyPI publishing still exists but is off unless you turn it on
+([appendix](#appendix-publishing-to-pypi-optional)).
 
 ```mermaid
 flowchart LR
-    setup["1. one-time setup<br/>PyPI publishers,<br/>GitHub environments"] --> dry["2. dry run<br/>TestPyPI"]
-    dry --> prep["3. prepare<br/>tools/release.py bump"]
-    prep --> tag["4. tag<br/>git push origin vX.Y.Z"]
-    tag --> auto["5. Release workflow<br/>CI, build, verify, publish"]
-    auto --> check["6. verify<br/>pip install axyvora-ml"]
+    prep["1. prepare<br/>tools/release.py bump"] --> tag["2. tag<br/>git push origin vX.Y.Z"]
+    tag --> auto["3. Release workflow<br/>CI, build, verify,<br/>Homebrew test, release"]
+    auto --> tap["4. Homebrew tap<br/>formula updated"]
+    tap --> check["5. verify<br/>pip and brew installs"]
 ```
 
 | What | Where |
 |---|---|
-| Distribution names | `axyvora-ml` (full package) and, optionally, `axyvora-runtime` (inference only); both install the import package `axyvora` |
+| Distribution names | `axyvora-ml` (full package) and `axyvora-runtime` (inference only); both install the import package `axyvora` |
 | The version | `src/axyvora/_version.py`, the only place it is written |
 | Release notes | the version's section in `CHANGELOG.md` |
 | Automation | `.github/workflows/release.yml`, explained in [docs/ci-cd.md](docs/ci-cd.md) |
-| Helper | `tools/release.py`: `version`, `bump`, `check`, `notes`, `dev-version` |
+| Helpers | `tools/release.py` (`version`, `bump`, `check`, `notes`, `dev-version`); `tools/homebrew_formula.py` (the formula, from a release's checksum) |
+| Homebrew tap | the repository `OWNER/homebrew-tap`; its contents are prepared in `packaging/homebrew-tap/` |
 
-## Where things stand (checked 2026-12-07)
+## Where things stand (checked 2026-12-09)
 
 | Item | State | What to do |
 |---|---|---|
-| Version | `0.1.0` in `src/axyvora/_version.py`, no git tags | release **0.2.0** first ([§3](#3-prepare-the-release)) |
-| PyPI / TestPyPI names | `axyvora-ml` and `axyvora-runtime` unused on both (HTTP 404) | register them by publishing ([§1.1](#11-check-the-names-are-free)) |
-| GitHub repository | private | make it public before the release ([§1.2](#12-make-the-project-presentable)) |
-| Trusted publishers, environments | not configured | [§1.3](#13-create-the-pypi-and-testpypi-accounts)–[§1.5](#15-create-the-github-environments) |
-| Local build | both distributions build; `twine check --strict` and `tools/check_dist.py` pass; the wheel installs into a fresh virtual environment and imports | repeat with the local dry run below before tagging |
-
-The short path for the first release:
-
-1. One-time setup: §1.1–1.6 (accounts, trusted publishers, the `testpypi` and `pypi` environments).
-2. Local dry run (below), then the TestPyPI dry run (§2).
-3. `python tools/release.py bump 0.2.0`, review, merge (§3).
-4. `git tag -a v0.2.0 -m "Axyvora ML 0.2.0" && git push origin v0.2.0`, approve the `pypi` deployment (§4).
-5. `pip install axyvora-ml==0.2.0` in a clean environment (§5).
+| Version | `0.2.0` in `src/axyvora/_version.py` (bumped, not yet committed), no git tags | commit, merge, tag `v0.2.0` (below) |
+| GitHub repository | public (`vishwas1234567/Axyvora-ML`) | nothing |
+| Local build | wheel and sdist build; `twine check --strict` and `tools/check_dist.py` pass; both install into clean environments | repeat the local dry run before tagging |
+| Homebrew tap repository | does not exist yet | create it (step 4) |
+| `HOMEBREW_TAP_TOKEN` secret | not set | optional: lets the workflow update the tap (step 5) |
+| `PUBLISH_TO_PYPI` variable | not set: nothing goes to PyPI | leave it, or follow the appendix |
 
 ### Local dry run (nothing is uploaded)
 
 ```bash
-python -m pip install build twine          # or: uv pip install build twine
-make check-dist                            # builds dist/ (both packages), twine check --strict, contents check
-python -m venv /tmp/axwheel                # a clean environment, outside the checkout
-/tmp/axwheel/bin/pip install dist/axyvora_ml-*.whl
-cd /tmp && /tmp/axwheel/bin/axyvora info   # the installed package, not the source tree
-/tmp/axwheel/bin/python -c "import axyvora as ax; print(ax.__version__, ax.accel.backends())"
+python -m pip install build twine
+python -m build                                   # dist/axyvora_ml-X.Y.Z.tar.gz and the wheel
+twine check --strict dist/axyvora_ml-*
+python tools/check_dist.py dist
+python -m venv /tmp/axwheel && /tmp/axwheel/bin/pip install dist/axyvora_ml-*.whl
+cd /tmp && /tmp/axwheel/bin/axyvora --version && /tmp/axwheel/bin/axyvora info
+python tools/homebrew_formula.py --sdist dist/axyvora_ml-X.Y.Z.tar.gz     # the formula, to read
 ```
 
-Without pip in the build environment, `python -m build --installer uv` builds the same files.
+## The first release (0.2.0): exact commands
 
-## 1. One-time setup
+The repository, the tag name and the tap name below are the real ones for this project; the
+release workflow and `tools/homebrew_formula.py` read them from git, never from a hard-coded value.
+
+### 1. Commit the release and merge it
+
+```bash
+git switch -c release-0.2.0                      # from the branch that holds the work
+git add -A && git status                         # review what is staged
+git commit -m "Release 0.2.0"
+git push -u origin release-0.2.0
+gh pr create --base main --title "Release 0.2.0" --body "Release 0.2.0: see CHANGELOG.md"
+# wait for CI to pass, then merge:
+gh pr merge --merge
+```
+
+### 2. Tag the merge commit
+
+```bash
+git switch main && git pull
+python tools/release.py check --tag v0.2.0       # version, changelog and citation agree
+git tag -a v0.2.0 -m "Axyvora ML 0.2.0"
+git push origin v0.2.0
+```
+
+### 3. Watch the release workflow
+
+`gh run watch` (or *Actions → Release*):
+
+| Job | What happens |
+|---|---|
+| CI | the full CI workflow on the tagged commit |
+| build distributions | `release.py check --tag`, both packages built, `twine check --strict`, `check_dist.py`, `SHA256SUMS`, release notes |
+| verify the files | on Linux, macOS and Windows: checksums, the wheel with every project template's tests, the sdist in a fresh environment |
+| Homebrew formula | on macOS: writes the formula from the sdist and `SHA256SUMS`, then `brew style`, `brew install --build-from-source` and `brew test` from a local tap |
+| GitHub release | a draft release with the files, `SHA256SUMS` and `axyvora-ml.rb`; downloads them back and compares checksums; then publishes it |
+| update the Homebrew tap | pushes the formula to the tap when `HOMEBREW_TAP_TOKEN` is set; otherwise prints what to do |
+
+If any job before *GitHub release* fails, nothing is published: fix `main`, delete the tag
+(`git push --delete origin v0.2.0 && git tag -d v0.2.0`) and tag the fixed commit.
+
+### 4. Create the Homebrew tap
+
+Homebrew finds `brew tap vishwas1234567/tap` at `github.com/vishwas1234567/homebrew-tap`:
+
+```bash
+gh repo create vishwas1234567/homebrew-tap --public --description "Homebrew tap for Axyvora ML"
+git clone https://github.com/vishwas1234567/homebrew-tap.git /tmp/homebrew-tap
+cp -R packaging/homebrew-tap/. /tmp/homebrew-tap/
+mkdir -p /tmp/homebrew-tap/Formula
+gh release download v0.2.0 --pattern axyvora-ml.rb --dir /tmp/homebrew-tap/Formula
+cd /tmp/homebrew-tap
+git add -A && git commit -m "axyvora-ml 0.2.0" && git push
+```
+
+The formula downloaded from the release points at the release's source archive and carries its
+SHA-256. To check it independently:
+
+```bash
+python tools/homebrew_formula.py --version 0.2.0 --download     # downloads the archive and hashes it
+```
+
+### 5. Optional: let releases update the tap
+
+Create a fine-grained personal access token with access to `vishwas1234567/homebrew-tap` only and
+the permission *Contents: read and write*, then:
+
+```bash
+gh secret set HOMEBREW_TAP_TOKEN --repo vishwas1234567/Axyvora-ML     # paste the token
+```
+
+Each later final release then commits `Formula/axyvora-ml.rb` to the tap. Pre-releases never touch
+the tap.
+
+### 6. Verify
+
+```bash
+python -m venv /tmp/ax && /tmp/ax/bin/pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"
+/tmp/ax/bin/axyvora --version                                   # 0.2.0
+brew tap vishwas1234567/tap && brew install axyvora-ml && brew test axyvora-ml
+```
+
+## Every later release
+
+1. Keep `CHANGELOG.md` current: every user-facing change goes under `## [Unreleased]` in its pull
+   request (Added, Changed, Deprecated, Removed, Fixed, Security).
+2. `python tools/release.py bump X.Y.Z` on a branch, pull request, merge.
+3. `git tag -a vX.Y.Z -m "Axyvora ML X.Y.Z" && git push origin vX.Y.Z`.
+4. Without `HOMEBREW_TAP_TOKEN`: copy `axyvora-ml.rb` from the release into the tap's `Formula/`.
+
+### Choosing the version
+
+Axyvora follows [Semantic Versioning](https://semver.org). Before 1.0:
+
+| Change | Bump | Example |
+|---|---|---|
+| bug fixes only | patch | 0.2.0 → 0.2.1 |
+| new features, or a breaking change (listed under **Changed** / **Removed**) | minor | 0.2.1 → 0.3.0 |
+| a release candidate to try first | pre-release | `0.3.0rc1`, tag `v0.3.0rc1` |
+
+Pre-releases become GitHub pre-releases, and the tap keeps the last final release. The final
+version needs its own changelog section; when nothing changed since the candidate, write
+"No changes since 0.3.0rc1." under `[Unreleased]` before running `bump`.
+
+## When something goes wrong (GitHub and Homebrew)
+
+| Problem | What to do |
+|---|---|
+| `tag 'v0.2.0' does not match the package version` | the tag must be `v` + `src/axyvora/_version.py`; bump first, then tag the bump commit |
+| `CHANGELOG.md has no '## [0.2.0] - YYYY-MM-DD' section` | run `tools/release.py bump 0.2.0` instead of editing the version by hand |
+| the Homebrew job fails at `brew install` | the log shows pip's output; the release was not published. Reproduce locally with the commands in that job |
+| `sha256sum: WARNING: computed checksum did NOT match` in *GitHub release* | the uploaded files differ from the built ones; the release stays a draft. Delete the draft (`gh release delete v0.2.0`) and re-run the job |
+| `brew install` reports a SHA-256 mismatch for users | the release file was replaced after the formula was written: never re-upload a file under the same tag; release a new version |
+| a released version is broken | mark the GitHub release as a pre-release or delete it, point the tap back at the previous formula, and release the next patch version |
+
+## Security of the pipeline
+
+- The release uses only the repository's own `GITHUB_TOKEN`; the tap token, when set, is scoped to
+  the tap repository.
+- Files are checked at every hop: `SHA256SUMS` is written once at build time, checked before the
+  release, checked again on the files downloaded back from the release, and used by the formula.
+- For public repositories, build provenance is attested (`gh attestation verify <file> --repo
+  vishwas1234567/Axyvora-ML`).
+
+## Appendix: publishing to PyPI (optional)
+
+Off by default. To publish to PyPI as well, set the repository variable `PUBLISH_TO_PYPI` to `true`
+(`gh variable set PUBLISH_TO_PYPI --body true`) after the one-time setup below. With it set, a tag
+also uploads to PyPI (after your approval), and *Run workflow* runs the TestPyPI dry run. The GitHub
+release does not wait for PyPI either way.
+
+### 1. One-time setup
 
 Do these once, in this order. Allow about an hour, most of it waiting for emails and approvals.
 
-### 1.1 Check the names are free
+#### 1.1 Check the names are free
 
 PyPI names are first-come, first-served, and names too similar to an existing project are refused.
 
@@ -69,22 +195,22 @@ or open `https://pypi.org/project/axyvora-ml/`: a 404 page means the name is fre
 taken, change `[project].name` in `pyproject.toml` (and `name` in the `PYPROJECT` template of
 `tools/build_runtime.py` for the runtime package); the import name `axyvora` can stay.
 
-### 1.2 Make the project presentable
+#### 1.2 Make the project presentable
 
 | Item | Why |
 |---|---|
-| **Make the GitHub repository public** | The PyPI page links to the repository (Homepage, Source, Issues, Changelog) and the README links to the docs on GitHub; for a private repository all of those links return 404 to everyone else. Build attestations are also only produced for public repositories. |
+| **Make the GitHub repository public** (done: it is public) | The PyPI page links to the repository (Homepage, Source, Issues, Changelog) and the README links to the docs on GitHub; for a private repository all of those links return 404 to everyone else. Build attestations are also only produced for public repositories. |
 | Replace `[INSERT CONTACT EMAIL]` in `CODE_OF_CONDUCT.md` | `tools/release.py check` warns until you do (`--strict` turns it into an error) |
 | Review `authors` in `pyproject.toml` and `CITATION.cff` | shown on PyPI and used for citations |
 | Enable private vulnerability reporting | Settings → Code security; SECURITY.md tells reporters to use it |
 
-### 1.3 Create the PyPI and TestPyPI accounts
+#### 1.3 Create the PyPI and TestPyPI accounts
 
 1. Register at <https://pypi.org/account/register/> and, separately, at
    <https://test.pypi.org/account/register/>. They are independent services with separate accounts.
 2. Turn on two-factor authentication on both (PyPI requires it for uploads).
 
-### 1.4 Register the trusted publishers
+#### 1.4 Register the trusted publishers
 
 Trusted publishing lets the `release.yml` workflow upload without any API token: GitHub issues the
 workflow a short-lived OpenID Connect token, and PyPI accepts it only from the repository, workflow
@@ -121,7 +247,7 @@ name `axyvora-runtime` (same owner, repository, workflow and environments).
 
 A pending publisher does not reserve the name: do the first release soon after registering it.
 
-### 1.5 Create the GitHub environments
+#### 1.5 Create the GitHub environments
 
 *Settings → Environments → New environment*:
 
@@ -133,19 +259,19 @@ A pending publisher does not reserve the name: do the first release soon after r
 If you publish the runtime package, add the repository **variable** (not secret) `PUBLISH_RUNTIME` =
 `true` under *Settings → Secrets and variables → Actions → Variables*.
 
-### 1.6 Protect `main`
+#### 1.6 Protect `main`
 
 *Settings → Rules → Rulesets → New branch ruleset* for `main`: require a pull request before
 merging, require the status check **CI passed**, and block force pushes. Every release is then a
 commit that passed the full CI.
 
-### 1.7 Optional: the documentation site
+#### 1.7 Optional: the documentation site
 
 *Settings → Pages → Source: GitHub Actions*. The Docs workflow then publishes the MkDocs site on each
 push to `main` (private repositories need a paid plan for Pages). Afterwards, point
 `Documentation` in `[project.urls]` of `pyproject.toml` at the site.
 
-## 2. Dry run on TestPyPI
+### 2. Dry run on TestPyPI
 
 Before the first real release, and whenever the packaging changes, rehearse the whole pipeline:
 
@@ -162,102 +288,7 @@ python -m venv /tmp/axtest && /tmp/axtest/bin/pip install \
 
 The `--extra-index-url` is there because NumPy comes from the real PyPI.
 
-## 3. Prepare the release
-
-The first PyPI release: `0.1.0` is described in the changelog but was never tagged or uploaded, and
-`main` has changed a lot since then. Release what is on `main` as **0.2.0**, so that every
-version on PyPI matches its changelog entry.
-
-```bash
-git switch main && git pull
-git switch -c release-0.2.0
-python tools/release.py bump 0.2.0      # _version.py, CHANGELOG.md, CITATION.cff, SECURITY.md
-git diff                                # review: the Unreleased notes now sit under [0.2.0]
-make ci                                 # optional: what CI is about to check
-git commit -am "Release 0.2.0"
-git push -u origin release-0.2.0        # open a pull request and merge it once CI passed
-```
-
-`bump` refuses a version that is not newer than the current one or an empty Unreleased section,
-and `python tools/release.py check --tag v0.2.0` (which the workflow runs too) confirms the version,
-changelog and citation agree.
-
-```mermaid
-gitGraph
-    commit id: "features"
-    commit id: "more features"
-    branch release-0.2.0
-    checkout release-0.2.0
-    commit id: "Release 0.2.0"
-    checkout main
-    merge release-0.2.0 tag: "v0.2.0"
-    commit id: "next work"
-```
-
-## 4. Tag and publish
-
-Tag the merge commit on `main` and push the tag:
-
-```bash
-git switch main && git pull
-git tag -a v0.2.0 -m "Axyvora ML 0.2.0"
-git push origin v0.2.0
-```
-
-Then watch *Actions → Release*:
-
-| Job | What happens | Typical time |
-|---|---|---|
-| CI | the full CI workflow on the tagged commit | 15–25 min |
-| build distributions | `tools/release.py check --tag v0.2.0`, builds both packages, `twine check --strict`, `tools/check_dist.py`, release notes from the changelog | 1–2 min |
-| verify the files | installs the exact wheel on Linux, macOS and Windows and runs every project template's tests | 3–5 min |
-| publish to PyPI | **waits for your approval** (the `pypi` environment), then uploads with trusted publishing | 1 min |
-| GitHub release | creates the release `v0.2.0` with the notes and the four files attached | under 1 min |
-
-If any job fails, nothing has been uploaded unless *publish to PyPI* already succeeded. Fix the
-problem on `main`, delete the tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`) and tag
-the fixed commit.
-
-## 5. Verify
-
-```bash
-python -m venv /tmp/ax && /tmp/ax/bin/pip install axyvora-ml==0.2.0
-/tmp/ax/bin/axyvora info
-/tmp/ax/bin/python -c "import axyvora as ax; print(ax.__version__, ax.grad(lambda x: x ** 3)(2.0))"
-/tmp/ax/bin/axyvora init /tmp/demo && cd /tmp/demo && /tmp/ax/bin/pip install pytest && /tmp/ax/bin/python -m pytest -q
-```
-
-Check the project page `https://pypi.org/project/axyvora-ml/`: the README renders, the links work
-(once the repository is public), and the classifiers and license are right. After the first release,
-add a PyPI badge to the README:
-
-```markdown
-[![PyPI](https://img.shields.io/pypi/v/axyvora-ml)](https://pypi.org/project/axyvora-ml/)
-```
-
-## Every later release
-
-1. Keep `CHANGELOG.md` current: every user-facing change goes under `## [Unreleased]` in its pull
-   request (Added, Changed, Deprecated, Removed, Fixed, Security).
-2. `python tools/release.py bump X.Y.Z` on a branch, pull request, merge.
-3. `git tag -a vX.Y.Z -m "Axyvora ML X.Y.Z" && git push origin vX.Y.Z`, then approve the upload.
-
-### Choosing the version
-
-Axyvora follows [Semantic Versioning](https://semver.org). Before 1.0:
-
-| Change | Bump | Example |
-|---|---|---|
-| bug fixes only | patch | 0.2.0 → 0.2.1 |
-| new features, or a breaking change (listed under **Changed** / **Removed**) | minor | 0.2.1 → 0.3.0 |
-| a release candidate to try first | pre-release | `0.3.0rc1`, tag `v0.3.0rc1` |
-
-Pre-releases go to PyPI as pre-releases (`pip install` ignores them unless asked with `--pre` or an
-exact version) and become GitHub pre-releases. The final version needs its own changelog section;
-when nothing changed since the candidate, write "No changes since 0.3.0rc1." under `[Unreleased]`
-before running `bump`.
-
-## When something goes wrong
+### When something goes wrong with PyPI
 
 | Problem | What to do |
 |---|---|
@@ -270,7 +301,7 @@ before running `bump`.
 | TestPyPI install fails right after upload | the index can lag a minute or two; the workflow retries for five minutes |
 | a released version is broken | **yank** it on PyPI (*Manage → Releases → Options → Yank*): pip then skips it unless pinned exactly. Fix, and release the next patch version; a yanked version can never be re-uploaded |
 
-### Manual upload (emergencies only)
+#### Manual upload (emergencies only)
 
 If GitHub Actions is unavailable, you can upload from your machine with a project-scoped API token
 (*PyPI → Account settings → API tokens*), never an account-wide one:
@@ -283,7 +314,7 @@ TWINE_USERNAME=__token__ TWINE_PASSWORD=<project-scoped token> twine upload dist
 Delete the token afterwards. Prefer the workflow: it runs the full CI first, and nothing secret ever
 leaves GitHub.
 
-## Security of the pipeline
+### Security of PyPI publishing
 
 - No long-lived credentials: uploads use trusted publishing, scoped to one repository, workflow and
   environment, with tokens that expire in minutes.

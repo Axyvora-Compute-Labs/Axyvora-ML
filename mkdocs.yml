@@ -26,6 +26,7 @@ markdown_extensions:
           format: !!python/name:pymdownx.superfences.fence_code_format
 nav:
   - Home: index.md
+  - Installation: installation.md
   - Getting started: getting-started.md
   - Suites: suite.md
   - Project templates: project-templates.md
@@ -48,7 +49,11 @@ nav:
       - HFT toolkit: hft.md
       - Firmware for microcontrollers: firmware.md
       - Accel: accel.md
+      - Numeric: numeric.md
+      - Numeric benchmarks: numeric-benchmarks.md
   - Performance: performance.md
+  - Compatibility: compatibility.md
+  - Migrating to 0.2.0: migration.md
   - Compiler, profiling & GPU: compiler-and-gpu.md
   - Coming from PyTorch / JAX: coming-from-pytorch.md
   - Coming from TensorFlow / Keras: tensorflow-style.md

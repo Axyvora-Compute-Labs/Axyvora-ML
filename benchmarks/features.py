@@ -613,11 +613,72 @@ def bench_pipeline_parallel(results):
                 os.environ[k] = v
 
 
+# --------------------------------------------------------------------------- #
+def bench_numeric(results):
+    """axyvora.numeric: what the automatic choice gives over plain NumPy, and what dispatch costs.
+
+    ``benchmarks/numeric.py`` has every backend and category; these are the headline rows. Each
+    pair is timed in alternation (three rounds, median of each side), so a slow spell of the
+    machine hits both sides. The note names the backend that ran: on a core-only install that is
+    NumPy, with a ratio near 1."""
+    import axyvora.numeric as nx
+
+    rng = np.random.default_rng(0)
+
+    def ran(fn):
+        fn()
+        return nx.last_dispatch().backend
+
+    def pair(ref, fn, **kw):
+        a, b = [], []
+        for _ in range(3):
+            a.append(_ms(ref, min_time=MIN_TIME / 3, **kw))
+            b.append(_ms(fn, min_time=MIN_TIME / 3, **kw))
+        return float(np.median(a)), float(np.median(b))
+
+    small = rng.standard_normal(16)
+    plain, routed = pair(lambda: np.nanmean(small), lambda: nx.nanmean(small, backend="numpy"))
+    chosen = ran(lambda: nx.nanmean(small))
+    _, auto = pair(lambda: np.nanmean(small), lambda: nx.nanmean(small))
+    _row(results, "numeric", "dispatch_overhead_us", (routed - plain) * 1e3, "us",
+         f"nanmean of 16 values: np.nanmean {plain * 1e3:.1f} us, nx.nanmean(backend='numpy') "
+         f"{routed * 1e3:.1f} us, automatic ({chosen}) {auto * 1e3:.1f} us")
+
+    a, b = rng.standard_normal(2**20), rng.standard_normal(2**20)
+    expr = "a * b + sin(a) ** 2 - 0.5 * exp(-b * b)"
+    chosen = ran(lambda: nx.evaluate(expr, a=a, b=b))
+    ref, t = pair(lambda: a * b + np.sin(a) ** 2 - 0.5 * np.exp(-b * b), lambda: nx.evaluate(expr, a=a, b=b))
+    _row(results, "numeric", "evaluate_2^20_ms", t, "ms",
+         f"{chosen}: {ref / t:.2f}x the NumPy expression ({ref:.2f} ms)")
+
+    x = rng.standard_normal((4, 2**16))
+    chosen = ran(lambda: nx.move_mean(x, 20, axis=1))
+    ref, t = pair(lambda: nx.move_mean(x, 20, axis=1, backend="numpy"), lambda: nx.move_mean(x, 20, axis=1),
+                  min_iters=2)
+    _row(results, "numeric", "move_mean_w20_4x2^16_ms", t, "ms",
+         f"{chosen}: {ref / t:.1f}x the exact NumPy reference ({ref:.1f} ms)")
+
+    x = rng.standard_normal((1024, 1024))
+    chosen = ran(lambda: nx.fft(x))
+    ref, t = pair(lambda: np.fft.fft(x), lambda: nx.fft(x))
+    _row(results, "numeric", "fft_1024x1024_ms", t, "ms", f"{chosen}: {ref / t:.2f}x np.fft.fft ({ref:.2f} ms)")
+
+    x = rng.standard_normal(2**22)
+    chosen = ran(lambda: nx.nanstd(x))
+    if "numba" in nx.backends(available=True):
+        nx.nanstd(x, backend="numba")  # compile outside the timing
+        ref, t = pair(lambda: nx.nanstd(x), lambda: nx.nanstd(x, backend="numba"))
+        _row(results, "numeric", "nanstd_2^22_numba_ms", t, "ms",
+             f"{ref / t:.2f}x the automatic choice ({chosen}, {ref:.2f} ms); Numba is opt-in: it compiles")
+    else:
+        _row(results, "numeric", "nanstd_2^22_numba_ms", None, "ms", "skipped: Numba is not installed")
+
+
 SECTIONS = {"tape": bench_tape, "ragged": bench_ragged, "pipeline": bench_pipeline, "text": bench_text,
             "schedule": bench_schedule, "checkpoint": bench_checkpoint, "js": bench_js, "cpp": bench_cpp,
             "cpp_export": bench_cpp_export,
             "module": bench_module_call, "dashboard": bench_dashboard, "pipeline_parallel": bench_pipeline_parallel,
-            "js_client": bench_js_client}
+            "js_client": bench_js_client, "numeric": bench_numeric}
 
 
 def _fmt(v):

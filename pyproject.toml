@@ -39,6 +39,27 @@ fast = ["scipy>=1.8"]
 cuda = ["cupy-cuda12x>=13"]
 onnx = ["onnx>=1.14", "onnxruntime>=1.16"]
 grpc = ["grpcio>=1.50"]
+# axyvora.numeric backends; lower bounds are tested, see docs/compatibility.md
+# Numba 0.63+ has no Intel-Mac wheels (0.62.1 is the last, and none for Python 3.14 there); Bottleneck 1.5
+# and psutil 6.0 are the first releases with Apple-silicon and Linux-ARM wheels (tools/compat_matrix.py).
+cpu = [
+  "numexpr>=2.8.4", "bottleneck>=1.5", "scipy>=1.8", "psutil>=6.0",
+  "numba>=0.57; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+  "numba>=0.57,<0.63; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
+]
+compile = ["cython>=3.0", "pythran>=0.15", "setuptools>=64"]  # and a C/C++ compiler at run time
+gpu = ["cupy-cuda12x>=13; sys_platform == 'linux' or sys_platform == 'win32'"]  # NVIDIA driver for CUDA 12
+# JAX < 0.4.27 does not require jaxlib by itself. jaxlib 0.4.38 is the last with Intel-Mac wheels (none
+# for Python 3.14 there), and jaxlib has no source archive to fall back to.
+ml = [
+  "jax>=0.4.20; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+  "jaxlib>=0.4.20; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+  "jax>=0.4.20,<0.4.39; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
+  "jaxlib>=0.4.20,<0.4.39; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
+]
+distributed = ["dask[array]>=2023.6", "distributed>=2023.6", "xarray>=2023.1", "pandas>=1.5"]
+symbolic = ["sympy>=1.11"]
+all = ["axyvora-ml[cpu,compile,ml,distributed,symbolic]"]  # everything but the GPU
 dev = ["pytest>=7", "pytest-cov>=4", "ruff>=0.5", "build>=1.0", "twine>=5"]
 docs = ["mkdocs>=1.5", "mkdocs-material>=9"]
 
@@ -64,7 +85,7 @@ where = ["src"]
 exclude = ["axyvora._templates*"]  # project templates are data (below), not packages
 
 [tool.setuptools.package-data]
-axyvora = ["py.typed", "_templates/**/*.tmpl"]
+axyvora = ["py.typed", "_templates/**/*.tmpl", "numeric/_kernels.pyx"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

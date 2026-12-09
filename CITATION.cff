@@ -4,8 +4,8 @@ title: "Axyvora ML: a NumPy-native deep learning framework"
 type: software
 authors:
   - name: "The Axyvora ML Authors"
-version: 0.1.0
-date-released: 2026-12-02
+version: 0.2.0
+date-released: 2026-12-09
 license: Apache-2.0
 repository-code: "https://github.com/vishwas1234567/Axyvora-ML"
 keywords:
