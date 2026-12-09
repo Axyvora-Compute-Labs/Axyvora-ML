@@ -12,6 +12,7 @@ portable file. Every operator is a short forward/backward pair you can open and 
 [![CI](https://github.com/vishwas1234567/Axyvora-ML/actions/workflows/ci.yml/badge.svg)](https://github.com/vishwas1234567/Axyvora-ML/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.9%20to%203.14-blue)](https://github.com/vishwas1234567/Axyvora-ML/blob/main/pyproject.toml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](https://github.com/vishwas1234567/Axyvora-ML/blob/main/LICENSE)
+[![Release](https://github.com/vishwas1234567/Axyvora-ML/actions/workflows/release.yml/badge.svg)](https://github.com/vishwas1234567/Axyvora-ML/actions/workflows/release.yml)
 
 [Install](#install) · [Quick start](#quick-start) · [Suites](#suites-a-toolkit-for-every-team) ·
 [Tour](#a-tour-in-four-minutes) · [Capabilities](#capabilities) · [Docs](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/index.md) ·
