@@ -725,11 +725,45 @@ def bench_dropout(results):
          f"{ref / t:.2f}x faster ({ref:.1f} ms with the previous dropout); batch 16x32, dropout 0.1")
 
 
+def bench_jit(results):
+    """A Transformer training step, eager autograd vs ``ax.jit(ax.func.value_and_grad(loss))``.
+
+    Both sides compute the loss and every parameter's gradient for a 12-layer d=64 encoder in training
+    mode (dropout 0.1, drawn again on every call). The jitted step replays the traced graph, without the
+    Python model code or the autograd bookkeeping. Pairs are timed in alternation (three rounds, median
+    of each side)."""
+    rng = np.random.default_rng(0)
+    ax.manual_seed(0)
+    model = nn.TransformerEncoder(nn.TransformerEncoderLayer(64, 4, 128, batch_first=True), 12)
+    xs = ax.tensor(rng.standard_normal((16, 32, 64)).astype(np.float32))
+    params = {k: v.detach() for k, v in model.named_parameters()}
+
+    def eager():
+        model.zero_grad()
+        (model(xs) ** 2).mean().backward()
+
+    def loss(p, x):
+        return (ax.func.functional_call(model, p, (x,)) ** 2).mean()
+
+    step = ax.jit(ax.func.value_and_grad(loss))
+    t0 = time.perf_counter()
+    step(params, xs)
+    trace_ms = (time.perf_counter() - t0) * 1e3
+    a, b = [], []
+    for _ in range(3):
+        a.append(_ms(eager))
+        b.append(_ms(lambda: step(params, xs)))
+    ref, t = float(np.median(a)), float(np.median(b))
+    _row(results, "jit", "transformer12_d64_train_step_jit_ms", t, "ms",
+         f"{ref / t:.2f}x faster than eager ({ref:.1f} ms); the first call traces in {trace_ms:.0f} ms")
+
+
 SECTIONS = {"tape": bench_tape, "ragged": bench_ragged, "pipeline": bench_pipeline, "text": bench_text,
             "schedule": bench_schedule, "checkpoint": bench_checkpoint, "js": bench_js, "cpp": bench_cpp,
             "cpp_export": bench_cpp_export,
             "module": bench_module_call, "dashboard": bench_dashboard, "pipeline_parallel": bench_pipeline_parallel,
-            "js_client": bench_js_client, "numeric": bench_numeric, "dropout": bench_dropout}
+            "js_client": bench_js_client, "numeric": bench_numeric, "dropout": bench_dropout,
+            "jit": bench_jit}
 
 
 def _fmt(v):

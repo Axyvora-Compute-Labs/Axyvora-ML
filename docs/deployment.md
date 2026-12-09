@@ -217,8 +217,10 @@ bit for bit, because the compiler fuses multiply-adds (FMA) differently in tiles
 shapes. Repeated calls give identical results. The tests compile every model of the JavaScript
 tests into one program and compare each one with the Python model. They also check repeated
 calls, `Session` against `predict`, batch 1, the errors, and warnings under
-`-Wall -Wextra -Wpedantic`, and run the same program under AddressSanitizer and UBSan. They passed
-with Apple clang 17 and GCC 16. MSVC and Windows have not been tested.
+`-Wall -Wextra -Wpedantic`, and run the same program under AddressSanitizer and UBSan. They pass on
+CI with GCC 13.3 and 15.2 on Ubuntu, Apple clang 21 on macOS and MinGW-w64 GCC 15.2 on Windows,
+where the sanitizer run is skipped; locally with Apple clang 17 and GCC 16. MSVC has not been
+tested.
 
 **Speed and size.** On the development machine (macOS arm64, Apple clang 17 `-O2`, Low Power Mode
 on, `python benchmarks/features.py --only cpp_export`, two runs):

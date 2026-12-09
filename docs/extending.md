@@ -107,7 +107,10 @@ ax.library.opcheck(swish, x)     # float64 finite differences, ax.jit, .axm roun
 **Build and cache.** The library is cached under `$AXYVORA_CACHE_DIR/cpp_ops` (default
 `~/.cache/axyvora`), keyed by the source, compiler and flags. The first build took 1.4 s here; a
 later import loads it from the cache in about 1 ms. `flags=("-march=native",)` passes compiler
-flags. The tests run on Linux and macOS. Windows builds are untested, and the tests skip there.
+flags. The tests run on CI with GCC on Linux, Apple clang on macOS and MinGW-w64 GCC on Windows.
+With MinGW, the library links the C++ runtime statically, so Python can load it without MinGW's
+DLLs on `PATH`. MSVC's `cl` is not supported, because the build passes GCC-style flags; clang
+targeting MSVC has not been tested.
 
 **Constraints.**
 

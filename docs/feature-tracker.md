@@ -10,8 +10,8 @@ from `benchmarks/features.py`.
 
 | Status | Count |
 |---|---|
-| Done | 81 |
-| Partial | 11 |
+| Done | 82 |
+| Partial | 10 |
 | Pending | 1 |
 
 ## 1. Core execution
@@ -141,7 +141,7 @@ from `benchmarks/features.py`.
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Python API | Done | PyTorch-style modules, JAX-style transforms, TensorFlow-style tape and functional models | |
-| C++ integration | Partial | `library.cpp_op`, `tests/test_cpp_op.py`; `deploy.to_cpp` (`_cpp.py`, `tests/test_cpp_export.py`); `firmware` (C99) | C++ kernels become operators with gradients (system compiler, cached); `deploy.to_cpp` runs models from C++: it writes a self-contained C++17 header with `predict` and `Session` that covers what the JavaScript export covers. It has been tested with Apple clang 17 and GCC 16 (also under ASan and UBSan), not yet on CI. Neither `cpp_op` nor `to_cpp` has run on Windows |
+| C++ integration | Done | `library.cpp_op`, `tests/test_cpp_op.py`; `deploy.to_cpp` (`_cpp.py`, `tests/test_cpp_export.py`); `firmware` (C99) | C++ kernels become operators with gradients (system compiler, cached); `deploy.to_cpp` runs models from C++: it writes a self-contained C++17 header with `predict` and `Session` that covers what the JavaScript export covers. Both run on CI, as does the extending guide's `cpp_op` example, with GCC 13.3 (Ubuntu 24.04), GCC 15.2 (the latest Ubuntu), Apple clang 21 (macOS) and MinGW-w64 GCC 15.2 (Windows); the AddressSanitizer and UBSan build runs on Linux and macOS, not on Windows |
 | JavaScript bindings | Done | `deploy.to_javascript` (inference in the page), `serving.javascript_client` and `axyvora js-client` (`serving/_js_client.py`, `tests/test_js_client.py`) | a dependency-free client for the HTTP API: JSON, KServe v2 binary tensors for every datatype, admin calls, timeouts, cancellation, typed errors. The server's opt-in CORS lets pages on other origins call it. Tested in Node against a live server, not in a browser |
 | Custom operator development | Done | `library.custom_op`, `opcheck`, ONNX domains | |
 | Plugin-based backend architecture | Done | `backend` array modules, `plugins` entry points, `accel.register_backend` | |
@@ -187,6 +187,7 @@ get numbers for your machine.
 | `numeric` dispatch, `nanmean` of 16 values | `np.nanmean`: 10.4-10.5 us | `backend="numpy"`: 14.0-14.2 us (+3.6-3.7 us per call); automatic (Bottleneck): 4.4 us |
 | Dropout forward + backward, 16x4x32x32, p = 0.1 | mask from float64 uniforms + two multiplies: 0.69 ms | one pre-scaled 16-bit mask op: 0.26 ms (2.65x) |
 | 12-layer d=64 Transformer encoder training step, batch 16x32, dropout 0.1 | previous dropout: 55.3-55.6 ms | 41.4-41.6 ms (1.34x); one run during a slow spell measured 1.16x (69.1 to 59.5 ms) |
+| Same training step as `ax.jit(ax.func.value_and_grad(loss))` | eager autograd: 41.1-41.4 ms | 33.9-34.0 ms (1.21-1.22x); the first call traces the graph in 123-132 ms |
 | `numeric.evaluate`, 2^20 values | NumPy expression: 17.5 ms | NumExpr, chosen automatically: 3.1-3.4 ms (5.2-5.7x) |
 | `numeric.move_mean`, window 20, 4 x 2^16 values | exact NumPy reference: 17.5-17.7 ms | Bottleneck, chosen automatically: 0.41 ms (43x) |
 | `numeric.fft`, 1024 x 1024 | `np.fft.fft`: 6.0-6.1 ms | SciPy, chosen automatically: 0.93 ms (6.5x) |
