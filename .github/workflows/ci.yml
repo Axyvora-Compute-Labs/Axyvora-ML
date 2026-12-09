@@ -67,6 +67,11 @@ jobs:
       - run: pip install -e ".[dev]"
       - if: matrix.numpy != 'latest'
         run: pip install "numpy==${{ matrix.numpy }}"
+      - name: Show the CPU and NumPy's BLAS (results depend on both)
+        shell: bash
+        run: |
+          python -c "import platform, numpy; print(platform.machine(), platform.processor(), 'numpy', numpy.__version__); numpy.show_config()"
+          if command -v lscpu >/dev/null; then lscpu | grep -E "Model name|Flags" | cut -c1-400; fi
       - name: Run the test suite
         shell: bash
         run: |

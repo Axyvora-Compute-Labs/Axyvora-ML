@@ -1519,7 +1519,7 @@ def to_javascript(model: Any, example_inputs: Any = None, path: Optional[str] = 
     source = head + _RUNTIME + tail
     if path is not None:
         tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:  # the same bytes on every OS
             f.write(source)
         os.replace(tmp, path)
     return source

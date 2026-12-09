@@ -95,7 +95,7 @@ tr:last-child td { border-bottom: none; }
 <body>
 <div class="viz-root">
   <h1>Training dashboard</h1>
-  <p class="sub" id="root-label">Loading runs…</p>
+  <p class="sub" id="root-label">Loading runs&#x2026;</p>
 
   <div class="filters" role="group" aria-label="Filters">
     <div class="chips" id="run-chips" aria-label="Runs"></div>
@@ -149,12 +149,12 @@ const textNode = (x, y, text, cls, anchor) => {
   return t;
 };
 const color = (slot) => `var(--series-${slot})`;
-// the server sends NaN / ±Infinity as strings (JSON has no such numbers)
+// the server sends NaN / +/-Infinity as strings (JSON has no such numbers)
 const num = (v) => (typeof v === "number" ? v : v === null || v === undefined ? NaN : Number(v));
 const fmt = (v, digits = 4) => {
   if (Number.isNaN(v)) return "NaN";
-  if (v === Infinity) return "∞";
-  if (v === -Infinity) return "−∞";
+  if (v === Infinity) return "\u221e";
+  if (v === -Infinity) return "\u2212\u221e";
   const a = Math.abs(v);
   if (a !== 0 && (a >= 1e6 || a < 1e-3)) return v.toExponential(2);
   return Number(v.toPrecision(digits)).toLocaleString(undefined, {maximumFractionDigits: 6});
@@ -166,7 +166,7 @@ const tickFmt = (v) => {
   if (a !== 0 && a < 1e-3) return v.toExponential(0);
   return Number(v.toPrecision(3)).toLocaleString();
 };
-const bytes = (b) => (b == null ? "–"
+const bytes = (b) => (b == null ? "\u2013"
   : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + " GiB" : (b / 2 ** 20).toFixed(0) + " MiB");
 
 async function getJSON(url) {
@@ -206,7 +206,7 @@ function renderChips() {
 async function refreshRuns() {
   const data = await getJSON("/api/runs");
   $("root-label").textContent = `${data.runs.length} run${data.runs.length === 1 ? "" : "s"} in ${data.root}` +
-    " · updates every 2 s";
+    " \u00b7 updates every 2 s";
   const known = new Set(state.runs.map((r) => r.id));
   const fresh = data.runs.filter((r) => !known.has(r.id))
     .sort((a, b) => String(b.start_time).localeCompare(String(a.start_time)));
@@ -290,18 +290,19 @@ function renderTiles() {
       if (s.steps.length) latest = Math.max(latest ?? -Infinity, s.steps[s.steps.length - 1]);
     }
   }
-  tile("Latest step", latest === null ? "–" : latest.toLocaleString(), "across selected runs");
+  tile("Latest step", latest === null ? "\u2013" : latest.toLocaleString(), "across selected runs");
   const sys = state.system;
   if (!sys) return;
-  tile("CPU load", sys.load ? num(sys.load[0]).toFixed(2) : "–", `1-minute average · ${sys.cpus} cores`);
+  tile("CPU load", sys.load ? num(sys.load[0]).toFixed(2) : "\u2013", `1-minute average \u00b7 ${sys.cpus} cores`);
   tile("Memory", bytes(sys.memory_used ?? sys.memory_total),
        sys.memory_used != null ? `used of ${bytes(sys.memory_total)}` : "installed (pip install psutil for usage)");
   if (sys.gpus && sys.gpus.length) {
     for (const g of sys.gpus) {
-      tile(`GPU ${g.index}`, `${g.gpu_percent}%`, `${g.name} · ${bytes(g.memory_used)} of ${bytes(g.memory_total)}`);
+      tile(`GPU ${g.index}`, `${g.gpu_percent}%`,
+           `${g.name} \u00b7 ${bytes(g.memory_used)} of ${bytes(g.memory_total)}`);
     }
   } else {
-    tile("GPU", "–", "no NVIDIA GPU visible to NVML");
+    tile("GPU", "\u2013", "no NVIDIA GPU visible to NVML");
   }
 }
 
@@ -455,11 +456,12 @@ function lineChart(card, key, series) {
         dots.append(sv("circle", {cx: X(step), cy: Y(s.shown[i]), r: 4, fill: color(s.slot),
                                   stroke: "var(--surface-1)", "stroke-width": 2}));
       }
-      const raw = state.smoothing > 0 ? ` · raw ${fmt(s.values[i])}` : "";
+      const raw = state.smoothing > 0 ? ` \u00b7 raw ${fmt(s.values[i])}` : "";
       rows.push({color: color(s.slot), value: fmt(s.shown[i]), name: s.name + raw});
     }
     const box = svg.getBoundingClientRect();
-    showTooltip(px ?? box.left + X(step), py ?? box.top + m.t + ph / 2, `${key} · step ${step.toLocaleString()}`, rows);
+    showTooltip(px ?? box.left + X(step), py ?? box.top + m.t + ph / 2,
+                `${key} \u00b7 step ${step.toLocaleString()}`, rows);
   };
   const hide = () => {
     state.hover = null;
@@ -532,7 +534,7 @@ function renderScale(run) {
   if (!run) return;
   const ramp = el("span", {class: "ramp"});
   for (let i = 0; i < SEQ; i++) ramp.append(el("i", {style: `background:var(--seq-${i})`}));
-  box.append(`${run.name || run.id} · share of the step's values in each band:  0%`, ramp, "most");
+  box.append(`${run.name || run.id} \u00b7 share of the step's values in each band:  0%`, ramp, "most");
 }
 function heatmap(card, key, all) {
   const {svg, plot, overlay} = frame(card, false);
@@ -578,7 +580,7 @@ function heatmap(card, key, all) {
     const j = Math.min(cols - 1, Math.max(0, Math.floor((x - box.left - m.l) / cw)));
     const b = Math.min(BINS - 1, Math.max(0, Math.floor((m.t + ph - (y - box.top)) / ch)));
     const b0 = lo + span * b / BINS, b1 = lo + span * (b + 1) / BINS;
-    showTooltip(x, y, `${key} · step ${stepOf(j)}`, [{color: `var(--seq-${Math.max(1, level(grid[j][b]))})`,
+    showTooltip(x, y, `${key} \u00b7 step ${stepOf(j)}`, [{color: `var(--seq-${Math.max(1, level(grid[j][b]))})`,
       value: (grid[j][b] * 100).toFixed(1) + "%", name: `of values in [${fmt(b0, 3)}, ${fmt(b1, 3)})`}]);
   };
   overlay.onpointermove = (e) => { state.hover = {card, x: e.clientX, y: e.clientY}; show(e.clientX, e.clientY); };
@@ -625,19 +627,19 @@ function renderTable() {
     const name = el("td", {}, swatch, run.name || run.id);
     const dot = run.status === "FINISHED" ? "var(--good)" : run.status === "FAILED" ? "var(--critical)" : "var(--axis)";
     const status = el("td", {},
-      el("span", {class: "status"}, el("i", {style: `background:${dot}`}), run.status || "–"));
+      el("span", {class: "status"}, el("i", {style: `background:${dot}`}), run.status || "\u2013"));
     const params = Object.entries(run.params || {})
       .map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join("  ");
     const series = state.metrics.get(run.id)?.series;
     const values = cols.map((c) => {
       const s = series?.get(c);
-      return el("td", {class: "num"}, s && s.values.length ? fmt(s.values[s.values.length - 1]) : "–");
+      return el("td", {class: "num"}, s && s.values.length ? fmt(s.values[s.values.length - 1]) : "\u2013");
     });
     const started = run.start_time ? new Date(run.start_time) : null;  // stored in UTC, shown in local time
     const when = started && !Number.isNaN(started.getTime())
-      ? started.toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"}) : "–";
+      ? started.toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"}) : "\u2013";
     return el("tr", {}, name, status, el("td", {}, when),
-              el("td", {class: "params"}, params || "–"), ...values);
+              el("td", {class: "params"}, params || "\u2013"), ...values);
   });
   $("table").replaceChildren(
     el("table", {}, el("thead", {}, head), el("tbody", {}, ...rows)),
