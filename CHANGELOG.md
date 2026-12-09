@@ -23,6 +23,10 @@ All notable changes to this project are documented here. The format follows
   deadlock the child, and Python 3.12 and later warn about it. Python 3.14 made the same change to its
   default. A method passed as `multiprocessing_context=` or `start_method=`, or set with
   `multiprocessing.set_start_method`, is still used as given: pass `"fork"` to keep fork.
+  Starting the workers also leaves the process's start method unset. 0.2.0 fixed it to the platform
+  default, so a later `multiprocessing.set_start_method` call raised `RuntimeError`. Python 3.12 and
+  earlier fix it whenever a `spawn` or `forkserver` child starts, and on Linux every pool after the
+  first would then have forked.
 
 ### Fixed
 

@@ -19,7 +19,7 @@ from typing import Any, Callable, Iterator, Optional
 
 import numpy as np
 
-from .._multiprocessing import get_context
+from .._multiprocessing import get_context, start
 
 __all__ = ["WorkerInfo", "get_worker_info", "WorkerError", "WorkerPool", "process_batches", "process_iterable"]
 
@@ -129,7 +129,7 @@ class WorkerPool:
                                                             self.index_qs[w], self.result_q),
                                   daemon=True, name=f"axyvora-loader-{w}") for w in range(num_workers)]
         for p in self.procs:
-            p.start()
+            start(p)
         self._epoch = 0
         self._closed = False
 
@@ -199,7 +199,7 @@ def process_iterable(make_iter: Callable[[], Iterator[Any]], dataset: Any, num_w
                                                     result_q, stop), daemon=True, name=f"axyvora-loader-{w}")
              for w in range(num_workers)]
     for p in procs:
-        p.start()
+        start(p)
     try:
         # round-robin over workers (deterministic order for a fixed number of workers)
         buffers: list[list] = [[] for _ in range(num_workers)]
