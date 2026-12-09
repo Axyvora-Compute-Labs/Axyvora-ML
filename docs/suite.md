@@ -49,6 +49,11 @@ axyvora suite env research --format conda -o environment.yml
 axyvora suite env production --format requirements --package . -o requirements.txt   # from a checkout
 ```
 
+`env` names this version's wheel on its GitHub release, with the suite's extras
+(`axyvora-ml[grpc,onnx] @ https://github.com/.../axyvora_ml-X.Y.Z-py3-none-any.whl`), so
+`pip install -r` on the file installs Axyvora ML and the extras together. `--package` takes a path, a
+URL (a mirror or a downloaded wheel), or `axyvora-ml` for an index that has it.
+
 ## What each suite is for
 
 ### Research

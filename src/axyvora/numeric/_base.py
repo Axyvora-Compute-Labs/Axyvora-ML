@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import os
 import re
+import sys
 import threading
 from typing import Any, Optional
 
@@ -60,8 +61,11 @@ _PIP = 'pip install "axyvora-ml[{extra}]"'
 
 
 def install_hint(extra: str) -> str:
-    """The pip command that installs an optional dependency group."""
-    return _PIP.format(extra=extra)
+    """The pip command that installs an optional dependency group (with the platform it needs, if not this one)."""
+    hint = _PIP.format(extra=extra)
+    if extra in ("gpu", "cuda") and sys.platform == "darwin":  # [gpu] installs nothing on macOS
+        hint += " on Linux or Windows with an NVIDIA GPU (CuPy has no macOS build)"
+    return hint
 
 
 class Backend:

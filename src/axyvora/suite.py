@@ -80,6 +80,16 @@ SUITES = {s.name: s for s in (
 )}
 
 _EXTRAS = {"fast": ("scipy",), "grpc": ("grpc",), "onnx": ("onnx", "onnxruntime"), "cuda": ("cupy",)}
+# Packages an extra leaves out from some Python version on (the python_version markers in pyproject.toml):
+# there the report says why, instead of a pip command that would install nothing.
+_NOT_FROM_PYTHON = {
+    "onnxruntime": ((3, 15), "no onnxruntime release for this Python yet, so [onnx] leaves it out; "
+                             "exporting ONNX files does not need it"),
+}
+
+
+def _python() -> tuple:
+    return tuple(sys.version_info[:2])
 
 
 class Check(NamedTuple):
@@ -136,8 +146,10 @@ def doctor(name: Optional[str] = None, find_module: Callable = importlib.util.fi
                     continue
                 seen.add(("package", mod))
                 found = find_module(mod) is not None
-                rows.append(Check("package", mod, "ok" if found else "missing",
-                                  "" if found else f"pip install 'axyvora-ml[{extra}]'"))
+                hint = f'pip install "axyvora-ml[{extra}]"'
+                if mod in _NOT_FROM_PYTHON and _python() >= _NOT_FROM_PYTHON[mod][0]:
+                    hint = _NOT_FROM_PYTHON[mod][1]
+                rows.append(Check("package", mod, "ok" if found else "missing", "" if found else hint))
         for tool, why in s.tools:
             if ("tool", tool) in seen:
                 continue
@@ -161,21 +173,30 @@ def report(name: Optional[str] = None, rows: Optional[list] = None) -> str:
     return "\n".join(lines)
 
 
-def environment(name: str, fmt: str = "conda", package: str = "axyvora-ml", python: str = "3.12") -> str:
-    """An environment file for suite ``name``.
+def environment(name: str, fmt: str = "conda", package: Optional[str] = None, python: str = "3.12") -> str:
+    """An environment file for suite ``name``: Axyvora ML with the suite's extras.
 
     ``fmt`` is ``"conda"`` (an ``environment.yml``), ``"requirements"`` (a ``requirements.txt``)
-    or ``"pip"`` (one ``pip install`` command). ``package`` is the requirement to install
-    Axyvora from: the PyPI name by default, or a path or URL (``"."`` for a checkout).
+    or ``"pip"`` (one ``pip install`` command). ``package`` is where Axyvora is installed from: by
+    default this version's wheel on its GitHub release (Axyvora ML is not on PyPI), or a path or URL
+    (``"."`` for a checkout). ``"axyvora-ml"`` gives a plain ``axyvora-ml>=version`` requirement, for
+    an index that has it.
     """
     s = get(name)
-    req = f"{package}[{','.join(s.extras)}]" if s.extras else package
-    if package == "axyvora-ml":
-        req += f">={__version__.split('.dev')[0]}"
+    if package is None:
+        from .scaffold import _install_requirement
+
+        req = _install_requirement(extras=s.extras)
+    elif "://" in package:  # a URL takes extras only after the project name (PEP 508)
+        req = f"axyvora-ml[{','.join(s.extras)}] @ {package}" if s.extras else f"axyvora-ml @ {package}"
+    else:
+        req = f"{package}[{','.join(s.extras)}]" if s.extras else package
+        if package == "axyvora-ml":
+            req += f">={__version__.split('.dev')[0]}"
     if fmt == "requirements":
         return f"# axyvora suite: {s.name} ({s.audience})\n{req}\n"
-    if fmt == "pip":
-        return f"python -m pip install '{req}'\n"
+    if fmt == "pip":  # double quotes work in bash, zsh, PowerShell and cmd.exe
+        return f'python -m pip install "{req}"\n'
     if fmt == "conda":
         return (f"# axyvora suite: {s.name} ({s.audience})\n"
                 f"# create it with: conda env create -f environment.yml && conda activate axyvora-{s.name}\n"

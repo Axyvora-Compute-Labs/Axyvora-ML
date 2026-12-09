@@ -47,6 +47,36 @@ you installed both, remove both and install the one you want:
 `python -m pip uninstall -y axyvora-runtime axyvora-ml`. Uninstalling only one of them deletes files
 the other needs.
 
+### With more dependencies (optional)
+
+pip installs Axyvora ML's optional dependencies in the same step when you name them in brackets.
+Everything that runs on a CPU, in one command:
+
+```bash
+python -m pip install "axyvora-ml[all,onnx,grpc] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+```
+
+That adds SciPy, ONNX and ONNX Runtime, gRPC, the `axyvora.numeric` backends (NumExpr, Bottleneck,
+Numba, Cython, Pythran), JAX, Dask, xarray, pandas and SymPy: 0.8 to 0.9 GB in the environment. On
+Python 3.15 it leaves out ONNX Runtime, which has no release for 3.15 yet. For less, pick extras
+from [Optional extras](#optional-extras), for example `[fast,onnx]`.
+
+Or install what your kind of work needs. Axyvora groups its features into suites (`research`,
+`production`, `enterprise`, `hft`, `edge`, `genai`), and each suite recommends extras. Once
+Axyvora ML is installed, this writes a suite's requirements to a file, installs them, and checks the
+result:
+
+```bash
+axyvora suite list
+axyvora suite env production --format requirements -o axyvora-production.txt
+python -m pip install -r axyvora-production.txt
+axyvora suite doctor production
+```
+
+`doctor` marks each package `[ok]`, or `[--]` with what to do. In a notebook, run them with `%pip`
+in place of `python -m pip` and `!{sys.executable} -m axyvora` in place of `axyvora` (after
+`import sys`), so they use the kernel's Python, then restart the kernel.
+
 ## 3. Check
 
 ```bash

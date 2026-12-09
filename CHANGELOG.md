@@ -25,6 +25,10 @@ All notable changes to this project are documented here. The format follows
   on 3.15 with `No matching distribution found for onnxruntime`.
 - **INSTALL.md**: installing from the GitHub release, step by step, with Jupyter notebooks, the use
   cases, the examples and the errors people run into.
+- **Installing with more dependencies in one step.** INSTALL.md gives one command for everything that
+  runs on a CPU (`"axyvora-ml[all,onnx,grpc] @ <release wheel>"`), and a per-suite route:
+  `axyvora suite env NAME --format requirements -o FILE`, `pip install -r FILE`, then
+  `axyvora suite doctor NAME`.
 
 ### Changed
 
@@ -66,6 +70,14 @@ All notable changes to this project are documented here. The format follows
 - **Install commands in the documentation.** `docs/getting-started.md` and the runtime wheel's
   description said `pip install axyvora-ml` / `pip install axyvora-runtime`, which look on PyPI. They
   give the release files now. The error messages that suggest an extra quote it, as zsh needs.
+- **`axyvora suite env` installs from the release.** It wrote `axyvora-ml[...]>=X`, which pip looks
+  up on PyPI, where Axyvora ML is not. It now names this version's wheel on its GitHub release with
+  the suite's extras. A URL given with `--package` gets the `axyvora-ml[...] @ URL` form that pip
+  needs for extras, and `--format pip` quotes with double quotes, which `cmd.exe` also accepts.
+- **Install hints that install nothing.** On Python 3.15, `axyvora suite doctor` said to install
+  `[onnx]` for a missing `onnxruntime`, which that extra leaves out there; it now says why it is
+  missing. On macOS, the `[gpu]` hint of `axyvora.numeric` adds that CuPy needs Linux or Windows with
+  an NVIDIA GPU.
 - **`library.cpp_op` on Windows with MinGW.** The op's DLL links MinGW's C++ runtime statically, so
   Python can load it without finding `libstdc++-6.dll` on `PATH`. Since 3.8, Python doesn't search
   `PATH` for a DLL's dependencies. The tests now run on Windows too.

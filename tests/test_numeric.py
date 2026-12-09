@@ -6,6 +6,7 @@ test_numeric_dask.py, test_numeric_symbolic.py, test_numeric_gpu.py).
 """
 
 import math
+import sys
 import threading
 import tracemalloc
 import warnings
@@ -492,7 +493,12 @@ def test_info_report_and_install_hints():
     rows = {r["name"]: r for r in nx.info()}
     assert list(rows) == list(_registry.BUILTIN)
     assert rows["numpy"]["available"] and rows["numpy"]["install"] == "(core)"
-    assert rows["cupy"]["install"] == 'pip install "axyvora-ml[gpu]"'
+    gpu = 'pip install "axyvora-ml[gpu]"'
+    if sys.platform == "darwin":  # [gpu] installs nothing there: the hint says where it works
+        assert rows["cupy"]["install"] == gpu + " on Linux or Windows with an NVIDIA GPU (CuPy has no macOS build)"
+    else:
+        assert rows["cupy"]["install"] == gpu
+    assert rows["scipy"]["install"] == 'pip install "axyvora-ml[cpu]"'
     assert rows["numba"]["compiles"] and not rows["bottleneck"]["compiles"]
     for r in rows.values():
         assert r["available"] == (r["reason"] is None)

@@ -92,7 +92,16 @@ extras, install it with pip into your environment instead.
 | `[dev]` | pytest, ruff, build, twine, ... | contributing |
 
 **CPU only** (any machine): `[cpu,ml,distributed,symbolic]`, or `[all]`, which adds the compiled
-backends. Nothing in Axyvora needs a GPU.
+backends. Nothing in Axyvora needs a GPU. Everything that runs on a CPU, in one command (0.8 to
+0.9 GB; on Python 3.15 without ONNX Runtime):
+
+```bash
+pip install "axyvora-ml[all,onnx,grpc] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+```
+
+**By suite**: `axyvora suite env NAME --format requirements -o reqs.txt` writes the extras a
+[suite](suite.md) recommends, as a requirement on this version's release wheel; `pip install -r
+reqs.txt` installs them, and `axyvora suite doctor NAME` checks the result.
 
 **NVIDIA GPU** (Linux or Windows): `[gpu]` installs `cupy-cuda12x`, which needs an NVIDIA driver for
 CUDA 12 (version 525 or newer on Linux) and, unless the CUDA toolkit is installed, CuPy's own

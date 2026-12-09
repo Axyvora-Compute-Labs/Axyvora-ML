@@ -106,19 +106,20 @@ def _substitute(text: str, names: dict) -> str:
     return text
 
 
-def _install_requirement(version: Optional[str] = None) -> str:
-    """What ``pip install`` needs for Axyvora ML ``version`` (default: the installed one): the wheel on its
-    GitHub release, or the repository for a development version. The link comes from the installed
-    package's metadata (``[project.urls] Releases``); without it, a version pin."""
+def _install_requirement(version: Optional[str] = None, extras: tuple = ()) -> str:
+    """What ``pip install`` needs for Axyvora ML ``version`` (default: the installed one) with ``extras``:
+    the wheel on its GitHub release, or the repository for a development version. The link comes from
+    the installed package's metadata (``[project.urls] Releases``); without it, a version pin."""
     from . import _releases_url
 
     version = version or __version__
+    name = f"axyvora-ml[{','.join(extras)}]" if extras else "axyvora-ml"
     releases = _releases_url()
     if not releases:
-        return f"axyvora-ml=={version}"
+        return f"{name}=={version}"
     if re.search(r"(\.dev\d*|\+.*)$", version):  # not released: install the repository
-        return f"axyvora-ml @ git+{releases.rsplit('/releases', 1)[0]}.git"
-    return f"axyvora-ml @ {releases}/download/v{version}/axyvora_ml-{version}-py3-none-any.whl"
+        return f"{name} @ git+{releases.rsplit('/releases', 1)[0]}.git"
+    return f"{name} @ {releases}/download/v{version}/axyvora_ml-{version}-py3-none-any.whl"
 
 
 def template_files(template: str) -> list:

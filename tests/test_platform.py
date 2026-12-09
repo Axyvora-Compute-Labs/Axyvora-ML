@@ -187,8 +187,11 @@ def test_new_projects_install_axyvora_from_its_release(monkeypatch):
     assert scaffold._install_requirement("1.2.3") == f"axyvora-ml @ {wheel}"
     assert scaffold._install_requirement("1.3.0rc1").endswith("/v1.3.0rc1/axyvora_ml-1.3.0rc1-py3-none-any.whl")
     assert scaffold._install_requirement("1.3.0.dev2") == "axyvora-ml @ git+https://github.com/owner/repo.git"
+    assert scaffold._install_requirement("1.2.3", ("fast", "onnx")) == f"axyvora-ml[fast,onnx] @ {wheel}"
+    assert scaffold._install_requirement("1.3.0.dev2", ("fast",)) == "axyvora-ml[fast] @ git+https://github.com/owner/repo.git"
     monkeypatch.setattr(ax, "_releases_url", lambda: None)  # no package metadata: a plain pin
     assert scaffold._install_requirement("1.2.3") == "axyvora-ml==1.2.3"
+    assert scaffold._install_requirement("1.2.3", ("fast",)) == "axyvora-ml[fast]==1.2.3"
 
 
 @pytest.mark.slow

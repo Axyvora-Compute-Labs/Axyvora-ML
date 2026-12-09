@@ -483,8 +483,9 @@ def build_parser() -> argparse.ArgumentParser:
         st.add_argument("name", nargs="?", help="suite name")
         st.add_argument("--format", default="conda", choices=["conda", "requirements", "pip"],
                         help="env: file format (default: conda environment.yml)")
-        st.add_argument("--package", default="axyvora-ml",
-                        help="env: requirement to install Axyvora from (default: the PyPI name; '.' for a checkout)")
+        st.add_argument("--package", default=None,
+                        help="env: where to install Axyvora from (default: this version's release wheel on GitHub; "
+                             "'.' for a checkout)")
         st.add_argument("--python", default="3.12", help="env: Python version for conda (default: 3.12)")
         st.add_argument("-o", "--output", help="env: write to this file instead of stdout")
 
