@@ -8,6 +8,7 @@ A complete machine-learning stack written in Python and NumPy: PyTorch-style mod
 function transforms, LLM fine-tuning and serving, retrieval, and the tools to ship a model as one
 portable file. Every operator is a short forward/backward pair you can open and step through.
 
+
 [![CI](https://github.com/vishwas1234567/Axyvora-ML/actions/workflows/ci.yml/badge.svg)](https://github.com/vishwas1234567/Axyvora-ML/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.9%20to%203.14-blue)](https://github.com/vishwas1234567/Axyvora-ML/blob/main/pyproject.toml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](https://github.com/vishwas1234567/Axyvora-ML/blob/main/LICENSE)
