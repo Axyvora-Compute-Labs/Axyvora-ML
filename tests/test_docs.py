@@ -4,7 +4,6 @@ import importlib
 import importlib.util
 import os
 import re
-import sys
 
 import pytest
 
@@ -91,8 +90,7 @@ def test_guide_examples_run():
     assert ns["A"].grad is not None and not ns["w"].requires_grad
 
 
-@pytest.mark.skipif(find_cxx() is None or sys.platform == "win32",
-                    reason="needs a C++ compiler; cpp_op builds are untested on Windows")
+@pytest.mark.skipif(find_cxx() is None, reason="needs a C++ compiler (c++, clang++ or g++; or $CXX)")
 def test_cpp_op_guide_example_runs(tmp_path, monkeypatch):
     """The C++ operator example in the extending guide builds and passes opcheck."""
     import numpy as np

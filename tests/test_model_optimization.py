@@ -1,7 +1,7 @@
 """Milestone 4: knowledge distillation, pruning / structured sparsity, neural architecture search and
 parallel hyperparameter trials."""
 
-import time
+import threading
 
 import numpy as np
 import pytest
@@ -206,14 +206,19 @@ def test_evolution_sampler_improves_over_its_random_start():
 
 
 def test_parallel_trials_overlap_and_record_metrics():
+    # Every trial waits at a barrier that opens only when n_jobs trials are inside the objective at once,
+    # so the overlap is observed directly. A wall-clock bound (8 sleeps of 50 ms under 0.28 s) failed on a
+    # busy macOS runner at 0.283 s, while the same run takes 107-112 ms on a quiet machine.
+    n_jobs = 4
+    together = threading.Barrier(n_jobs, timeout=30)
+
     def slow(trial):
-        time.sleep(0.05)
+        together.wait()
         return {"objective": trial.params["x"], "aux": 2 * trial.params["x"]}
 
-    t0 = time.perf_counter()
-    study = tune.run(slow, {"x": tune.uniform(0, 1)}, num_samples=8, sampler="random", n_jobs=4, seed=0, verbose=0)
-    wall = time.perf_counter() - t0
-    assert len(study.completed) == 8 and wall < 8 * 0.05 * 0.7
+    study = tune.run(slow, {"x": tune.uniform(0, 1)}, num_samples=8, sampler="random", n_jobs=n_jobs, seed=0,
+                     verbose=0)
+    assert len(study.completed) == 8 and not study.failed
     assert [t.number for t in study.trials] == list(range(8))
     assert all(t.metrics["aux"] == pytest.approx(2 * t.value) for t in study.trials)
     assert "metric_aux" in study.to_rows()[0]
