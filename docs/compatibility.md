@@ -110,6 +110,15 @@ None of the GPU paths has run on an NVIDIA GPU in this project yet; the
 - **Dask local clusters with thread workers** pause on Dask's per-worker memory limit, because each
   worker sees the whole process's memory; `local_cluster` turns the limit off for thread workers
   ([numeric.md](numeric.md#memory)).
+- **NumPy 1.23.x wheels on Intel Xeon 6 (Granite Rapids) CPUs** compute wrong float64 matrix
+  products. The OpenBLAS bundled in those wheels is older than the CPU and picks kernels that give
+  wrong answers. On a GitHub `ubuntu-24.04` runner with an Intel Xeon 6975P-C (2026-12-09), NumPy
+  1.23.5's `a @ b` for 300x2 @ 2x300 was wrong in 42,000 of 90,000 entries, by up to 14.9, and
+  k-NN, DBSCAN, synthetic data and training failed as a result. The same runner type gives correct
+  results with current NumPy. `tests/test_blas.py` checks NumPy's products against its own non-BLAS
+  loops and names this cause when they disagree. Fix: upgrade NumPy, or set
+  `OPENBLAS_CORETYPE=Haswell` before starting Python so OpenBLAS uses its AVX2 kernels. CI runs
+  the NumPy 1.23.5 job that way and reports the default-kernel check separately.
 
 ## Checking again
 

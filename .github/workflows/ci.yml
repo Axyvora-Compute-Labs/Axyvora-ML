@@ -72,9 +72,18 @@ jobs:
         run: |
           python -c "import platform, numpy; print(platform.machine(), platform.processor(), 'numpy', numpy.__version__); numpy.show_config()"
           if command -v lscpu >/dev/null; then lscpu | grep -E "Model name|Flags" | cut -c1-400; fi
+      # NumPy 1.23.5's wheel bundles an OpenBLAS older than the Xeon 6 (Granite Rapids) runners: its
+      # kernels for that CPU return wrong float64 products (2026-12-09: 300x2 @ 2x300 off by up to 14.9,
+      # see docs/compatibility.md). Show that check on the default kernels without failing the job,
+      # then test Axyvora on OpenBLAS's AVX2 (Haswell) kernels. Newer NumPy needs none of this.
+      - name: "NumPy's BLAS on this CPU's default kernels (old OpenBLAS, informational)"
+        if: matrix.numpy == '1.23.5'
+        continue-on-error: true
+        run: pytest -q tests/test_blas.py
       - name: Run the test suite
         shell: bash
         run: |
+          if [ "${{ matrix.numpy }}" = "1.23.5" ]; then export OPENBLAS_CORETYPE=Haswell; fi
           if [ "${{ matrix.os }}" = "ubuntu-latest" ] && [ "${{ matrix.python }}" = "3.13" ]; then
             pytest -q --durations=15 --cov=axyvora --cov-report=term --cov-report=xml
           else
