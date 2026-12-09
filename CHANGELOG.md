@@ -442,6 +442,17 @@ feature against its baseline.
 
 ### Fixed
 
+- **`deploy.to_cpp` headers compile without warnings on GCC 15**: the matmul row tail is sized as
+  `M % 4`, so GCC no longer follows unreachable tail tiles past the end of the weights and row bias
+  (`-Warray-bounds`, seen on Ubuntu 26.04 and Windows MinGW).
+- **`deploy.to_cpp` and `deploy.to_javascript` write the same bytes on every OS**: the files were
+  written with Windows line endings on Windows, so they differed from the returned source.
+- **Dashboard page is pure ASCII**: non-ASCII characters in the page are `\u` escapes (script) or
+  entities (HTML), so piping the page through a non-UTF-8 codec such as Windows cp1252 no longer
+  fails. The page renders the same.
+- **NumPy 1.23 on Intel Xeon 6 CPUs**: the wrong float64 products from that release's bundled
+  OpenBLAS are now detected by a test and documented with a workaround
+  ([compatibility](docs/compatibility.md#other-known-incompatibilities)).
 - `docs/distributed-and-recommenders.md` said there was no tensor parallelism;
   `distributed.tensor_parallel` has had it since the advanced-capabilities release.
 - **Attention with additive masks**: adding a mask that holds the dtype's minimum overflowed to `-inf`,
