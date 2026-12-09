@@ -79,6 +79,7 @@ Generated from the code by `python tools/gen_api_reference.py` — every public 
 * [`axyvora.suite`](#axyvorasuite) — Suites: curated toolkits per team, doctor checks and environment files
 * [`axyvora.accel`](#axyvoraaccel) — Compiler-accelerated execution: optimize() over every backend, graph-break reports, memory limits, benchmarks
 * [`axyvora.numeric`](#axyvoranumeric) — Numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr, Bottleneck, CuPy, JAX and Dask, with device detection, explicit conversion and automatic selection
+* [`axyvora.usecases`](#axyvorausecases) — End-to-end use cases with quality gates: fraud detection, demand forecasting, predictive maintenance
 
 ## axyvora
 
@@ -1181,7 +1182,7 @@ Attributions and adversarial robustness.
 | Name | Signature | Summary |
 |---|---|---|
 | `attribution_heatmap` | `attribution_heatmap(attr: Any, image: Any = None, alpha: float = 0.6) -> np.ndarray` | RGB ``uint8`` heatmap ``(H, W, 3)`` of a 2-D attribution (optionally blended over a grey/RGB image). |
-| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10c3023e0>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
+| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10a1e4ae0>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
 | `input_x_gradient` | `input_x_gradient(model: Model, x: Any, target: Any = None) -> Tensor` |  |
 | `integrated_gradients` | `integrated_gradients(model: Model, x: Any, target: Any = None, baseline: Any = None, steps: int = 50, batch_size: int = 512, re...)` | Integrated gradients with the trapezoidal rule over ``steps`` intervals. |
 | `pgd` | `pgd(model: Model, x: Any, y: Any, eps: float, alpha: Optional[float] = None, steps: int = 10, norm: str = linf...)` | Projected gradient descent attack within an ``eps`` ball (``norm="linf"`` or ``"l2"``). |
@@ -1742,7 +1743,7 @@ Suites: curated toolkits per team, doctor checks and environment files.
 | Name | Signature | Summary |
 |---|---|---|
 | `Check` | `Check(/, *args, **kwargs)` | One line of a :func:`doctor` report. ``status`` is ``ok``, ``missing`` (optional) or ``error``. |
-| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x10b0d8860>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
+| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x108c77920>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
 | `environment` | `environment(name: str, fmt: str = conda, package: str = axyvora-ml, python: str = 3.12) -> str` | An environment file for suite ``name``. |
 | `get` | `get(name: str) -> Suite` | The suite called ``name``. |
 | `report` | `report(name: Optional[str] = None, rows: Optional[list] = None) -> str` | :func:`doctor` as text (ASCII only, so it prints on any console). |
@@ -1863,3 +1864,20 @@ Numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr,
 | `value_and_grad` | `value_and_grad(fun: Callable, argnums: ArgNums = 0, *, has_aux: bool = False, backend: Optional[str] = None) -> Callable` | Like :func:`grad`, returning ``(value, gradient)``; with ``has_aux``, ``((value, aux), gradient)``. |
 | `var` | `var(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Variance over ``axis`` (``None``: all elements) (a NaN anywhere in a slice makes it NaN), like ``numpy.var``. ``ddof`` is the delta degrees of freedom, as in NumPy. |
 | `vmap` | `vmap(fun: Callable, in_axes: Any = 0, out_axes: int = 0, *, backend: Optional[str] = None) -> Callable` | Vectorize ``fun`` over an axis of its arguments. |
+
+## axyvora.usecases
+
+End-to-end use cases with quality gates: fraud detection, demand forecasting, predictive maintenance.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `batch_latency` | `batch_latency(session: Any, inputs: tuple, repeats: int = 200) -> dict` | In-process latency of an InferenceSession: median and p99 per call. |
+| `expected_calibration_error` | `expected_calibration_error(y: np.ndarray, p: np.ndarray, bins: int = 10) -> float` | Mean \|observed rate - predicted probability\| over equal-mass probability bins, weighted by size. |
+| `fit_temperature` | `fit_temperature(logits: np.ndarray, y: np.ndarray) -> float` | Temperature scaling for a binary logit: the T minimising the validation log-loss (grid + refine). |
+| `load_test` | `load_test(call: Callable[[int], Any], clients: int = 8, per_client: int = 50) -> dict` | Run ``call(i)`` from ``clients`` threads; returns throughput, latency percentiles and errors. |
+| `main` | `main(run: Callable[..., Report], argv: Optional[list] = None) -> Optional[Report]` | Command-line entry point shared by the use cases. |
+| `names` | `names() -> list` | The use cases in this package: module names, sorted. |
+| `parity` | `parity(session: Any, model: Any, inputs: tuple) -> float` | Max \|exported - eager\| over the outputs for the given inputs. |
+| `Report` | `Report(name: str, title: str, quick: bool) -> None` | Metrics, timings and pass/fail gates of one use-case run. |
+| `run` | `run(name: str, quick: bool = False, workdir: Optional[str] = None) -> Report` | Run the use case ``name`` in this process and return its :class:`Report`. |
+| `workdir_for` | `workdir_for(name: str, workdir: Optional[str]) -> str` |  |

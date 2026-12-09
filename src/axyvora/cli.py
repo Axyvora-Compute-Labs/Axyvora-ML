@@ -72,7 +72,7 @@ def _facets_report(info: dict) -> str:
             lines.append(f"  {mark}{f.name:14s} {f.summary}" + (f"\n{'':19s}optional: {extras}" if extras else ""))
         lines.append("")
     if ax.FLAVOR == "runtime":
-        lines.append("'-': not in the runtime package (pip install axyvora-ml for training APIs)")
+        lines.append("'-': not in the runtime package (the axyvora-ml wheel has the training APIs)")
     found_plugins = [(g, p) for g, ps in plugins.discover().items() for p in ps]
     lines.append("Plugins: " + (", ".join(f"{p['name']} ({g}, {p['package'] or p['value']})"
                                           for g, p in found_plugins) if found_plugins else "none installed"))

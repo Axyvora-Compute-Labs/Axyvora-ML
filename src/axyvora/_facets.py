@@ -185,6 +185,9 @@ FACETS: tuple = (
           "numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr, Bottleneck, CuPy, JAX and "
           "Dask, with device detection, explicit conversion and automatic selection",
           guide="numeric.md"),
+    Facet("usecases", "platform",
+          "end-to-end use cases with quality gates: fraud detection, demand forecasting, predictive maintenance",
+          guide="usecases.md"),
     # -- tools/new_facet.py inserts new facets above this line ---------------------------------- #
 )
 

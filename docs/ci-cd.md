@@ -16,7 +16,7 @@ Five automations keep `main` releasable and publish releases. All of them live i
 ```mermaid
 flowchart LR
     pr(["pull request<br/>or push to main"]) --> lint["lint<br/>ruff, actionlint,<br/>release metadata"]
-    pr --> test["test matrix<br/>Linux, macOS, Windows<br/>Python 3.9 to 3.14<br/>NumPy 1.23, 1.26, 2.x"]
+    pr --> test["test matrix<br/>Linux, macOS, Windows<br/>Python 3.9 to 3.15<br/>NumPy 1.23, 1.26, 2.x"]
     pr --> parity["ONNX interop +<br/>PyTorch parity"]
     pr --> numeric["numeric backends<br/>3 OSes, lowest, newest<br/>and locked versions"]
     pr --> examples["examples<br/>33 scripts that must learn"]

@@ -47,7 +47,7 @@ class GPUUnavailableError(RuntimeError):
 def _cp() -> Any:
     cp = _backend._load_cupy()
     if cp is None:
-        raise GPUUnavailableError("no CUDA GPU available (needs an NVIDIA GPU and `pip install axyvora-ml[cuda]`)")
+        raise GPUUnavailableError("no CUDA GPU available (needs an NVIDIA GPU and `pip install \"axyvora-ml[cuda]\"`)")
     return cp
 
 

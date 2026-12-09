@@ -4,6 +4,7 @@ serves a model exported by the full package without it."""
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -37,6 +38,13 @@ def _run_isolated(site_dir, code):
     return subprocess.run([sys.executable, "-S", "-c", prelude + code], capture_output=True, text=True, timeout=120)
 
 
+def _releases_url(wheel):
+    """The Releases link in the wheel's METADATA, which the import errors point to."""
+    zf = zipfile.ZipFile(wheel)
+    text = zf.read(next(n for n in zf.namelist() if n.endswith(".dist-info/METADATA"))).decode()
+    return next(ln.split(",", 1)[1].strip() for ln in text.splitlines() if ln.startswith("Project-URL: Releases,"))
+
+
 def test_wheel_contents(runtime_wheel):
     names = zipfile.ZipFile(runtime_wheel).namelist()
     assert "axyvora/deploy.py" in names and "axyvora/ops/quant.py" in names and "axyvora/serving/server.py" in names
@@ -45,7 +53,7 @@ def test_wheel_contents(runtime_wheel):
     for absent in ("axyvora/nn/", "axyvora/optim/", "axyvora/data/", "axyvora/train.py", "axyvora/llm/",
                    "axyvora/quantization.py", "axyvora/onnx/importer.py", "axyvora/tune.py",
                    "axyvora/rl.py", "axyvora/gnn.py", "axyvora/distill.py", "axyvora/federated.py",
-                   "axyvora/scaffold.py", "axyvora/_templates/"):
+                   "axyvora/scaffold.py", "axyvora/_templates/", "axyvora/usecases/"):
         assert not any(n.startswith(absent) for n in names), absent
     for present in ("axyvora/plugins.py", "axyvora/_facets.py", "axyvora/__main__.py", "axyvora/py.typed"):
         assert present in names, present
@@ -132,5 +140,52 @@ print("RESULT" + json.dumps({{"y": np.asarray(y).tolist(), "served": np.asarray(
     n_nodes, n_profiled, n_pages = res["viewer"]
     assert n_nodes > 0 and n_profiled == n_nodes and n_pages >= 2
     assert len(res["errs"]) == 6 and all("axyvora-runtime" in e and "axyvora-ml" in e for e in res["errs"])
+    url = _releases_url(runtime_wheel)
+    for err in res["errs"]:  # the wheels are on the releases page, not on PyPI
+        assert "`python -m pip uninstall -y axyvora-runtime`" in err and url in err and "restart" in err, err
+        assert "pip install axyvora-ml" not in err and "both installed" not in err, err
     assert "(runtime package)" in proc.stdout and "not in the runtime package" in proc.stdout
+    assert "both installed" not in proc.stdout + proc.stderr
     assert not any(m.split(".")[1] in ("nn", "optim", "data", "train") for m in res["loaded"])
+
+
+def test_both_wheels_in_one_environment(runtime_wheel, tmp_path):
+    """pip installs a wheel by extracting it into site-packages, so installing both wheels into one environment
+    leaves the full package's files (copied here from src/, which the axyvora-ml wheel is built from) beside
+    the runtime's ``_flavor`` module. That works as the full package, with one warning on how to clean up,
+    since uninstalling either wheel deletes files the other needs."""
+    site_dir = tmp_path / "site"
+    shutil.copytree(os.path.join(ROOT, "src", "axyvora"), site_dir / "axyvora",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    zipfile.ZipFile(runtime_wheel).extractall(site_dir)  # the runtime second: `pip install` full, then runtime
+    code = """
+import contextlib, io, json
+import axyvora as ax
+import axyvora.nn as nn
+import axyvora.onnx.importer
+x = ax.randn(64, 3)  # the README quick start
+model = nn.Sequential(nn.Linear(3, 32), nn.ReLU(), nn.Linear(32, 1))
+opt = ax.optim.Adam(model.parameters(), lr=1e-3)
+loss = ((model(x) - 1.0) ** 2).mean()
+loss.backward()
+opt.step()
+from axyvora.cli import build_parser, main
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    main(["info"])
+commands = build_parser()._subparsers._group_actions[0].choices
+print("RESULT" + json.dumps({"flavor": ax.FLAVOR, "both": ax._BOTH_INSTALLED, "file": ax.__file__,
+                             "loss": float(loss.item()), "info": json.loads(out.getvalue()),
+                             "init": "init" in commands}))
+"""
+    proc = _run_isolated(str(site_dir), code)
+    assert proc.returncode == 0, proc.stderr[-3000:]
+    res = json.loads(proc.stdout.split("RESULT", 1)[1])
+    assert res["file"].startswith(str(site_dir)) and res["both"] is True
+    assert res["flavor"] == "full" and res["info"]["flavor"] == "full" and res["init"]
+    assert np.isfinite(res["loss"])
+    warning = [ln for ln in proc.stderr.splitlines() if "UserWarning" in ln]
+    assert len(warning) == 1, proc.stderr  # once, at import
+    assert f"both installed in {site_dir}." in warning[0], warning[0]
+    assert "`python -m pip uninstall -y axyvora-runtime axyvora-ml`" in warning[0], warning[0]
+    assert _releases_url(runtime_wheel) in warning[0] and "pip install axyvora-ml" not in warning[0]

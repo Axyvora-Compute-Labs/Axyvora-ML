@@ -28,7 +28,11 @@ token                  meaning                                       example
 ``__PACKAGE__``        import name                                   ``my_search``
 ``__TITLE__``          human-readable title                          ``My Search``
 ``__AXYVORA_VERSION__``  version of the installed Axyvora            ``0.1.0``
+``__AXYVORA_INSTALL__``  ``pip install`` requirement for that version  ``axyvora-ml @ https://...whl``
 =====================  ============================================  ==================
+
+Axyvora ML is installed from its GitHub releases, not PyPI, so the README and the CI workflow of a
+new project install it (``__AXYVORA_INSTALL__``) before ``pip install -e ".[dev]"``.
 """
 
 from __future__ import annotations
@@ -96,9 +100,25 @@ def _target_path(rel: str, names: dict) -> str:
 
 def _substitute(text: str, names: dict) -> str:
     for token, value in (("__PROJECT__", names["project"]), ("__PACKAGE__", names["package"]),
-                         ("__TITLE__", names["title"]), ("__AXYVORA_VERSION__", names["axyvora_version"])):
+                         ("__TITLE__", names["title"]), ("__AXYVORA_VERSION__", names["axyvora_version"]),
+                         ("__AXYVORA_INSTALL__", names.get("axyvora_install", "__AXYVORA_INSTALL__"))):
         text = text.replace(token, value)
     return text
+
+
+def _install_requirement(version: Optional[str] = None) -> str:
+    """What ``pip install`` needs for Axyvora ML ``version`` (default: the installed one): the wheel on its
+    GitHub release, or the repository for a development version. The link comes from the installed
+    package's metadata (``[project.urls] Releases``); without it, a version pin."""
+    from . import _releases_url
+
+    version = version or __version__
+    releases = _releases_url()
+    if not releases:
+        return f"axyvora-ml=={version}"
+    if re.search(r"(\.dev\d*|\+.*)$", version):  # not released: install the repository
+        return f"axyvora-ml @ git+{releases.rsplit('/releases', 1)[0]}.git"
+    return f"axyvora-ml @ {releases}/download/v{version}/axyvora_ml-{version}-py3-none-any.whl"
 
 
 def template_files(template: str) -> list:
@@ -134,6 +154,7 @@ def create(template: str, path: str, name: Optional[str] = None, force: bool = F
     path = os.path.abspath(path)
     names = project_names(name or os.path.basename(path.rstrip(os.sep)))
     names["axyvora_version"] = __version__
+    names["axyvora_install"] = _install_requirement()
     if os.path.exists(path) and not os.path.isdir(path):
         raise ScaffoldError(f"{path} exists and is not a directory")
     if os.path.isdir(path) and os.listdir(path) and not force:

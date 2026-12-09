@@ -21,6 +21,7 @@ Expected output (measured on an Apple M-series laptop; ~17 s):
 
 import argparse
 import os
+import sys
 import tempfile
 import time
 
@@ -35,7 +36,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--hf", help="directory of a Hugging Face checkpoint to generate with")
 parser.add_argument("--prompt", default="The quick brown")
 parser.add_argument("--max-new-tokens", type=int, default=60)
-args = parser.parse_args()
+# in a notebook cell the kernel has its own arguments (-f kernel.json): keep only ours
+args = parser.parse_known_args()[0] if "ipykernel" in sys.modules else parser.parse_args()
 
 if args.hf:
     model = llm.from_pretrained(args.hf)

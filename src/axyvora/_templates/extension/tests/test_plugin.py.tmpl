@@ -41,8 +41,9 @@ def test_cli_command_runs(capsys):
 
 
 def test_installed_package_is_discovered_by_axyvora():
-    names = {ep.name for ep in metadata.entry_points(group="axyvora.cli")} if sys.version_info >= (3, 10) else set()
-    if "__PROJECT__" not in names:
+    eps = metadata.entry_points()
+    selected = eps.select(group="axyvora.cli") if hasattr(eps, "select") else eps.get("axyvora.cli", [])  # 3.9: a dict
+    if "__PROJECT__" not in {ep.name for ep in selected}:
         pytest.skip("install the package (pip install -e .) to test entry-point discovery")
     from axyvora import plugins
 

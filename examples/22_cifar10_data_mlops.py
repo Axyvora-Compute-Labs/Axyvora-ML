@@ -24,6 +24,7 @@ Expected output (synthetic data, Apple M-series laptop, ~20 s; the same on Linux
 
 import argparse
 import os
+import sys
 import tempfile
 
 import numpy as np
@@ -67,7 +68,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cifar10", action="store_true", help="use the real CIFAR-10 (downloads 163 MB)")
     parser.add_argument("--epochs", type=int, default=4)
-    args = parser.parse_args()
+    # in a notebook cell the kernel has its own arguments (-f kernel.json): keep only ours
+    args = parser.parse_known_args()[0] if "ipykernel" in sys.modules else parser.parse_args()
 
     if args.cifar10:
         x_tr, y_tr = datasets.CIFAR10(train=True).arrays()

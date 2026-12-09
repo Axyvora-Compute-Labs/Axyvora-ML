@@ -182,8 +182,25 @@ flowchart LR
 | `serving/`, `viewer/`, `cli.py` | HTTP + gRPC servers, model repository, auth, KServe v2; graph viewer; the `axyvora` command | deploy (onnx, grpcio lazily) |
 | `plugins.py`, `scaffold.py` | entry-point plugins (ops, CLI commands, extensions); `axyvora init` project templates | standard library |
 | `suite.py` | curated suites (research, production, enterprise, hft, edge, genai), doctor checks, environment files | `_facets`, standard library |
+| `usecases/` | end-to-end use cases (fraud detection, demand forecasting, predictive maintenance) with quality gates; `python -m axyvora.usecases` runs them all | nn, optim, data, train, tracking, firmware |
 | `_chain.py`, `firmware.py`, `hft.py` | MLP lowering shared by both; C99 firmware generation, verification and bundles; order books, features, backtests, fast inference, risk | deploy (export, `.axm`), NumPy |
 | `backend.py`, `dtypes.py` | device / array-module selection, dtypes and promotion | NumPy (CuPy optional) |
+
+## Two wheels, one package
+
+A release builds two wheels from this tree. Both install the same `axyvora` folder:
+
+| Wheel | Contents | Built by |
+|---|---|---|
+| `axyvora-ml` | everything | `python -m build` |
+| `axyvora-runtime` | the facets marked `runtime=True` in `_facets.py`: tensors, `jit`, `deploy` (`load_model`, `InferenceSession`), ONNX export, serving, the viewer and the CLI, without training modules such as `nn`, `optim`, `data` and `train`. A `_flavor.py` sets `FLAVOR = "runtime"` | `tools/build_runtime.py` |
+
+In the runtime wheel, `axyvora/__init__.py` installs an import hook that turns `import axyvora.nn` (or any
+other training module) into a `ModuleNotFoundError` naming the full wheel. Because the folder is shared,
+installing both wheels into one environment leaves the full package's files beside `_flavor.py`.
+`__init__.py` detects that case, works as the full package and warns once: uninstalling either wheel
+would delete files the other needs. `tests/test_runtime_package.py` builds the runtime wheel and checks
+both cases.
 
 ## Design rules
 

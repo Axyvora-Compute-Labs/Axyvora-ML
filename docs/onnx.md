@@ -9,8 +9,11 @@ Both directions work with **NumPy only**: Axyvora contains its own protobuf enco
 ONNX Runtime or validate them with the official checker:
 
 ```bash
-pip install "axyvora-ml[onnx]"     # onnx + onnxruntime (optional)
+pip install "axyvora-ml[onnx]"     # onnx + onnxruntime (optional), added to an installed Axyvora ML
 ```
+
+On Python 3.15 the extra installs `onnx` alone: `onnxruntime` has no release for 3.15 yet, so the
+checks that run exported files in ONNX Runtime are skipped there. Exporting and importing work.
 
 ```mermaid
 flowchart LR

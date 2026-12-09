@@ -24,8 +24,15 @@ from axyvora import vectordb as vdb
 from axyvora import watermark as W
 from axyvora.llm import CausalLM, LLMConfig, generate
 
-here = os.path.dirname(os.path.abspath(__file__))
-docs = rag.load_documents(sorted(glob.glob(os.path.join(here, "..", "docs", "*.md"))))
+# the documentation of this project: next to the examples folder of a checkout or of the source archive,
+# or under the current directory (a notebook cell has no __file__)
+here = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+candidates = [os.path.join(here, "..", "docs"), os.path.join(here, "docs"), "docs"]
+docs_dir = next((d for d in candidates if glob.glob(os.path.join(d, "*.md"))), None)
+if docs_dir is None:
+    raise SystemExit("this example indexes the project's documentation (docs/*.md): run it from a checkout or the "
+                     "extracted source archive, or from a folder that contains docs/")
+docs = rag.load_documents(sorted(glob.glob(os.path.join(docs_dir, "*.md"))))
 chunks = rag.chunk_documents(docs, 600, 80)
 queries, relevant = [], []
 for d in docs:

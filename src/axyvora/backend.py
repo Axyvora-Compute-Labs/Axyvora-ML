@@ -3,7 +3,7 @@
 Axyvora executes every primitive on an *array module* (``xp``) that follows the
 NumPy API.  The CPU backend is NumPy and is always available.  A CUDA backend
 backed by `CuPy <https://cupy.dev>`_ is picked up automatically when CuPy is
-installed (``pip install axyvora-ml[cuda]``).
+installed (``pip install "axyvora-ml[cuda]"``).
 
 .. note::
    The CUDA backend has a CPU/GPU consistency test suite (``tests/test_gpu.py``)
@@ -110,7 +110,7 @@ def get_array_module(dev: DeviceLike | None = None) -> Any:
     if cp is None:
         raise RuntimeError(
             "CUDA device requested but CuPy is not available. "
-            "Install it with `pip install axyvora-ml[cuda]` on a machine with an NVIDIA GPU."
+            'Install it with `pip install "axyvora-ml[cuda]"` on a machine with an NVIDIA GPU.'
         )
     return cp
 

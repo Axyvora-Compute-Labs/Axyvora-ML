@@ -4,21 +4,27 @@ Axyvora ML is distributed from GitHub: releases are git tags `vX.Y.Z` with the w
 archive, `SHA256SUMS` and a Homebrew formula attached. It is not published on PyPI, so
 `pip install axyvora-ml` on its own finds nothing. Every command below names the repository.
 
-Requirements: Python 3.9 to 3.14 and NumPy 1.23 or newer, on Linux, macOS and Windows. pip refuses
+Requirements: Python 3.9 to 3.15 and NumPy 1.23 or newer, on Linux, macOS and Windows. pip refuses
 to install on an older Python (`requires-python >= 3.9`).
+
+[INSTALL.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/INSTALL.md) is the step-by-step
+version of this page, from a new environment to Jupyter notebooks, the use cases and the examples.
+
+The release has two wheels: `axyvora-ml`, the full library, and `axyvora-runtime`, inference only.
+Both provide `import axyvora` in the same folder, so install one of them per environment.
 
 ## With pip
 
 From a release tag (recommended: the version is fixed):
 
 ```bash
-pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"
+pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.3.0"
 ```
 
 From the release files, without git (the wheel is pure Python and installs anywhere):
 
 ```bash
-pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.2.0/axyvora_ml-0.2.0-py3-none-any.whl"
+pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
 ```
 
 The newest commit on `main` (not a release):
@@ -30,18 +36,18 @@ pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git"
 Extras go before the `@`:
 
 ```bash
-pip install "axyvora-ml[cpu,ml] @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"
+pip install "axyvora-ml[cpu,ml] @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.3.0"
 ```
 
 In a `requirements.txt`, the same lines work as written:
-`axyvora-ml[cpu] @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0`.
+`axyvora-ml[cpu] @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.3.0`.
 
 ### Checking a download
 
 Each release has a `SHA256SUMS` file. To install from files you have checked:
 
 ```bash
-v=0.2.0
+v=0.3.0
 base=https://github.com/vishwas1234567/Axyvora-ML/releases/download/v$v
 curl -LO "$base/axyvora_ml-$v-py3-none-any.whl" -LO "$base/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS      # macOS: shasum -a 256 --check --ignore-missing
@@ -73,7 +79,7 @@ extras, install it with pip into your environment instead.
 | Extra | Adds | Notes |
 |---|---|---|
 | `[fast]` | SciPy | the exact erf in GELU, faster sparse products |
-| `[onnx]` | onnx, onnxruntime | running exported ONNX files |
+| `[onnx]` | onnx, onnxruntime | running exported ONNX files; on Python 3.15 onnx alone (no onnxruntime release for 3.15 yet) |
 | `[grpc]` | grpcio | the gRPC endpoint of the model server |
 | `[cuda]` | CuPy for CUDA 12 | the experimental GPU backend of `axyvora` |
 | `[cpu]` | NumExpr, Bottleneck, Numba, SciPy, psutil | CPU accelerators for [`axyvora.numeric`](numeric.md) |
@@ -93,12 +99,27 @@ CUDA 12 (version 525 or newer on Linux) and, unless the CUDA toolkit is installe
 `[ctk]` extra: `pip install "cupy-cuda12x[ctk]"`. JAX on GPUs is a separate install,
 `pip install "jax[cuda12]"` (Linux only). [compatibility.md](compatibility.md) lists the versions.
 
+## In Jupyter notebooks
+
+Install into the Python the notebook's kernel runs, with `%pip` in a cell (`!pip` can pick another
+Python), then restart the kernel, which keeps the version it imported before:
+
+```python
+%pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+```
+
+To use an environment of your own as a kernel, run `python -m pip install ipykernel` and
+`python -m ipykernel install --user --name axyvora --display-name "Python (axyvora)"` in it, then
+choose "Python (axyvora)" in Jupyter, JupyterLab or VS Code. The use cases run in a notebook too:
+`from axyvora import usecases; usecases.run("fraud_detection", quick=True)`.
+
 ## For development
 
 ```bash
 git clone https://github.com/vishwas1234567/Axyvora-ML.git
 cd Axyvora-ML
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+python -m pip install --upgrade pip                   # pip install -e needs pip 21.3 or newer
 pip install -e ".[dev]"
 pytest -q
 ```
@@ -117,9 +138,26 @@ Check what is installed with `axyvora --version` or `python -m axyvora info`.
 - **Python older than 3.9**: installing the wheel stops with `Package 'axyvora-ml' requires a
   different Python: 3.8.20 not in '>=3.9'`. Installing from git or the source archive stops earlier,
   while pip prepares the build: `No matching distribution found for setuptools>=77` (setuptools 77
-  needs Python 3.9 too). Check with `python --version`, and use Python 3.9 to 3.14.
+  needs Python 3.9 too). Check with `python --version`, and use Python 3.9 to 3.15.
+- **`Directory cannot be installed in editable mode`** from `pip install -e`: pip is older than
+  21.3 (Python 3.9 on macOS comes with 21.2). Run `python -m pip install --upgrade pip` first.
 - **`git` is not installed**: install from the release files (the wheel URL above), which needs no
   git.
+- **`axyvora.nn is not part of the axyvora-runtime package`**: the inference-only `axyvora-runtime`
+  is installed. Replace it: `python -m pip uninstall -y axyvora-runtime axyvora-ml`, install the
+  `axyvora-ml` wheel, and restart Python (in a notebook, the kernel).
+- **Both `axyvora-ml` and `axyvora-runtime` installed** (`pip list` shows both): they share the
+  `axyvora` folder. Release 0.2.0 then keeps the runtime's limits, and `pip install axyvora-ml` only
+  answers "Requirement already satisfied"; from 0.3.0 it works as the full library and warns. Remove
+  both with `python -m pip uninstall -y axyvora-runtime axyvora-ml` and install one: uninstalling
+  only one of them deletes files the other needs.
+- **A notebook still fails after `%pip install`**: restart the kernel; it keeps the modules it
+  imported before.
+- **`No matching distribution found for onnxruntime` on Python 3.15**: `onnxruntime` has no release
+  for 3.15 yet. From 0.3.0, `[onnx]` installs `onnx` alone there; with 0.2.0, `pip install onnx`.
+- **`No module named '_common'`** (release 0.2.0): its use cases are scripts that import the
+  `_common.py` next to them, so they fail when pasted into a notebook. From 0.3.0 they are part of the
+  package: `python -m axyvora.usecases`, or `axyvora.usecases.run(...)` in Python.
 - **`[cpu]` on an Intel Mac**: Numba stopped publishing Intel-Mac wheels after 0.62.1, so the extra
   installs Numba 0.62.1 there, which needs NumPy below 2.4. With Python 3.14 on an Intel Mac, Numba
   is skipped, and the other backends still install. JAX is in the same position: its last

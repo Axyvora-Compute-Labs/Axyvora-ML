@@ -139,6 +139,7 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         tracking,
         train,
         tune,
+        usecases,
         utils,
         vectordb,
         viewer,
@@ -264,16 +265,90 @@ except ImportError:
 RUNTIME_EXCLUDED = _facets.runtime_excluded()
 
 
+def _both_installed() -> bool:
+    """Whether the full package's training modules sit beside the runtime's ``_flavor`` module: what
+    installing both the axyvora-runtime and the axyvora-ml wheel into one environment leaves behind."""
+    import os
+    from importlib.machinery import PathFinder
+
+    here = [os.path.dirname(__file__)]
+    for name in RUNTIME_EXCLUDED:  # a loop, not any(): `from .ops import *` puts the tensor `any` in this module
+        if "." not in name and PathFinder.find_spec(f"{__name__}.{name}", here) is not None:
+            return True
+    return False
+
+
+def _releases_url():
+    """The Releases link in the installed package's metadata (pyproject's ``[project.urls]``), or None.
+
+    Metadata written before that link existed still has the GitHub ``Source`` or ``Homepage`` link,
+    whose ``/releases`` page it is."""
+    from importlib import metadata
+
+    for dist in ("axyvora-ml", "axyvora-runtime"):
+        try:
+            entries = metadata.metadata(dist).get_all("Project-URL") or ()
+        except Exception:  # not installed (PackageNotFoundError), or unreadable metadata
+            continue
+        urls = {}
+        for entry in entries:
+            label, _, url = entry.partition(",")
+            urls[label.strip().lower()] = url.strip().rstrip("/")
+        if urls.get("releases"):
+            return urls["releases"]
+        for label in ("source", "homepage"):
+            if urls.get(label, "").startswith("https://github.com/") and urls[label].count("/") == 4:
+                return urls[label] + "/releases"
+    return None
+
+
+def _full_wheel_hint() -> str:
+    url = _releases_url()
+    return "the axyvora-ml wheel" + (f" from {url}" if url else "")
+
+
+def _warn_both_installed() -> None:
+    import os
+    import warnings
+
+    warnings.warn(
+        f"axyvora-runtime and axyvora-ml are both installed in {os.path.dirname(os.path.dirname(__file__))}. "
+        "They share the axyvora folder: it works as the full package, but uninstalling either one deletes "
+        "files the other needs. Keep one: `python -m pip uninstall -y axyvora-runtime axyvora-ml`, then install "
+        f"{_full_wheel_hint()} again", UserWarning, stacklevel=3)
+
+
+#: both wheels are installed in one environment. All of the full package's files are there, so it works
+#: as the full package (it used to keep the runtime's limits on), and says once how to clean up.
+try:
+    _BOTH_INSTALLED = FLAVOR == "runtime" and _both_installed()
+except Exception:  # an unusual install (zipped, frozen): keep the runtime's behaviour, never fail the import
+    _BOTH_INSTALLED = False
+if _BOTH_INSTALLED:
+    FLAVOR = "full"
+    _warn_both_installed()
+
+
+def _runtime_only_message(fullname: str) -> str:
+    """What to do about importing a training module in the runtime package. No PyPI advice: the wheels
+    are published on the project's releases page. No closing period: Python 3.15 appends a suggestion."""
+    try:
+        wheel = _full_wheel_hint()
+    except Exception:  # the advice must never hide the error itself
+        wheel = "the axyvora-ml wheel"
+    return (f"{fullname} is not part of the axyvora-runtime package (inference only: load_model, "
+            "InferenceSession, serving, CLI). For training APIs, replace it with the full package: "
+            f"`python -m pip uninstall -y axyvora-runtime`, install {wheel}, then restart Python (in a "
+            "notebook, use %pip instead of python -m pip, then restart the kernel)")
+
+
 class _RuntimeOnlyFinder:
     """In the runtime package, turn imports of omitted training modules into a clear error."""
 
     @staticmethod
     def find_spec(fullname, path=None, target=None):
         if fullname.startswith(__name__ + ".") and fullname[len(__name__) + 1:] in RUNTIME_EXCLUDED:
-            raise ModuleNotFoundError(
-                f"{fullname} is not part of the axyvora-runtime package (inference only: load_model, "
-                "InferenceSession, serving, CLI). Install the full package with `pip install axyvora-ml` "
-                "for training APIs.", name=fullname)
+            raise ModuleNotFoundError(_runtime_only_message(fullname), name=fullname)
         return None
 
 

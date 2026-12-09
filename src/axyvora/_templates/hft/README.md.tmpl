@@ -22,6 +22,8 @@ flowchart LR
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
+python -m pip install --upgrade pip   # pip install -e needs pip 21.3 or newer
+pip install "__AXYVORA_INSTALL__"   # Axyvora ML, from its GitHub release (it is not on PyPI)
 pip install -e ".[dev]"
 
 python -m __PACKAGE__.research --out artifacts           # walk-forward report, backtest, artifacts/model.axm

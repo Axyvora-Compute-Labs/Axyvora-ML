@@ -51,6 +51,7 @@ nav:
       - Accel: accel.md
       - Numeric: numeric.md
       - Numeric benchmarks: numeric-benchmarks.md
+      - Usecases: usecases.md
   - Performance: performance.md
   - Compatibility: compatibility.md
   - Migrating to 0.2.0: migration.md

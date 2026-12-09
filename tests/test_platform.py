@@ -3,6 +3,7 @@ and the project templates, each of which must pass its own test suite."""
 
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -179,6 +180,17 @@ def test_project_names_and_validation():
     assert ".github/workflows/ci.yml" in scaffold.template_files("rag")
 
 
+def test_new_projects_install_axyvora_from_its_release(monkeypatch):
+    url = "https://github.com/owner/repo/releases"
+    monkeypatch.setattr(ax, "_releases_url", lambda: url)
+    wheel = f"{url}/download/v1.2.3/axyvora_ml-1.2.3-py3-none-any.whl"
+    assert scaffold._install_requirement("1.2.3") == f"axyvora-ml @ {wheel}"
+    assert scaffold._install_requirement("1.3.0rc1").endswith("/v1.3.0rc1/axyvora_ml-1.3.0rc1-py3-none-any.whl")
+    assert scaffold._install_requirement("1.3.0.dev2") == "axyvora-ml @ git+https://github.com/owner/repo.git"
+    monkeypatch.setattr(ax, "_releases_url", lambda: None)  # no package metadata: a plain pin
+    assert scaffold._install_requirement("1.2.3") == "axyvora-ml==1.2.3"
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("template", sorted(scaffold.TEMPLATES))
 def test_generated_project_passes_its_own_tests(template, tmp_path):
@@ -187,10 +199,17 @@ def test_generated_project_passes_its_own_tests(template, tmp_path):
     assert written == sorted(written) and "pyproject.toml" in written and "README.md" in written
     for rel in written:
         text = (project / rel).read_text(encoding="utf-8")
-        assert "__PACKAGE__" not in text and "__PROJECT__" not in text and "__TITLE__" not in text, rel
+        assert not re.search(r"__[A-Z_]+__", text.replace("__init__", "").replace("__main__", "")
+                             .replace("__name__", "").replace("__version__", "").replace("__file__", "")), rel
         if rel.endswith(".py"):
             compile(text, rel, "exec")
     assert f"axyvora-ml>={ax.__version__}" in (project / "pyproject.toml").read_text(encoding="utf-8")
+    install = f'pip install "{scaffold._install_requirement()}"'  # Axyvora ML is not on PyPI
+    readme = (project / "README.md").read_text(encoding="utf-8")
+    assert install in readme
+    # pip before 21.3 (Python 3.9 on macOS has 21.2) cannot install this pyproject-only project with -e
+    assert readme.index("python -m pip install --upgrade pip") < readme.index("pip install -e")
+    assert install in (project / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=project,
                          capture_output=True, text=True, timeout=600)
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-2000:]

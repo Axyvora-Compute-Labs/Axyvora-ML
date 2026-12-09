@@ -4,7 +4,7 @@ What Axyvora ML installs and runs with, checked two ways: the published metadata
 dependency (which releases install where), and test runs in real environments (which ones work).
 Checked on 2026-12-09.
 
-The core needs only Python 3.9 to 3.14 and NumPy 1.23 or newer, on Linux, macOS and Windows. All
+The core needs only Python 3.9 to 3.15 and NumPy 1.23 or newer, on Linux, macOS and Windows. All
 GPU, JAX, Dask and compiler support is optional ([installation.md](installation.md)).
 
 ## Tested environments

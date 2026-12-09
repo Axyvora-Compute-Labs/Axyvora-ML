@@ -133,7 +133,7 @@ The inference runtime of [Axyvora ML](https://github.com/vishwas1234567/Axyvora-
 them in the graph viewer (`axyvora view`) and converts them to ONNX, with NumPy as its only dependency.
 
 ```bash
-pip install axyvora-runtime
+pip install "{releases}/download/v{version}/axyvora_runtime-{version}-py3-none-any.whl"
 axyvora serve model=model.axm --host 0.0.0.0 --port 8080
 ```
 
@@ -145,9 +145,18 @@ outputs = session.run(inputs)
 ```
 
 Training APIs (`axyvora.nn`, `optim`, `data`, `train`, `llm`, ...) are not included: train and export
-models with the full [`axyvora-ml`](https://pypi.org/project/axyvora-ml/) package. Both install the same
-`axyvora` import package, so install one of them per environment, not both.
+models with the full `axyvora-ml` package, from the same [releases page]({releases}). Both install the
+same `axyvora` import package, so install one of them per environment, not both.
 """
+
+
+def _releases_url() -> str:
+    """``[project.urls] Releases`` of the main pyproject.toml: where the wheels are published."""
+    text = open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8").read()
+    m = re.search(r'^Releases = "([^"]+)"', text, flags=re.M)
+    if not m:
+        raise RuntimeError("pyproject.toml: [project.urls] has no Releases link")
+    return m.group(1).rstrip("/")
 
 
 def build(outdir: str, sdist: bool = False) -> str:
@@ -157,7 +166,7 @@ def build(outdir: str, sdist: bool = False) -> str:
         with open(os.path.join(tmp, "pyproject.toml"), "w", encoding="utf-8") as f:
             f.write(PYPROJECT.format(version=_version(), **_shared_metadata()))
         with open(os.path.join(tmp, "README.md"), "w", encoding="utf-8") as f:
-            f.write(README)
+            f.write(README.format(version=_version(), releases=_releases_url()))
         for name in ("LICENSE", "NOTICE"):
             shutil.copy(os.path.join(ROOT, name), os.path.join(tmp, name))
         os.makedirs(outdir, exist_ok=True)

@@ -40,10 +40,10 @@ Axyvora ML is installed from GitHub; it is not on PyPI. NumPy is the only requir
 
 ```bash
 # the latest release (pin a version with @vX.Y.Z; see the releases page)
-pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"
+pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.3.0"
 
 # with extras, from the release's wheel (no git needed)
-pip install "axyvora-ml[cpu] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.2.0/axyvora_ml-0.2.0-py3-none-any.whl"
+pip install "axyvora-ml[cpu] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
 
 # macOS and Linux with Homebrew: the CLI in its own virtualenv
 brew tap vishwas1234567/tap
@@ -54,7 +54,7 @@ brew install axyvora-ml
 | Extra | Adds | For |
 |---|---|---|
 | `[fast]` | SciPy | the exact erf in GELU, faster sparse products |
-| `[onnx]` | `onnx`, `onnxruntime` | running exported ONNX files (exporting needs neither) |
+| `[onnx]` | `onnx`, `onnxruntime` (Python 3.9 to 3.14; no `onnxruntime` for 3.15 yet) | running exported ONNX files (exporting needs neither) |
 | `[grpc]` | `grpcio` | the KServe v2 gRPC endpoint of the model server |
 | `[cuda]` | CuPy for CUDA 12 | the experimental GPU backend |
 | `[cpu]`, `[compile]`, `[gpu]`, `[ml]`, `[distributed]`, `[symbolic]`, `[all]` | NumExpr, Bottleneck, Numba, SciPy; Cython, Pythran; CuPy; JAX; Dask, xarray; SymPy | [`axyvora.numeric`](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/numeric.md) backends |
@@ -64,7 +64,10 @@ Upgrade with the same `pip install` and a newer tag (add `--upgrade` for an unpi
 `brew upgrade axyvora-ml`; remove with `pip uninstall axyvora-ml` or `brew uninstall axyvora-ml`.
 For development, clone the repository and run `pip install -e ".[dev]"`.
 
-Python 3.9 to 3.14 and NumPy 1.23 or newer, on Linux, macOS and Windows; pip refuses older Pythons.
+Python 3.9 to 3.15 and NumPy 1.23 or newer, on Linux, macOS and Windows; pip refuses older Pythons.
+[INSTALL.md](INSTALL.md) goes step by step from a new environment to Jupyter notebooks, the use cases
+(`python -m axyvora.usecases --quick`) and the examples. Install `axyvora-ml` or `axyvora-runtime`, not
+both, in one environment.
 [docs/installation.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/installation.md)
 covers every method, CPU-only and GPU setups, and troubleshooting. For inference-only machines,
 [`axyvora-runtime`](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/deployment.md#runtime-only-package)
@@ -340,7 +343,7 @@ for your installation, including which optional dependencies are present.
 | **Deployment** | `deploy` `onnx` `quantization` `compiler` `serving` `viewer` `firmware` | `.axm` with dynamic shapes; 100+ ONNX operators both ways; int8; fusion and autotuning; versioned serving with canary splits, auth and CORS; JavaScript export (MLPs, CNNs, Transformer encoders, LSTMs) for browsers and Node, the same models as a self-contained C++17 header, and a JavaScript client for the server; C99 firmware for microcontrollers with memory budgets and signed OTA bundles |
 | **Systems and hardware** | `distributed` `gpu` `memory` `hardware` `accel` `numeric` | data, Megatron-style tensor and pipeline (GPipe, 1F1B) parallelism; caching allocator; measured device, thread and batch-size planning; one `optimize()` over every execution backend (graph compiler, ONNX Runtime, torch.compile, ...) with graph-break reports, memory limits and a benchmark harness; NumPy, NumExpr, Bottleneck, SciPy, Numba, Cython, Pythran, CuPy, JAX and Dask behind one interface with measured automatic selection and explicit conversion |
 | **MLOps and governance** | `tracking` `watermark` `energy` | experiment tracking with a live dashboard, model registry, drift detection; text and weight watermarks, signed lineage; energy and carbon accounting |
-| **Developer platform** | `plugins` `scaffold` `suite` | entry-point plugins (ops, CLI commands, extensions); six `axyvora init` project templates; suites with doctor checks and environment files |
+| **Developer platform** | `plugins` `scaffold` `suite` `usecases` | entry-point plugins (ops, CLI commands, extensions); six `axyvora init` project templates; suites with doctor checks and environment files; three end-to-end use cases with quality gates (`python -m axyvora.usecases`) |
 
 Start with the [documentation index](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/index.md); the
 [advanced capabilities guide](https://github.com/vishwas1234567/Axyvora-ML/blob/main/docs/advanced.md) covers
@@ -445,7 +448,7 @@ The full list is in [docs/coming-from-pytorch.md](https://github.com/vishwas1234
 Axyvora ML is **beta** and pre-1.0: the API follows PyTorch, NumPy and JAX conventions and is meant to
 stay stable, but it may still change before 1.0, with every change listed in the
 [changelog](https://github.com/vishwas1234567/Axyvora-ML/blob/main/CHANGELOG.md). CI runs the test suite on
-Linux, macOS and Windows with Python 3.9 to 3.14 and NumPy 1.23 to 2.x.
+Linux, macOS and Windows with Python 3.9 to 3.15 and NumPy 1.23 to 2.x.
 
 Some features are implemented and tested but were not shown to be faster on the CPU test machine, or
 need hardware it lacks: speculative decoding, Triton kernels, NCCL collectives and hardware energy

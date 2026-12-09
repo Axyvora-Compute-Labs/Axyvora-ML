@@ -2,10 +2,15 @@
 
 ## Install
 
+Axyvora ML is installed from its GitHub releases (it is not on PyPI); NumPy is the only dependency:
+
 ```bash
-pip install axyvora-ml             # NumPy is the only dependency
-pip install "axyvora-ml[fast]"     # optional: SciPy accelerates the exact erf used by GELU
+pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+pip install "axyvora-ml[fast]"     # optional, once installed: SciPy accelerates the exact erf used by GELU
 ```
+
+[INSTALL.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/INSTALL.md) goes through it step by
+step, including Jupyter notebooks; [installation.md](installation.md) covers every method.
 
 Check the installation:
 
@@ -81,18 +86,19 @@ ax.save_safetensors(model.state_dict(), "model.safetensors")   # Hugging Face co
 ## Start a project
 
 `axyvora init` writes a complete project, with a package, tests that check it works, a GitHub
-Actions workflow and a README, from one of four templates:
+Actions workflow and a README, from one of six templates:
 
 ```bash
 axyvora init my-classifier                    # train, export and serve a classifier
 cd my-classifier
+python -m pip install --upgrade pip           # pip install -e needs pip 21.3 or newer
 pip install -e ".[dev]"
 python -m my_classifier.train --epochs 60     # writes artifacts/model.axm
 axyvora serve my-classifier=artifacts/model.axm
 pytest -q
 ```
 
-`axyvora init --list` shows the other templates (`llm`, `rag`, `extension`); see
+`axyvora init --list` shows the other templates (`llm`, `rag`, `extension`, `hft`, `edge`); see
 [Project templates](project-templates.md).
 
 ## Next steps

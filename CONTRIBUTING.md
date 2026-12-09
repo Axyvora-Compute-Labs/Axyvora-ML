@@ -31,6 +31,7 @@ flowchart LR
 git clone https://github.com/vishwas1234567/Axyvora-ML.git
 cd Axyvora-ML
 python -m venv .venv && source .venv/bin/activate
+python -m pip install --upgrade pip   # pip install -e needs pip 21.3 or newer
 make install                  # pip install -e ".[dev]"
 pip install -e ".[onnx]"      # optional: ONNX tests against onnx.checker and ONNX Runtime
 pip install -e ".[docs]"      # optional: build the documentation site

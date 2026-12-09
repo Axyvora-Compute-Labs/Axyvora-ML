@@ -91,6 +91,9 @@ MODULES = [
      "Numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr, Bottleneck, CuPy, JAX and "
      "Dask, with device detection, explicit conversion and automatic selection",
      None),
+    ("axyvora.usecases",
+     "End-to-end use cases with quality gates: fraud detection, demand forecasting, predictive maintenance",
+     None),
 ]
 
 

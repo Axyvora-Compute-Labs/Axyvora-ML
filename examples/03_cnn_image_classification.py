@@ -7,6 +7,7 @@ Run: python examples/03_cnn_image_classification.py [--mnist] [--epochs N]
 
 import argparse
 import os
+import sys
 import tempfile
 import time
 
@@ -20,7 +21,8 @@ from axyvora.data import DataLoader, TensorDataset, datasets, transforms
 parser = argparse.ArgumentParser()
 parser.add_argument("--mnist", action="store_true")
 parser.add_argument("--epochs", type=int, default=4)
-args = parser.parse_args()
+# in a notebook cell the kernel has its own arguments (-f kernel.json): keep only ours
+args = parser.parse_known_args()[0] if "ipykernel" in sys.modules else parser.parse_args()
 ax.manual_seed(0)
 
 if args.mnist:

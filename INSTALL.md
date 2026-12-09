@@ -1,0 +1,226 @@
+# Install Axyvora ML from GitHub
+
+Axyvora ML is installed from its [GitHub releases](https://github.com/vishwas1234567/Axyvora-ML/releases), not
+from PyPI. The commands below install release **v0.3.0** and can be pasted as they are. For another
+release, change `0.3.0` everywhere.
+
+You need **Python 3.9 to 3.15**. Check with `python3 --version` (Windows: `py --version`).
+
+## 1. Create an environment
+
+macOS and Linux:
+
+```bash
+python3 -m venv ~/venvs/axyvora
+source ~/venvs/axyvora/bin/activate
+python -m pip install --upgrade pip
+```
+
+Windows (PowerShell):
+
+```powershell
+py -m venv $HOME\venvs\axyvora
+& $HOME\venvs\axyvora\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+```
+
+The prompt now starts with `(axyvora)`. The last line updates pip in the environment: the pip that
+comes with some Pythons is too old for step 7 (Python 3.9 on macOS has pip 21.2). Run every command
+below in this window. In a new window, run the second line again first.
+
+## 2. Install
+
+The full library, to train, evaluate, export and serve models:
+
+```bash
+python -m pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+```
+
+Or only the runtime, which loads, runs and serves exported `.axm` models and depends on NumPy alone:
+
+```bash
+python -m pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_runtime-0.3.0-py3-none-any.whl"
+```
+
+Install **one** of the two per environment: both provide `import axyvora`, in the same folder. If
+you installed both, remove both and install the one you want:
+`python -m pip uninstall -y axyvora-runtime axyvora-ml`. Uninstalling only one of them deletes files
+the other needs.
+
+## 3. Check
+
+```bash
+python -m axyvora --version
+python -c "import axyvora as ax; print(ax.__version__, ax.FLAVOR)"
+```
+
+You should see `0.3.0`, then `0.3.0 full` (or `0.3.0 runtime`).
+
+## 4. Jupyter notebooks (optional)
+
+To use the environment from step 1 in Jupyter, JupyterLab or VS Code, give it a kernel:
+
+```bash
+python -m pip install notebook ipykernel
+python -m ipykernel install --user --name axyvora --display-name "Python (axyvora)"
+jupyter notebook
+```
+
+In a notebook, choose **Kernel > Change Kernel > Python (axyvora)** (in VS Code: **Select Kernel**),
+then run:
+
+```python
+import axyvora as ax
+print(ax.__version__, ax.FLAVOR)
+```
+
+It should print `0.3.0 full`.
+
+To install into a notebook that already runs another kernel (Jupyter, VS Code or Colab), run this in
+a cell, then restart the kernel (**Kernel > Restart**):
+
+```python
+%pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+```
+
+- Use `%pip`, not `!pip`. `%pip` installs into the Python the kernel runs; `!pip` installs into
+  whichever `pip` comes first on the `PATH`, which can be another Python.
+- Restart the kernel after every install or uninstall: a running kernel keeps the version it has
+  already imported.
+- To remove the kernel later: `jupyter kernelspec uninstall axyvora`.
+
+## 5. Run the use cases
+
+Three end-to-end pipelines are part of the library. Each one generates its data, trains, compares
+against baselines, ships the model, and checks its own results with pass/fail gates. They need the
+full library from step 2.
+
+```bash
+python -m axyvora.usecases --quick
+```
+
+It prints a `PASS` line for each use case and `3 passed, 0 failed` (about 30 seconds on a laptop).
+Leave out `--quick` for the full-size runs, and add `--out results` to keep the reports.
+
+| Use case | What it does |
+|---|---|
+| `fraud_detection` | flags fraudulent card transactions and serves the model over HTTP |
+| `demand_forecasting` | forecasts 14 days of demand for 40 products and turns them into orders |
+| `predictive_maintenance` | diagnoses pump and motor faults and builds int8 C firmware for a microcontroller |
+
+One use case: `python -m axyvora.usecases.demand_forecasting --quick`. In a notebook:
+
+```python
+from axyvora import usecases
+
+report = usecases.run("demand_forecasting", quick=True)
+report.print()
+```
+
+[docs/usecases.md](docs/usecases.md) describes each use case and the results of the full runs.
+
+## 6. Run the examples
+
+The 33 examples (from a first network to RAG, serving and federated learning) are in the release's
+source code. Download and unpack it, then run one, or all of them:
+
+macOS and Linux:
+
+```bash
+curl -L https://github.com/vishwas1234567/Axyvora-ML/archive/refs/tags/v0.3.0.tar.gz | tar -xz
+python Axyvora-ML-0.3.0/examples/01_quickstart.py
+python Axyvora-ML-0.3.0/examples/run_all.py --skip-slow
+```
+
+Windows (PowerShell, Windows 10 or later):
+
+```powershell
+curl.exe -L -o axyvora-0.3.0.tar.gz https://github.com/vishwas1234567/Axyvora-ML/archive/refs/tags/v0.3.0.tar.gz
+tar -xzf axyvora-0.3.0.tar.gz
+python Axyvora-ML-0.3.0\examples\01_quickstart.py
+python Axyvora-ML-0.3.0\examples\run_all.py --skip-slow
+```
+
+Each example checks that it learned something, and `run_all.py` prints a `PASS` line per example.
+`--skip-slow` leaves out the four longest ones. The examples use the library you installed in step 2;
+in a notebook, paste an example into a cell, or `%run` its file.
+
+## 7. Start your own project
+
+```bash
+axyvora init my-project --template classifier
+cd my-project
+python -m pip install -e ".[dev]"
+python -m pytest -q
+python -m my_project.train --epochs 60
+```
+
+Run this in the environment from step 1, where Axyvora ML is installed. The generated `README.md`
+explains the rest (predicting, serving with `axyvora serve`, the project layout), and its CI workflow
+installs Axyvora ML from the release before the project. `axyvora init --list` shows the other
+templates: `llm`, `rag`, `extension`, `hft` and `edge`.
+
+## Installing from a downloaded file
+
+Use this route for a machine without internet access, or to check the file before installing it.
+
+1. From the [v0.3.0 release page](https://github.com/vishwas1234567/Axyvora-ML/releases/tag/v0.3.0),
+   download `axyvora_ml-0.3.0-py3-none-any.whl` and `SHA256SUMS` into one folder, and open a terminal
+   there. pip still downloads NumPy from PyPI, unless NumPy is already installed.
+2. If the browser saved the file as `axyvora_ml-0.3.0-py3-none-any (1).whl`, rename it to remove the
+   ` (1)`, because pip rejects that name.
+3. Check the file:
+   - macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`
+   - Linux: `sha256sum -c SHA256SUMS --ignore-missing`
+
+   Both should print `axyvora_ml-0.3.0-py3-none-any.whl: OK`.
+   - Windows: run `(Get-FileHash .\axyvora_ml-0.3.0-py3-none-any.whl).Hash`, and compare the result
+     with the file's line in `SHA256SUMS` (letter case doesn't matter).
+4. Install it: `python -m pip install ./axyvora_ml-0.3.0-py3-none-any.whl`.
+   On Windows, use `.\` in place of `./`.
+
+## Optional extras
+
+Extras add optional dependencies, for example SciPy:
+
+```bash
+python -m pip install "axyvora-ml[fast] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+```
+
+Once Axyvora ML is installed, `python -m pip install "axyvora-ml[fast]"` adds an extra to it, because
+pip takes the extra's packages from PyPI and finds Axyvora ML already installed.
+On Python 3.15, `[onnx]` installs `onnx` without `onnxruntime`, which has no release for 3.15 yet:
+exporting ONNX files needs neither, and running them needs `onnxruntime` once it supports 3.15.
+[docs/installation.md](docs/installation.md#optional-extras) lists every extra. It also covers
+installing with Homebrew and from a git tag.
+
+## Upgrade and uninstall
+
+- **Upgrade:** run step 2 again with the newer version number, then restart running notebook kernels.
+- **Reinstall the same version:** add `--force-reinstall`.
+- **Uninstall:** `python -m pip uninstall axyvora-ml` (or `axyvora-runtime`).
+- **Remove the whole environment:** `rm -rf ~/venvs/axyvora`. On Windows:
+  `Remove-Item -Recurse -Force $HOME\venvs\axyvora`.
+
+## Troubleshooting
+
+| You see | Cause | Fix |
+|---|---|---|
+| `No matching distribution found for axyvora-ml` | pip looked on PyPI: you ran `pip install axyvora-ml` before installing it, or set up a project in a new environment | install from step 2 into the environment first |
+| `axyvora.nn is not part of the axyvora-runtime package` | the runtime is installed, and it has no training code | `python -m pip uninstall -y axyvora-runtime axyvora-ml`, install the full library (step 2), then restart Python or the notebook kernel |
+| `Requirement already satisfied: axyvora-ml`, but `axyvora.nn` is still missing | both wheels are installed: 0.2.0 then keeps the runtime's limits, and pip does not replace an installed package | the same fix as the line above |
+| `UserWarning: axyvora-runtime and axyvora-ml are both installed` | both wheels are installed: from 0.3.0 this works as the full library, but uninstalling one breaks the other | the same fix, when convenient |
+| a notebook still shows the old error after `%pip install` | the kernel keeps what it imported before | restart the kernel |
+| `No matching distribution found for onnxruntime` | Python 3.15 with release 0.2.0: `onnxruntime` has no 3.15 release yet | install 0.3.0, or `python -m pip install onnx` alone |
+| `No module named '_common'` | release 0.2.0: a use case pasted into a notebook, or run away from its folder | use 0.3.0: `axyvora.usecases.run(...)` (step 5) |
+| `UsageError: option --quick not recognized` | `%run -m` read the module's option as its own | put `--` before the module's options: `%run -m axyvora.usecases.fraud_detection -- --quick` |
+| `error: unrecognized arguments: -f ...` | release 0.2.0: an example with options pasted into a notebook | use 0.3.0's examples, or `%run` the example's file |
+| `... (1).whl is not a supported wheel on this platform` | the browser renamed a second download | rename the file without ` (1)` |
+| `looks like a filename, but the file does not exist` | the terminal is in another folder, or the name differs | `ls *.whl` (Windows: `dir *.whl`), then use that exact name |
+| `command not found: axyvora_ml-0.3.0-py3-none-any.whl` | the file name was typed on its own | put `python -m pip install ./` in front of it |
+| `Directory cannot be installed in editable mode` (`editable mode currently requires a setuptools-based build`) | pip is older than 21.3 | `python -m pip install --upgrade pip`, then run the command again |
+| `requires a different Python` | Python is older than 3.9 | install a newer Python, then repeat from step 1 |
+| `No module named 'axyvora'` | the environment is not active, or the notebook uses another kernel | activate it (step 1), or pick the kernel from step 4 |
+| `zsh: no matches found` | zsh treats `[...]` as a file pattern | put the argument in double quotes |
+| PowerShell: `running scripts is disabled on this system` | the execution policy blocks `Activate.ps1` | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then activate again |
+| `[notice] A new release of pip is available` | information only | nothing, or `python -m pip install --upgrade pip` |

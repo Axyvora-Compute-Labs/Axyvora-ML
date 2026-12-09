@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+### Added
+
+- **The use cases are part of the package: `axyvora.usecases`.** After installing the wheel,
+  `python -m axyvora.usecases --quick` runs all three (fraud detection, demand forecasting, predictive
+  maintenance) and `python -m axyvora.usecases.<name>` runs one. In Python and notebooks,
+  `axyvora.usecases.run(name, quick=True)` returns the report. Before, they were scripts in the
+  repository's `usecases/` folder that import the `_common.py` next to them, so a use case pasted into
+  a notebook failed with `No module named '_common'`. The scripts remain, as thin wrappers.
+- **Use cases and examples run in Jupyter notebooks.** `main()` of a use case, and the examples that
+  take options (03, 18, 22), ignore the kernel's own `-f kernel.json` argument, which made them exit
+  with `unrecognized arguments`. In a notebook, `main()` returns the report instead of calling
+  `sys.exit`. Example 32 finds the documentation it indexes without `__file__`, which a cell lacks.
+- **Python 3.15** is supported and tested in CI. On 3.15 the `[onnx]` extra installs `onnx` alone,
+  because `onnxruntime` has no release for 3.15 yet. Before, `pip install "axyvora-ml[onnx]"` failed
+  on 3.15 with `No matching distribution found for onnxruntime`.
+- **INSTALL.md**: installing from the GitHub release, step by step, with Jupyter notebooks, the use
+  cases, the examples and the errors people run into.
+
 ### Changed
 
 - **Dropout is faster.** `F.dropout`, `F.dropout2d`, `nn.Dropout` and every layer built on them now draw
@@ -30,6 +50,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`axyvora-ml` and `axyvora-runtime` installed in one environment.** Both wheels install the
+  `axyvora` folder, and the runtime adds a `_flavor` module, so with both installed `import axyvora.nn`
+  failed with "not part of the axyvora-runtime package" although every file of the full library was
+  there. That error said to run `pip install axyvora-ml`, which only answers "Requirement already
+  satisfied" (or looks on PyPI, where the package is not). Now it works as the full library and warns
+  once that uninstalling either wheel deletes files the other needs, with the command that cleans up.
+  With the runtime alone, the error names the uninstall command and the releases page.
+- **New projects install Axyvora ML.** The README and CI workflow of an `axyvora init` project ran
+  `pip install -e ".[dev]"` in a new environment, which failed because `axyvora-ml` is not on PyPI.
+  They now install the release wheel of the Axyvora version that created the project first. The
+  README also updates pip before `pip install -e`: pip before 21.3, such as the 21.2 that comes with
+  Python 3.9 on macOS, cannot install these projects in editable mode. The `extension` template's
+  `[onnx]` extra leaves out `onnxruntime` on Python 3.15, like the library's own.
+- **Install commands in the documentation.** `docs/getting-started.md` and the runtime wheel's
+  description said `pip install axyvora-ml` / `pip install axyvora-runtime`, which look on PyPI. They
+  give the release files now. The error messages that suggest an extra quote it, as zsh needs.
 - **`library.cpp_op` on Windows with MinGW.** The op's DLL links MinGW's C++ runtime statically, so
   Python can load it without finding `libstdc++-6.dll` on `PATH`. Since 3.8, Python doesn't search
   `PATH` for a DLL's dependencies. The tests now run on Windows too.
