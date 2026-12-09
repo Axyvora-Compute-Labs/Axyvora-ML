@@ -1,14 +1,14 @@
 # CI/CD
 
 Five automations keep `main` releasable and publish releases. All of them live in
-`.github/`; none needs a stored secret.
+`.github/`; none needs a stored secret (one optional token lets releases update the Homebrew tap).
 
 | Workflow | Runs on | Does |
 |---|---|---|
 | **CI** (`ci.yml`) | every pull request, every push to `main`, manually, and inside Release | lint, the test matrix, reference parity, examples, docs, package build and an install test of the built wheel |
-| **Release** (`release.yml`) | a pushed tag `vX.Y.Z`, or manually as a dry run | full CI, build, verify on three OSes, publish to PyPI (or TestPyPI), create the GitHub release |
+| **Release** (`release.yml`) | a pushed tag `vX.Y.Z`, or manually as a dry run | full CI, build with `SHA256SUMS`, verify the wheel and sdist on three OSes, build and test the Homebrew formula, create the GitHub release, update the tap; PyPI only when enabled |
 | **Docs** (`docs.yml`) | pushes to `main` that touch the docs | build the MkDocs site; deploy it to GitHub Pages when Pages is enabled |
-| **GPU** (`gpu.yml`) | manually, on a self-hosted runner with an NVIDIA GPU | the CUDA test suite and GPU benchmarks |
+| **GPU** (`gpu.yml`) | manually, on a self-hosted runner with an NVIDIA GPU | the CUDA test suite, the CuPy and JAX-on-GPU numeric tests, GPU benchmarks |
 | **Dependabot** (`dependabot.yml`) | weekly | one grouped pull request for GitHub Actions updates, one for Python dependencies |
 
 ## Pull requests: the CI workflow
@@ -18,11 +18,12 @@ flowchart LR
     pr(["pull request<br/>or push to main"]) --> lint["lint<br/>ruff, actionlint,<br/>release metadata"]
     pr --> test["test matrix<br/>Linux, macOS, Windows<br/>Python 3.9 to 3.14<br/>NumPy 1.23, 1.26, 2.x"]
     pr --> parity["ONNX interop +<br/>PyTorch parity"]
+    pr --> numeric["numeric backends<br/>3 OSes, lowest, newest<br/>and locked versions"]
     pr --> examples["examples<br/>33 scripts that must learn"]
     pr --> docs["docs<br/>mkdocs --strict"]
     pr --> package["package<br/>build both packages,<br/>twine check, check_dist"]
     package --> install["install the wheel<br/>4 OS / Python pairs,<br/>every template's tests"]
-    lint & test & parity & examples & docs & install --> ok{{"CI passed"}}
+    lint & test & numeric & parity & examples & docs & install --> ok{{"CI passed"}}
 ```
 
 | Job | What fails it |
@@ -30,6 +31,7 @@ flowchart LR
 | `lint` | a ruff finding; an actionlint or shellcheck finding in `.github/`; a version that disagrees between `_version.py`, `CHANGELOG.md` and `CITATION.cff` |
 | `test` | any failing test; the matrix covers Python 3.9 (on Ubuntu 24.04, the last image that ships it) to 3.14, the oldest supported NumPy (1.23.5), the last NumPy 1.x and the newest NumPy, on Linux, macOS and Windows; coverage is reported on one leg |
 | `onnx-interop`, `pytorch-parity` | a mismatch against `onnx.checker`, ONNX Runtime, PyTorch or `transformers`; these jobs also fail if any of those tests *skip* |
+| `numeric` | a failing `axyvora.numeric` test, or an optional backend that the leg installs but that skips (`AXYVORA_REQUIRE_NUMERIC`). Legs: Linux, macOS and Windows on Python 3.13 with the newest releases; Python 3.9 with the oldest release of every dependency the extras allow (`uv --resolution lowest-direct`); Python 3.14; and the pins of `requirements/dev.txt` |
 | `examples` | an example that does not reach its learning target |
 | `docs` | a broken link, missing page or other warning in `mkdocs build --strict` |
 | `package` | a build error, `twine check --strict` (PyPI rendering of the README and metadata), or `tools/check_dist.py` (templates missing from the wheel, training code leaking into `axyvora-runtime`, version mismatch) |
@@ -44,29 +46,31 @@ Pull-request runs are cancelled when a newer commit arrives; runs on `main` alwa
 flowchart TB
     tag(["git push origin vX.Y.Z"]) --> ci["CI<br/>the whole workflow above"]
     dispatch(["Actions: Run workflow<br/>(dry run)"]) --> ci
-    ci --> build["build<br/>tag must equal the version,<br/>changelog section required"]
-    build --> verify["verify the exact files<br/>Linux, macOS, Windows"]
-    verify --> which{"tag or<br/>dry run?"}
-    which -- "tag" --> pypi["publish to PyPI<br/>environment: pypi"]
-    pypi --> ghrel["GitHub release<br/>notes from CHANGELOG.md,<br/>files attached"]
-    which -- "dry run" --> testpypi["publish X.Y.Z.devN<br/>to TestPyPI"]
-    testpypi --> back["pip install it back<br/>from TestPyPI"]
+    ci --> build["build<br/>tag must equal the version,<br/>changelog section, SHA256SUMS"]
+    build --> verify["verify the exact files<br/>checksums, wheel and sdist<br/>on Linux, macOS, Windows"]
+    build --> brew["Homebrew formula<br/>brew style, install,<br/>test on macOS"]
+    verify & brew --> which{"tag or<br/>dry run?"}
+    which -- "tag" --> ghrel["GitHub release<br/>draft, upload, download back,<br/>compare checksums, publish"]
+    ghrel --> tap["update the tap<br/>if HOMEBREW_TAP_TOKEN"]
+    which -. "PUBLISH_TO_PYPI" .-> pypi["PyPI / TestPyPI<br/>(optional)"]
 ```
 
-- **Trusted publishing.** The publish jobs get a short-lived OpenID Connect token from GitHub and
-  exchange it with PyPI; no API token exists to leak. PyPI only accepts it from `release.yml` running
-  in the matching environment (`pypi` or `testpypi`).
-- **Same files everywhere.** The files that pass `verify` are the files uploaded, and the files
-  attached to the GitHub release.
-- **Dry runs** build a unique `X.Y.Z.devN` (`N` = the run number), so TestPyPI accepts every run and
-  nothing is tagged.
-- **axyvora-runtime** is published next to `axyvora-ml` when the repository variable
-  `PUBLISH_RUNTIME` is `true`.
-- **Provenance.** For public repositories, the build is attested (`gh attestation verify`) and PyPI
-  receives PEP 740 attestations. Both are skipped for private repositories, because Sigstore's
-  transparency log is public.
+- **No PyPI by default.** The PyPI and TestPyPI jobs run only when the repository variable
+  `PUBLISH_TO_PYPI` is `true`; then they use trusted publishing (no API token), and the GitHub
+  release still does not wait for them.
+- **Same files everywhere.** `SHA256SUMS` is written once at build time. The files that pass
+  `verify` are the files attached to the release, and the release job checks them before uploading
+  and again after downloading them back from the draft; only then is the draft published.
+- **Homebrew.** `tools/homebrew_formula.py` writes the formula from the sdist and `SHA256SUMS`; the
+  `homebrew` job installs it with `brew install --build-from-source` from a local tap and runs
+  `brew test`. The formula is attached to the release, and pushed to `OWNER/homebrew-tap` when the
+  secret `HOMEBREW_TAP_TOKEN` exists (repository from `vars.HOMEBREW_TAP_REPO` if set).
+- **Dry runs** build a unique `X.Y.Z.devN` (`N` = the run number) and stop before the release.
+- **axyvora-runtime** is attached to every release, and uploaded to PyPI too when both
+  `PUBLISH_TO_PYPI` and `PUBLISH_RUNTIME` are `true`.
+- **Provenance.** For public repositories, the build is attested (`gh attestation verify`).
 
-The step-by-step release guide, including the one-time PyPI setup, is
+The step-by-step release guide, including the Homebrew tap and the optional PyPI setup, is
 [RELEASING.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/RELEASING.md).
 
 ## Documentation: the Docs workflow
@@ -135,4 +139,5 @@ make help        # every target
 | `install` fails on Windows only | path separators (use `/`-joined paths when comparing archive members) or pipes that raise `BrokenPipeError` instead of `EOFError` |
 | Docs job: "Doc file ... contains a link ... not found" | a relative link to a file outside `docs/`; link to the GitHub URL instead |
 | Release `build`: tag does not match | the tag must be exactly `v` + `src/axyvora/_version.py`; bump with `tools/release.py bump` before tagging |
-| Release waits at `publish to PyPI` | the `pypi` environment requires a reviewer: approve the deployment in the workflow run |
+| Release waits at `publish to PyPI` | the `pypi` environment requires a reviewer: approve the deployment in the workflow run (only with `PUBLISH_TO_PYPI`) |
+| Release `homebrew` job fails | `brew install` or `brew test` failed on the built sdist; nothing was released. The log has pip's output |

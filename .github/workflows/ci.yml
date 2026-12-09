@@ -82,6 +82,88 @@ jobs:
           path: coverage.xml
           retention-days: 14
 
+  numeric:
+    name: numeric backends (${{ matrix.os }}, py${{ matrix.python }}, ${{ matrix.resolution }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # every optional backend installed and required: a broken install fails instead of skipping
+          - os: ubuntu-latest
+            python: "3.13"
+            resolution: highest
+            extras: "dev,cpu,compile,ml,distributed,symbolic"
+            require: "numexpr,bottleneck,scipy,numba,cython,pythran,jax,dask,sympy,xarray,distributed"
+          - os: macos-latest
+            python: "3.13"
+            resolution: highest
+            extras: "dev,cpu,compile,ml,distributed,symbolic"
+            require: "numexpr,bottleneck,scipy,numba,cython,pythran,jax,dask,sympy,xarray,distributed"
+          # Windows: Pythran needs clang-cl, so [compile] is left out there
+          - os: windows-latest
+            python: "3.13"
+            resolution: highest
+            extras: "dev,cpu,ml,distributed,symbolic"
+            require: "numexpr,bottleneck,scipy,numba,jax,dask,sympy,xarray,distributed"
+          # the oldest release of every dependency that the extras allow, on the oldest Python
+          - os: ubuntu-24.04
+            python: "3.9"
+            resolution: lowest-direct
+            extras: "dev,cpu,compile,ml,distributed,symbolic"
+            require: "numexpr,bottleneck,scipy,numba,cython,pythran,jax,dask,sympy,xarray,distributed"
+          # the pinned versions of requirements/all.txt
+          - os: ubuntu-latest
+            python: "3.12"
+            resolution: locked
+            extras: "dev,cpu,compile,ml,distributed,symbolic"
+            require: "numexpr,bottleneck,scipy,numba,cython,pythran,jax,dask,sympy,xarray,distributed"
+          # the newest Python
+          - os: ubuntu-latest
+            python: "3.14"
+            resolution: highest
+            extras: "dev,cpu,compile,ml,distributed,symbolic"
+            require: "numexpr,bottleneck,scipy,numba,cython,pythran,jax,dask,sympy,xarray,distributed"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install uv
+      - name: Install the extras (${{ matrix.extras }})
+        shell: bash
+        run: |
+          uv venv --python "$(python -c 'import sys; print(sys.executable)')" .venv-numeric
+          if [ "${{ matrix.resolution }}" = "locked" ]; then
+            uv pip install --python .venv-numeric -r requirements/dev.txt   # [dev] + [all], pinned
+            uv pip install --python .venv-numeric --no-deps -e .
+          else
+            uv pip install --python .venv-numeric --resolution "${{ matrix.resolution }}" -e ".[${{ matrix.extras }}]"
+          fi
+          uv pip freeze --python .venv-numeric | tee numeric-freeze.txt
+      - name: Numeric tests (no skips but the GPU)
+        shell: bash
+        env:
+          AXYVORA_REQUIRE_NUMERIC: ${{ matrix.require }}
+        run: |
+          if [ -x .venv-numeric/Scripts/python.exe ]; then py=.venv-numeric/Scripts/python.exe; else py=.venv-numeric/bin/python; fi
+          "$py" -m pytest -q -rs tests/test_numeric.py tests/test_numeric_backends.py tests/test_numeric_jax.py \
+            tests/test_numeric_dask.py tests/test_numeric_symbolic.py tests/test_numeric_gpu.py
+      - name: Benchmark smoke run
+        if: matrix.resolution == 'highest'
+        shell: bash
+        run: |
+          if [ -x .venv-numeric/Scripts/python.exe ]; then py=.venv-numeric/Scripts/python.exe; else py=.venv-numeric/bin/python; fi
+          "$py" benchmarks/numeric.py --quick --only elementwise,reductions,moving,fft > numeric-bench.md
+          cat numeric-bench.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: numeric-${{ matrix.os }}-py${{ matrix.python }}-${{ matrix.resolution }}
+          path: numeric-freeze.txt
+          retention-days: 14
+
   onnx-interop:
     name: ONNX interop (onnx checker + ONNX Runtime)
     runs-on: ubuntu-latest
@@ -193,7 +275,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [lint, test, onnx-interop, pytorch-parity, examples, docs, package, install]
+    needs: [lint, test, numeric, onnx-interop, pytorch-parity, examples, docs, package, install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -5,13 +5,13 @@ such as TensorFlow. Each row points at the module that implements the feature an
 check it. **Done** means implemented and tested on this repository's CI. **Partial** means
 implemented, with the gap named. **Pending** means not implemented yet.
 
-Last updated: 2026-12-08. Measured results for the features added in this round are at the end,
+Last updated: 2026-12-09. Measured results for the features added in this round are at the end,
 from `benchmarks/features.py`.
 
 | Status | Count |
 |---|---|
-| Done | 75 |
-| Partial | 8 |
+| Done | 81 |
+| Partial | 11 |
 | Pending | 1 |
 
 ## 1. Core execution
@@ -83,6 +83,11 @@ from `benchmarks/features.py`.
 | SIMD optimisation | Partial | delegated to NumPy's SIMD kernels and the BLAS | no hand-written SIMD |
 | Hardware-specific kernel dispatch | Partial | `backend` (array module per device), float16 GEMMs on the float32 BLAS, `compiler.autotune`, `accel` backends | no per-CPU-feature kernel registry |
 | Memory pooling | Done | `memory.CachingAllocator` | |
+| Optional CPU accelerators | Done | `numeric` (`numexpr_backend`, `bottleneck_backend`, `scipy_backend`, `numba_backend`, `cython_backend`, `pythran_backend`), `tests/test_numeric_backends.py` | NumExpr, Bottleneck, SciPy's FFT, Numba (JIT, threads), Cython, Pythran (AOT), all optional and detected at run time. Automatic selection uses thresholds measured in `benchmarks/numeric.py` and falls back to NumPy with a `NumericFallbackWarning`; the compiling backends run only when asked for |
+| Unified array backends | Done | `numeric` (`backend_of`, `to_backend`, `use_backend`, `set_backend`, `last_dispatch`), `tests/test_numeric.py` | one API over NumPy, CuPy, JAX and Dask arrays and the CPU accelerators. The array's library picks the backend; mixing libraries raises instead of converting; conversions share memory where the libraries allow it and raise under `copy=False` where they would copy |
+| CuPy GPU arrays | Partial | `numeric.cupy_backend`, `tests/test_numeric_gpu.py` | conversions, operations, random numbers, memory pools, device detection, CPU fallback; never run on an NVIDIA GPU here (the tests skip without CuPy) |
+| JAX interoperability | Done | `numeric.jax_backend`, `numeric.optimize`, `tests/test_numeric_jax.py` | `grad`, `jit`, `vmap`, `pmap`, sharding and gradient-based optimisers (Adam, L-BFGS) on JAX arrays; sharding and `pmap` tested over 4 simulated CPU devices |
+| JAX on GPUs and TPUs | Partial | `numeric.jax_backend` (`devices`, `shard`) | device selection and sharding are written for any JAX device; no GPU or TPU was available to run them |
 
 ## 6. Distributed computing
 
@@ -96,6 +101,9 @@ from `benchmarks/features.py`.
 | Gradient synchronisation | Done | `all_reduce` in `DistributedDataParallel` | |
 | Distributed checkpointing | Done | `distributed.save_sharded` / `load_sharded`, `tests/test_distributed_checkpoint.py` | per-rank shards + manifest, atomic, resharding on load |
 | Fault-tolerant training | Done | `distributed.launch(max_restarts=)`, `train.TrainingCheckpoint` (exact resume) | |
+| Out-of-core arrays | Done | `numeric.dask_backend`, `tests/test_numeric_dask.py` | lazy, chunked Dask arrays; memory-mapped files are read chunk by chunk, never copied whole into RAM; local clusters |
+| Multi-machine Dask clusters | Partial | `numeric.dask_backend` with any `distributed.Client` | uses only Dask's client API; tested with local clusters, never across machines |
+| Labelled arrays | Done | `numeric.labeled` (xarray), `tests/test_numeric_dask.py` | Dask-backed Datasets and climate-style steps (anomalies, trends); refuses JAX arrays rather than convert them silently |
 
 ## 7. Visualisation and monitoring
 
@@ -141,6 +149,7 @@ from `benchmarks/features.py`.
 | CLI tools | Done | `axyvora` (`serve`, `js-client`, `convert`, `inspect`, `view`, `predict`, `benchmark`, `dashboard`, `accel`, `firmware`, `hft`, `suite`, `init`) | |
 | API documentation | Done | `API_REFERENCE.md`, the guides in `docs/` | |
 | Profiling utilities | Done | `utils.Profiler`, `utils.Timer`, `accel` | |
+| Symbolic mathematics | Done | `numeric.symbolic` (SymPy), `tests/test_numeric_symbolic.py` | expressions for `numeric.evaluate`, functions for NumPy, NumExpr, JAX, CuPy and Dask, and symbolic gradients that cross-check autodiff |
 
 ## Pending
 
@@ -175,6 +184,11 @@ get numbers for your machine.
 | Functional `nn.Model` forward | `nn.Sequential`: 28.5 us | 31.3 us (1.10x) |
 | `Module.__call__` symbolic-call hook | `nn.Linear(4, 4)` call: 5.6 us | +0.03 to 0.17 us per call across runs, when nothing is being built |
 | Dashboard metrics API, 200k logged values | | first load 1.2 s, then 0.6 ms per poll |
+| `numeric` dispatch, `nanmean` of 16 values | `np.nanmean`: 10.4-10.5 us | `backend="numpy"`: 14.0-14.2 us (+3.6-3.7 us per call); automatic (Bottleneck): 4.4 us |
+| `numeric.evaluate`, 2^20 values | NumPy expression: 17.5 ms | NumExpr, chosen automatically: 3.1-3.4 ms (5.2-5.7x) |
+| `numeric.move_mean`, window 20, 4 x 2^16 values | exact NumPy reference: 17.5-17.7 ms | Bottleneck, chosen automatically: 0.41 ms (43x) |
+| `numeric.fft`, 1024 x 1024 | `np.fft.fft`: 6.0-6.1 ms | SciPy, chosen automatically: 0.93 ms (6.5x) |
+| `numeric.nanstd`, 2^22 values | automatic choice (NumPy): 13.7-13.9 ms | `backend="numba"`: 5.0-5.1 ms (2.7-2.8x); opt-in because it compiles |
 | Pipeline parallelism, 4 processes, 8 x `Linear(1024)` MLP | one process: 32.1 MiB of parameters, 49.1 MiB peak | 8.0 MiB of parameters and 22.8 MiB peak per rank (1F1B; 27.9 MiB with GPipe), but 0.48-1.04x the speed: slower or equal on one CPU |
 
 Three results changed the code during this round:
@@ -187,3 +201,21 @@ Three results changed the code during this round:
   convolution group its own weight views instead of an offset made batch 64 about 7% faster.
 * `nn.Model` got a fast path for single-input layer calls: its overhead over `Sequential` went from
   1.27x to 1.10x.
+
+Measurements also changed `axyvora.numeric` while it was built ([numeric-benchmarks.md](numeric-benchmarks.md)
+has the final numbers):
+
+* NumExpr was first chosen from 2^16 elements; it measured 2.4x NumPy at 2^14, so the threshold
+  moved down to 2^14. SciPy's FFT was first kept for batches of 2^18 elements, on the assumption that
+  one transform cannot gain; one 2^12-point transform measured 1.5x, so single transforms now go to
+  SciPy from 2^12 points and batches from 2^14 elements.
+* Bottleneck keeps float32 sums in float32: a 20-value moving mean was off by 8e-5. Float32 running
+  sums now run in float64 blocks (8 % to 29 % slower), and float32 `nan*` sums go to NumPy.
+* NumExpr and Numba compared float32 arrays with float64 constants, which NumPy does not do; Python
+  numbers next to float32 data are now float32 constants, and the tests require NumPy's exact
+  results for those expressions.
+* JAX copied unaligned NumPy arrays on import even under `copy=False`; that now raises.
+* `dask.array.from_array` copied every input and read memory-mapped files whole; inputs are now
+  read chunk by chunk.
+* Thread workers in a local Dask cluster paused on a memory limit meant for one worker; the limit is
+  now off for thread workers unless given.

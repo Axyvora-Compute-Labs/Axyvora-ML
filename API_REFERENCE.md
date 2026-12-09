@@ -78,6 +78,7 @@ Generated from the code by `python tools/gen_api_reference.py` — every public 
 * [`axyvora.hft`](#axyvorahft) — High-frequency trading: order books, features, backtests, fast inference, risk
 * [`axyvora.suite`](#axyvorasuite) — Suites: curated toolkits per team, doctor checks and environment files
 * [`axyvora.accel`](#axyvoraaccel) — Compiler-accelerated execution: optimize() over every backend, graph-break reports, memory limits, benchmarks
+* [`axyvora.numeric`](#axyvoranumeric) — Numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr, Bottleneck, CuPy, JAX and Dask, with device detection, explicit conversion and automatic selection
 
 ## axyvora
 
@@ -1180,7 +1181,7 @@ Attributions and adversarial robustness.
 | Name | Signature | Summary |
 |---|---|---|
 | `attribution_heatmap` | `attribution_heatmap(attr: Any, image: Any = None, alpha: float = 0.6) -> np.ndarray` | RGB ``uint8`` heatmap ``(H, W, 3)`` of a 2-D attribution (optionally blended over a grey/RGB image). |
-| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10a27c4a0>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
+| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10c3023e0>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
 | `input_x_gradient` | `input_x_gradient(model: Model, x: Any, target: Any = None) -> Tensor` |  |
 | `integrated_gradients` | `integrated_gradients(model: Model, x: Any, target: Any = None, baseline: Any = None, steps: int = 50, batch_size: int = 512, re...)` | Integrated gradients with the trapezoidal rule over ``steps`` intervals. |
 | `pgd` | `pgd(model: Model, x: Any, y: Any, eps: float, alpha: Optional[float] = None, steps: int = 10, norm: str = linf...)` | Projected gradient descent attack within an ``eps`` ball (``norm="linf"`` or ``"l2"``). |
@@ -1741,7 +1742,7 @@ Suites: curated toolkits per team, doctor checks and environment files.
 | Name | Signature | Summary |
 |---|---|---|
 | `Check` | `Check(/, *args, **kwargs)` | One line of a :func:`doctor` report. ``status`` is ``ok``, ``missing`` (optional) or ``error``. |
-| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x108cb3740>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
+| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x10b0d8860>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
 | `environment` | `environment(name: str, fmt: str = conda, package: str = axyvora-ml, python: str = 3.12) -> str` | An environment file for suite ``name``. |
 | `get` | `get(name: str) -> Suite` | The suite called ``name``. |
 | `report` | `report(name: Optional[str] = None, rows: Optional[list] = None) -> str` | :func:`doctor` as text (ASCII only, so it prints on any console). |
@@ -1789,3 +1790,76 @@ Compiler-accelerated execution: optimize() over every backend, graph-break repor
 | `time_calls` | `time_calls(fn: Callable[[], Any], sync: Optional[Callable[[], None]] = None, *, min_time: float = 0.5, rounds: int = ...)` | Time ``fn`` (see the module docstring); ``timer`` (seconds of one call) overrides the CPU clock. |
 | `TOLERANCES` | `TOLERANCES` |  |
 | `TrainingMemoryPlan` | `TrainingMemoryPlan(checkpoint: bool, micro_batches: int, limit: int, resident_bytes: int, table: list, model: Any = None, los...)` | The training-step strategy chosen by :func:`plan_training_memory`; :meth:`step` applies it. |
+
+## axyvora.numeric
+
+Numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr, Bottleneck, CuPy, JAX and Dask, with device detection, explicit conversion and automatic selection.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `array_namespace` | `array_namespace(*arrays: Any) -> Any` | The NumPy-compatible module for these arrays: ``numpy``, ``cupy``, ``jax.numpy``, ``dask.array``, or ``axyvora`` for tensors (whose operations are differentiable). |
+| `AUTO` | `AUTO` |  |
+| `Backend` | `Backend() -> None` | One numerical backend. |
+| `backend_of` | `backend_of(x: Any) -> Optional[str]` | The array family of ``x``: ``"numpy"``, ``"cupy"``, ``"jax"``, ``"dask"``, ``"axyvora"`` (a :class:`~axyvora.Tensor`) or ``"xarray"``; ``None`` for Python numbers, lists and tuples, which take the family of the arrays they are used with. |
+| `BackendError` | `BackendError(/, *args, **kwargs)` | Base class of the errors raised by :mod:`axyvora.numeric`. |
+| `BackendMismatch` | `BackendMismatch(/, *args, **kwargs)` | Arrays of different backends were mixed, or an array does not belong to the requested backend. |
+| `backends` | `backends(family: Optional[str] = None, available: Optional[bool] = None) -> list` | Names of the registered backends, optionally of one family and/or only (un)available ones. |
+| `BackendUnavailable` | `BackendUnavailable(/, *args, **kwargs)` | A backend's library, device or compiler is missing. The message says what to install. |
+| `best_backend` | `best_backend(gpu: bool = True) -> str` | The array backend to move data to for speed: ``"cupy"`` with a CUDA GPU, else ``"jax"`` when JAX sees a GPU or TPU, else ``"numpy"``. Use it with :func:`to_backend` to write code that uses a GPU when there is one and runs on the CPU otherwise:: |
+| `blockwise` | `blockwise(fn: Callable, *arrays: Any, out: Optional[np.ndarray] = None, max_memory: Any = 256MB, overhead: int = 4) ...)` | Apply ``fn`` to blocks of rows of NumPy arrays (including ``np.memmap``), never holding more than ``max_memory`` of data at once. |
+| `ConversionError` | `ConversionError(/, *args, **kwargs)` | An explicit conversion cannot be done as asked: without a copy, or without losing precision. |
+| `current_backend` | `current_backend() -> tuple` | ``(name, strict)`` of the selection in effect here. |
+| `devices` | `devices() -> list` | Every device an available backend can run on: the CPU, CUDA GPUs (CuPy), JAX devices (CPU, GPU, TPU) and the workers of a connected Dask cluster. Each is a dict with at least ``backend``, ``type`` and ``id``. |
+| `Dispatch` | `Dispatch(/, *args, **kwargs)` | What :func:`dispatch` did for one operation. |
+| `DISTRIBUTIONS` | `DISTRIBUTIONS` |  |
+| `evaluate` | `evaluate(expression: Any, local_dict: Optional[dict] = None, *, backend: Optional[str] = None, out: Any = None, max...)` | Evaluate an element-wise expression, e.g. ``evaluate("2*a + sin(b)**2", a=x, b=y)``. |
+| `ExpressionError` | `ExpressionError(/, *args, **kwargs)` | The text is not a valid expression of this language. |
+| `FAMILIES` | `FAMILIES` |  |
+| `fft` | `fft(x: Any, n: Optional[int] = None, axis: int = -1, norm: Optional[str] = None, *, backend: Optional[str] = N...)` | ``numpy.fft.fft`` on the backend of ``x``. Automatic selection uses ``scipy.fft`` (multithreaded across independent transforms) for large NumPy inputs. |
+| `FFTS` | `FFTS` |  |
+| `get_backend` | `get_backend(name: str) -> Backend` | The registered backend called ``name`` (``ValueError`` listing the names if there is none). |
+| `grad` | `grad(fun: Callable, argnums: ArgNums = 0, *, has_aux: bool = False, backend: Optional[str] = None) -> Callable` | Gradient of a scalar function with respect to the arguments ``argnums``. |
+| `host_memory` | `host_memory(use_psutil: bool = True) -> dict` | ``{"total", "available", "source"}`` in bytes for this machine's RAM. |
+| `ifft` | `ifft(x: Any, n: Optional[int] = None, axis: int = -1, norm: Optional[str] = None, *, backend: Optional[str] = N...)` | ``numpy.fft.ifft`` on the backend of ``x``. Automatic selection uses ``scipy.fft`` (multithreaded across independent transforms) for large NumPy inputs. |
+| `info` | `info() -> list` | One dict per registered backend: name, family, kind, availability (and why not), version, operations, whether it compiles on first use, and the install command. |
+| `irfft` | `irfft(x: Any, n: Optional[int] = None, axis: int = -1, norm: Optional[str] = None, *, backend: Optional[str] = N...)` | ``numpy.fft.irfft`` on the backend of ``x``. Automatic selection uses ``scipy.fft`` (multithreaded across independent transforms) for large NumPy inputs. |
+| `jit` | `jit(fun: Optional[Callable] = None, *, backend: Optional[str] = None, **options: Any) -> Any` | Compile ``fun``: ``jax.jit``, ``numba.njit`` or ``axyvora.jit``. |
+| `last_dispatch` | `last_dispatch() -> Optional[Dispatch]` | The :class:`Dispatch` record of the last operation run in this thread. |
+| `matmul` | `matmul(a: Any, b: Any, *, backend: Optional[str] = None) -> Any` | Matrix product with NumPy's ``matmul`` rules, on the backend of ``a`` and ``b``. |
+| `max` | `max(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Maximum over ``axis`` (``None``: all elements) (a NaN anywhere in a slice makes it NaN), like ``numpy.max``. |
+| `mean` | `mean(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Mean over ``axis`` (``None``: all elements) (a NaN anywhere in a slice makes it NaN), like ``numpy.mean``. |
+| `memory_info` | `memory_info() -> dict` | Host RAM and, when CuPy sees CUDA devices, free/total memory of each GPU. |
+| `min` | `min(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Minimum over ``axis`` (``None``: all elements) (a NaN anywhere in a slice makes it NaN), like ``numpy.min``. |
+| `move_max` | `move_max(x: Any, window: int, *, axis: int = -1, min_count: Optional[int] = None, ddof: int = 0, backend: Optional[...)` | Trailing moving-window maximum along ``axis``, with Bottleneck's semantics. |
+| `move_mean` | `move_mean(x: Any, window: int, *, axis: int = -1, min_count: Optional[int] = None, ddof: int = 0, backend: Optional[...)` | Trailing moving-window mean along ``axis``, with Bottleneck's semantics. |
+| `move_min` | `move_min(x: Any, window: int, *, axis: int = -1, min_count: Optional[int] = None, ddof: int = 0, backend: Optional[...)` | Trailing moving-window minimum along ``axis``, with Bottleneck's semantics. |
+| `move_std` | `move_std(x: Any, window: int, *, axis: int = -1, min_count: Optional[int] = None, ddof: int = 0, backend: Optional[...)` | Trailing moving-window standard deviation along ``axis``, with Bottleneck's semantics. |
+| `move_sum` | `move_sum(x: Any, window: int, *, axis: int = -1, min_count: Optional[int] = None, ddof: int = 0, backend: Optional[...)` | Trailing moving-window sum along ``axis``, with Bottleneck's semantics. |
+| `move_var` | `move_var(x: Any, window: int, *, axis: int = -1, min_count: Optional[int] = None, ddof: int = 0, backend: Optional[...)` | Trailing moving-window variance along ``axis``, with Bottleneck's semantics. |
+| `MOVING` | `MOVING` |  |
+| `nanmax` | `nanmax(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Maximum over ``axis`` (``None``: all elements) ignoring NaNs (all-NaN slices give NaN; ``nansum`` gives 0), like ``numpy.nanmax``. |
+| `nanmean` | `nanmean(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Mean over ``axis`` (``None``: all elements) ignoring NaNs (all-NaN slices give NaN; ``nansum`` gives 0), like ``numpy.nanmean``. |
+| `nanmin` | `nanmin(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Minimum over ``axis`` (``None``: all elements) ignoring NaNs (all-NaN slices give NaN; ``nansum`` gives 0), like ``numpy.nanmin``. |
+| `nanstd` | `nanstd(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Standard deviation over ``axis`` (``None``: all elements) ignoring NaNs (all-NaN slices give NaN; ``nansum`` gives 0), like ``numpy.nanstd``. ``ddof`` is the delta degrees of freedom, as in NumPy. |
+| `nansum` | `nansum(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Sum over ``axis`` (``None``: all elements) ignoring NaNs (all-NaN slices give NaN; ``nansum`` gives 0), like ``numpy.nansum``. |
+| `nanvar` | `nanvar(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Variance over ``axis`` (``None``: all elements) ignoring NaNs (all-NaN slices give NaN; ``nansum`` gives 0), like ``numpy.nanvar``. ``ddof`` is the delta degrees of freedom, as in NumPy. |
+| `normal` | `normal(shape: Any, *, loc: float = 0.0, scale: float = 1.0, seed: Any = None, dtype: Any = None, backend: Optiona...)` | Normally distributed numbers in an array of the selected backend (NumPy unless one is selected). |
+| `NumericFallbackWarning` | `NumericFallbackWarning(/, *args, **kwargs)` | A selected backend could not run an operation and the family's reference backend ran instead. |
+| `OPS` | `OPS` |  |
+| `parse_bytes` | `parse_bytes(value: Any) -> Optional[int]` | ``512 * 2**20``, ``"512MB"``, ``"1.5 GiB"`` -> bytes (``None`` passes through). |
+| `REDUCTIONS` | `REDUCTIONS` |  |
+| `register` | `register(backend: Backend) -> Backend` | Add ``backend`` to the registry (replacing one of the same name) and return it. |
+| `report` | `report() -> str` | A readable summary: backends (installed or not, versions), devices and memory. |
+| `rfft` | `rfft(x: Any, n: Optional[int] = None, axis: int = -1, norm: Optional[str] = None, *, backend: Optional[str] = N...)` | ``numpy.fft.rfft`` on the backend of ``x``. Automatic selection uses ``scipy.fft`` (multithreaded across independent transforms) for large NumPy inputs. |
+| `set_backend` | `set_backend(name: str = auto, *, strict: bool = False) -> None` | Select the backend for this process (``"auto"`` restores automatic selection). |
+| `std` | `std(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Standard deviation over ``axis`` (``None``: all elements) (a NaN anywhere in a slice makes it NaN), like ``numpy.std``. ``ddof`` is the delta degrees of freedom, as in NumPy. |
+| `sum` | `sum(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Sum over ``axis`` (``None``: all elements) (a NaN anywhere in a slice makes it NaN), like ``numpy.sum``. |
+| `to_backend` | `to_backend(x: Any, backend: str, *, device: Any = None, dtype: Any = None, copy: Optional[bool] = None, chunks: Any =...)` | Convert ``x`` to the array type of ``backend`` (``"numpy"``, ``"cupy"``, ``"jax"``, ``"dask"``, ``"axyvora"``, or an accelerator name, which means its family). |
+| `to_numpy` | `to_numpy(x: Any, *, dtype: Any = None, copy: Optional[bool] = None) -> np.ndarray` | ``to_backend(x, "numpy")``: bring any supported array to host memory as a NumPy array. |
+| `uniform` | `uniform(shape: Any, *, low: float = 0.0, high: float = 1.0, seed: Any = None, dtype: Any = None, backend: Optional...)` | Uniform numbers in ``[low, high)``, in an array of the selected backend; see :func:`normal`. |
+| `unregister` | `unregister(name: str) -> Backend` | Remove a backend added with :func:`register` (built-in backends cannot be removed). |
+| `UnsupportedOperation` | `UnsupportedOperation(/, *args, **kwargs)` | The backend does not implement the operation for these arguments (raised in strict mode). |
+| `use_backend` | `use_backend(name: str, *, strict: bool = False) -> Iterator[Backend]` | ``with use_backend("numba"):`` selects a backend for the block (this thread or task only). |
+| `value_and_grad` | `value_and_grad(fun: Callable, argnums: ArgNums = 0, *, has_aux: bool = False, backend: Optional[str] = None) -> Callable` | Like :func:`grad`, returning ``(value, gradient)``; with ``has_aux``, ``((value, aux), gradient)``. |
+| `var` | `var(x: Any, axis: Any = None, *, ddof: int = 0, backend: Optional[str] = None) -> Any` | Variance over ``axis`` (``None``: all elements) (a NaN anywhere in a slice makes it NaN), like ``numpy.var``. ``ddof`` is the delta degrees of freedom, as in NumPy. |
+| `vmap` | `vmap(fun: Callable, in_axes: Any = 0, out_axes: int = 0, *, backend: Optional[str] = None) -> Callable` | Vectorize ``fun`` over an axis of its arguments. |

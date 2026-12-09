@@ -181,6 +181,10 @@ FACETS: tuple = (
                     "/ torch-onnxrt backends and PyTorch twins"), ("torch_tensorrt", "the tensorrt backend"),
                     ("tensorflow", "the tf-eager / tf-xla backends"), ("matplotlib", "latency plots")),
           guide="accel.md"),
+    Facet("numeric", "systems",
+          "numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr, Bottleneck, CuPy, JAX and "
+          "Dask, with device detection, explicit conversion and automatic selection",
+          guide="numeric.md"),
     # -- tools/new_facet.py inserts new facets above this line ---------------------------------- #
 )
 

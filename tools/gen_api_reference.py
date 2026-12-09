@@ -87,6 +87,10 @@ MODULES = [
     ("axyvora.accel",
      "Compiler-accelerated execution: optimize() over every backend, graph-break reports, memory limits, benchmarks",
      None),
+    ("axyvora.numeric",
+     "Numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr, Bottleneck, CuPy, JAX and "
+     "Dask, with device detection, explicit conversion and automatic selection",
+     None),
 ]
 
 

@@ -1,15 +1,18 @@
 name: Release
 
-# The only way packages reach PyPI (RELEASING.md walks through it):
+# How releases are made (RELEASING.md walks through it):
 #
 #   git tag vX.Y.Z && git push origin vX.Y.Z
-#       full CI -> build -> verify the exact files on 3 OSes -> PyPI -> GitHub release
+#       full CI -> build + SHA256SUMS -> verify the wheel and the sdist on 3 OSes
+#       -> build and test the Homebrew formula on macOS -> GitHub release (draft, upload,
+#       download back and compare checksums, then publish) -> update the Homebrew tap (optional)
 #
-#   Actions -> Release -> Run workflow (any branch): a dry run
-#       full CI -> build X.Y.Z.devN -> verify -> TestPyPI -> install it back from TestPyPI
+#   Actions -> Release -> Run workflow (any branch): a dry run of everything but the release
 #
-# Publishing uses PyPI trusted publishing (OpenID Connect): no API token is stored anywhere.
-# axyvora-runtime is published as well when the repository variable PUBLISH_RUNTIME is "true".
+# PyPI is opt-in: nothing goes to PyPI or TestPyPI unless the repository variable PUBLISH_TO_PYPI is
+# "true" (trusted publishing, no API token). The GitHub release never depends on PyPI.
+# The tap is updated only when the secret HOMEBREW_TAP_TOKEN exists (see packaging/homebrew-tap).
+# axyvora-runtime is published to PyPI as well when PUBLISH_RUNTIME is "true".
 on:
   push:
     tags: ["v*"]
@@ -70,6 +73,12 @@ jobs:
           python tools/build_runtime.py --sdist --outdir dist
       - run: twine check --strict dist/*
       - run: python tools/check_dist.py dist
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum axyvora_ml-* axyvora_runtime-* > SHA256SUMS
+          cat SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - name: Release notes from CHANGELOG.md
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
@@ -86,6 +95,11 @@ jobs:
         with:
           name: dist-axyvora-ml
           path: dist/axyvora_ml-*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: checksums
+          path: dist/SHA256SUMS
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
@@ -115,13 +129,83 @@ jobs:
         with:
           name: dist-axyvora-ml
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: checksums
+          path: dist
+      - name: Checksums match
+        shell: bash
+        run: |
+          cd dist
+          python - <<'PY'
+          import hashlib, os
+          checked = 0
+          for line in open("SHA256SUMS"):
+              digest, name = line.split()
+              name = name.lstrip("*")
+              if not os.path.exists(name):  # axyvora-runtime is not downloaded here
+                  continue
+              got = hashlib.sha256(open(name, "rb").read()).hexdigest()
+              assert got == digest, f"{name}: {got} != {digest}"
+              print("ok", name)
+              checked += 1
+          assert checked == 2, f"expected the axyvora-ml wheel and sdist, checked {checked}"
+          PY
       - uses: ./.github/actions/smoke-test
         with:
           dist: dist
+      - name: The sdist installs and runs too
+        shell: bash
+        run: |
+          python -m venv sdist-env
+          if [ -x sdist-env/Scripts/python.exe ]; then py=sdist-env/Scripts/python.exe; else py=sdist-env/bin/python; fi
+          "$py" -m pip install dist/axyvora_ml-*.tar.gz
+          "$py" -m axyvora --version
+          "$py" -c "import axyvora as ax; assert ax.grad(lambda x: x ** 3)(2.0).item() == 12.0"
+
+  homebrew:
+    name: Homebrew formula (macOS)
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-axyvora-ml
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: checksums
+          path: dist
+      - name: Build, install and test the formula from a local tap
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          sdist="$PWD/dist/axyvora_ml-${VERSION}.tar.gz"
+          brew tap-new --no-git axyvora-ci/test
+          tap="$(brew --repository axyvora-ci/test)"
+          # the formula that will be published, then a copy that points at the local file
+          python3 tools/homebrew_formula.py --version "${VERSION}" --sdist "$sdist" \
+            --checksums dist/SHA256SUMS -o axyvora-ml.rb
+          sed -E "s|^  url \".*\"|  url \"file://${sdist}\"|" axyvora-ml.rb > "$tap/Formula/axyvora-ml.rb"
+          brew style "$tap/Formula/axyvora-ml.rb"
+          brew install --build-from-source axyvora-ci/test/axyvora-ml
+          brew test axyvora-ci/test/axyvora-ml
+          brew audit --formula --strict axyvora-ci/test/axyvora-ml || echo "::warning::brew audit reported problems"
+          axyvora --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: homebrew-formula
+          path: axyvora-ml.rb
 
   publish-testpypi:
     name: publish to TestPyPI (dry run)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && vars.PUBLISH_TO_PYPI == 'true'
     needs: [build, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -155,7 +239,7 @@ jobs:
 
   check-testpypi:
     name: install back from TestPyPI
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && vars.PUBLISH_TO_PYPI == 'true'
     needs: [build, publish-testpypi]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -182,8 +266,8 @@ jobs:
 
   publish-pypi:
     name: publish to PyPI
-    if: github.ref_type == 'tag'
-    needs: [build, verify]
+    if: github.ref_type == 'tag' && vars.PUBLISH_TO_PYPI == 'true'
+    needs: [build, verify, homebrew]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -213,11 +297,13 @@ jobs:
   github-release:
     name: GitHub release
     if: github.ref_type == 'tag'
-    needs: [build, publish-pypi]
+    needs: [build, verify, homebrew]   # not PyPI: the release stands on its own
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write  # create the release
+    outputs:
+      url: ${{ steps.publish.outputs.url }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -226,15 +312,81 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@v8
         with:
+          name: checksums
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
           name: release-notes
-      - name: Create the release with the distributions attached
+      - uses: actions/download-artifact@v8
+        with:
+          name: homebrew-formula
+          path: formula
+      - name: Draft the release, upload, download back and compare, then publish
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
           flags=()
           if [ "${PRERELEASE}" = "true" ]; then flags+=(--prerelease); fi
-          gh release create "${GITHUB_REF_NAME}" dist/* --verify-tag --title "Axyvora ML ${VERSION}" \
-            --notes-file release-notes.md "${flags[@]}"
+          gh release create "${GITHUB_REF_NAME}" dist/axyvora_* dist/SHA256SUMS formula/axyvora-ml.rb \
+            --draft --verify-tag --title "Axyvora ML ${VERSION}" --notes-file release-notes.md "${flags[@]}"
+          mkdir check
+          gh release download "${GITHUB_REF_NAME}" --dir check --pattern 'axyvora_*' --pattern SHA256SUMS
+          (cd check && sha256sum -c SHA256SUMS)
+          cmp dist/SHA256SUMS check/SHA256SUMS
+          gh release edit "${GITHUB_REF_NAME}" --draft=false
+          url="https://github.com/${GH_REPO}/releases/tag/${GITHUB_REF_NAME}"
+          echo "url=${url}" >> "$GITHUB_OUTPUT"
+          echo "Released ${url}" >> "$GITHUB_STEP_SUMMARY"
+
+  homebrew-tap:
+    name: update the Homebrew tap
+    if: github.ref_type == 'tag' && needs.build.outputs.prerelease == 'false'
+    needs: [build, github-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || format('{0}/homebrew-tap', github.repository_owner) }}
+    steps:
+      - name: No token, no update
+        if: env.TAP_TOKEN == ''
+        run: |
+          echo "::notice::HOMEBREW_TAP_TOKEN is not set: copy axyvora-ml.rb from the release to ${TAP_REPO}/Formula/ by hand."
+      - uses: actions/checkout@v7
+        if: env.TAP_TOKEN != ''
+      - name: Formula from the published release file
+        if: env.TAP_TOKEN != ''
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # hash the file users will download, and check it against the release's SHA256SUMS
+          gh release download "${GITHUB_REF_NAME}" --pattern SHA256SUMS --dir sums
+          python3 tools/homebrew_formula.py --version "${VERSION}" --download --checksums sums/SHA256SUMS \
+            -o axyvora-ml.rb
+      - uses: actions/checkout@v7
+        if: env.TAP_TOKEN != ''
+        with:
+          repository: ${{ env.TAP_REPO }}
+          token: ${{ env.TAP_TOKEN }}
+          path: tap
+      - name: Commit and push
+        if: env.TAP_TOKEN != ''
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          mkdir -p tap/Formula
+          cp axyvora-ml.rb tap/Formula/axyvora-ml.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/axyvora-ml.rb
+          if git diff --cached --quiet; then echo "formula unchanged"; exit 0; fi
+          git commit -m "axyvora-ml ${VERSION}"
+          git push

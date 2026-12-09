@@ -6,12 +6,56 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
+
+#### Numerical backends and ecosystem compatibility
+
+See [docs/numeric.md](docs/numeric.md), [docs/numeric-benchmarks.md](docs/numeric-benchmarks.md),
+[docs/compatibility.md](docs/compatibility.md) and [docs/migration.md](docs/migration.md).
+
+- **`axyvora.numeric`**: one API (`evaluate`, `nan*` reductions, `move_*` windows, FFTs, `matmul`,
+  random numbers, `grad`/`jit`/`vmap`) over NumPy, CuPy, JAX and Dask arrays and the optional CPU
+  accelerators NumExpr, Bottleneck, SciPy, Numba, Cython and Pythran.
+  - The array's library picks the backend; arrays of different libraries raise `BackendMismatch`
+    instead of being converted. `to_backend` converts explicitly, sharing memory where the
+    libraries allow it, and raises under `copy=False` where they would copy.
+  - Automatic selection uses thresholds measured on the development machine; a backend that is
+    missing or declines falls back to NumPy with a `NumericFallbackWarning` (`strict=True` raises).
+    `last_dispatch()` says what ran and why. The compiling backends run only when asked for.
+  - Memory-aware execution: `max_memory=` runs NumPy expressions blockwise; `host_memory`,
+    `memory_info`, `devices` and `best_backend` report what is available.
+- **CuPy** (`numeric.cupy_backend`): conversions, operations, random numbers, memory pools and
+  device detection. Not yet run on an NVIDIA GPU.
+- **JAX** (`numeric.jax_backend`, `numeric.optimize`): `grad`, `jit`, `vmap`, `pmap`, sharding, and
+  Adam / L-BFGS minimisation on JAX arrays.
+- **Dask and xarray** (`numeric.dask_backend`, `numeric.labeled`): lazy, chunked arrays; memory-mapped
+  files read chunk by chunk; local clusters; Dask-backed labelled Datasets.
+- **SymPy** (`numeric.symbolic`): expressions to `evaluate` text, functions for every backend,
+  symbolic gradients as a cross-check of autodiff.
+- New extras: `[cpu]`, `[compile]`, `[gpu]`, `[ml]`, `[distributed]`, `[symbolic]` and `[all]`
+  (everything except the GPU). The core still needs only NumPy.
+- `benchmarks/numeric.py` (matmul, element-wise, FFT, reductions, moving windows, large arrays,
+  random numbers, autodiff, GPU, distributed, compile overhead, threads; time, memory, CPU and GPU
+  utilisation) and `tools/compat_matrix.py` (installable versions per Python and platform from PyPI).
+
+#### Distribution from GitHub (pip and Homebrew)
+
+See [docs/installation.md](docs/installation.md) and [RELEASING.md](RELEASING.md).
+
+- Releases are GitHub releases: a `v*` tag builds the wheel and sdist, verifies both on Linux, macOS
+  and Windows, builds and tests the Homebrew formula on macOS, and publishes the release with the
+  files, `SHA256SUMS` and the formula attached after downloading them back and comparing checksums.
+- `tools/homebrew_formula.py` writes the formula from the release's checksum;
+  `packaging/homebrew-tap/` holds the content of the `homebrew-tap` repository.
+- `pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"` and
+  `brew install vishwas1234567/tap/axyvora-ml` once the release and the tap exist.
 
 #### TensorFlow-style capabilities
 
 See [docs/tensorflow-style.md](docs/tensorflow-style.md) for the TensorFlow-to-Axyvora mapping, and
-[docs/feature-tracker.md](docs/feature-tracker.md) for the status of all 84 tracked features (done,
+[docs/feature-tracker.md](docs/feature-tracker.md) for the status of all 84 tracked features in that round (done,
 partial and pending) with the measured results. `benchmarks/features.py` benchmarks every new
 feature against its baseline.
 
@@ -369,6 +413,8 @@ feature against its baseline.
 
 ### Changed
 
+- The release workflow no longer publishes to PyPI or TestPyPI unless the repository variable
+  `PUBLISH_TO_PYPI` is `"true"`, and the GitHub release no longer waits for PyPI.
 - **Faster float16 on CPUs**: NumPy has no float16 matrix product, so matrix products, linear
   layers, convolutions, einsum and attention now multiply float16 operands on the float32 BLAS and
   round the result back to float16. Measured interleaved against the old path, fp16 eager inference
