@@ -455,7 +455,7 @@ def launch(fn: Callable, nprocs: int, args: Sequence[Any] = (), timeout: float =
     after that a :class:`DistributedError` carrying the failing rank's traceback is raised.
     ``fn`` and ``args`` must be picklable (module-level function).
     """
-    from .._multiprocessing import get_context
+    from .._multiprocessing import get_context, start
 
     ctx = get_context(start_method)  # forkserver where the platform default is fork
     last_error = ""
@@ -466,7 +466,7 @@ def launch(fn: Callable, nprocs: int, args: Sequence[Any] = (), timeout: float =
             parent, child = ctx.Pipe(duplex=False)
             p = ctx.Process(target=_worker, args=(fn, r, nprocs, port, tuple(args), child, timeout),
                             name=f"axyvora-rank-{r}")
-            p.start()
+            start(p)
             child.close()
             pipes.append(parent)
             procs.append(p)

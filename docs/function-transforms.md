@@ -70,7 +70,10 @@ Use `static_argnums` to treat arguments as compile-time constants, `.get_graph(*
 captured graph and `.clear_cache()` to drop compiled versions.
 
 `jit` helps most when per-op Python overhead dominates (small tensors). For large matrix multiplies the
-NumPy kernels dominate and the gain is modest.
+NumPy kernels dominate and the gain is modest. For a 12-layer d=64 Transformer encoder (batch 16x32,
+dropout 0.1), a training step through `ax.jit(ax.func.value_and_grad(loss))` took 34 ms against 41 ms
+with eager autograd (1.21-1.22x), after a first call of 123-132 ms that traces the graph
+(`python benchmarks/features.py --only jit`; an arm64 Mac in Low Power Mode).
 
 ## Pytrees
 

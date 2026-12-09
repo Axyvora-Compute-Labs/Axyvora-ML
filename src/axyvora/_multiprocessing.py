@@ -27,3 +27,20 @@ def get_context(method: Optional[str] = None) -> Any:
     if methods[0] == "fork" and "forkserver" in methods:
         return mp.get_context("forkserver")
     return mp.get_context(methods[0])
+
+
+def start(process: Any) -> None:
+    """``process.start()``, leaving this process's start method unset if it was unset before.
+
+    Starting a ``spawn`` or ``forkserver`` child calls ``multiprocessing.spawn.get_preparation_data``.
+    On Python 3.12 and earlier, and on early 3.13 releases (3.13.5 does, 3.13.18 does not), that reads
+    ``get_start_method()`` and so fixes the platform default for the whole process: ``fork`` on Linux.
+    :func:`get_context` would then take ``fork`` for the process's choice, and every pool after the
+    first would fork. A method that was already set is left alone.
+    """
+    unset = mp.get_start_method(allow_none=True) is None
+    try:
+        process.start()
+    finally:
+        if unset and mp.get_start_method(allow_none=True) is not None:
+            mp.set_start_method(None, force=True)
