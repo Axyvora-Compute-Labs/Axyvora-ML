@@ -47,6 +47,7 @@ pip install "axyvora-ml[cpu] @ https://github.com/vishwas1234567/Axyvora-ML/rele
 
 # macOS and Linux with Homebrew: the CLI in its own virtualenv
 brew tap vishwas1234567/tap
+brew trust --formula vishwas1234567/tap/axyvora-ml   # current Homebrew loads formulae from other taps only once trusted
 brew install axyvora-ml
 ```
 

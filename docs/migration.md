@@ -12,7 +12,7 @@ Releases come from GitHub, not PyPI ([installation.md](installation.md)):
 | `pip install axyvora-ml` | `pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"` |
 | `pip install "axyvora-ml[fast]"` | `pip install "axyvora-ml[fast] @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"` |
 | `axyvora-ml>=0.1` in `requirements.txt` | `axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0` |
-| | `brew tap vishwas1234567/tap && brew install axyvora-ml` for the CLI |
+| | `brew tap vishwas1234567/tap`, `brew trust --formula vishwas1234567/tap/axyvora-ml`, `brew install axyvora-ml` for the CLI |
 
 The existing extras (`[fast]`, `[onnx]`, `[grpc]`, `[cuda]`, `[dev]`, `[docs]`) are unchanged. The new
 ones (`[cpu]`, `[compile]`, `[gpu]`, `[ml]`, `[distributed]`, `[symbolic]`, `[all]`) only add

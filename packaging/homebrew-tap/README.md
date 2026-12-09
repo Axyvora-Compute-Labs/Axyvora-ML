@@ -6,9 +6,14 @@ name starts with `homebrew-`, so `brew tap OWNER/tap` clones `github.com/OWNER/h
 
 ```bash
 brew tap OWNER/tap
+brew trust --formula OWNER/tap/axyvora-ml
 brew install axyvora-ml
 axyvora --version
 ```
+
+Current Homebrew (7.0.20 was checked) refuses to load formulae from a tap until you trust them;
+`brew trust --formula` trusts this one formula. If your Homebrew has no `brew trust` command, skip
+that line.
 
 `OWNER` is the account that owns the Axyvora ML repository.
 
