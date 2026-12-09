@@ -52,9 +52,15 @@ pip install "./axyvora_ml-$v-py3-none-any.whl"
 
 ```bash
 brew tap vishwas1234567/tap
+brew trust --formula vishwas1234567/tap/axyvora-ml
 brew install axyvora-ml
 axyvora --version
 ```
+
+Current Homebrew (7.0.20 was checked) refuses to load a formula from a tap outside Homebrew's own
+until you trust it ("Refusing to load formula ... from untrusted tap"). `brew trust --formula` trusts
+this one formula; `brew trust vishwas1234567/tap` would trust everything the tap ever adds. If your
+Homebrew has no `brew trust` command, skip that line.
 
 Homebrew installs the release's source archive into a virtualenv of its own and links the `axyvora`
 command. Homebrew does not install Python dependencies by reading the package's metadata, so the

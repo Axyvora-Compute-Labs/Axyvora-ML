@@ -27,10 +27,10 @@ flowchart LR
 
 | Item | State | What to do |
 |---|---|---|
-| Version | `0.2.0` in `src/axyvora/_version.py` (bumped, not yet committed), no git tags | commit, merge, tag `v0.2.0` (below) |
+| Version | `v0.2.0` tagged and released on 2026-12-09 | the next release: [Every later release](#every-later-release) |
 | GitHub repository | public (`vishwas1234567/Axyvora-ML`) | nothing |
 | Local build | wheel and sdist build; `twine check --strict` and `tools/check_dist.py` pass; both install into clean environments | repeat the local dry run before tagging |
-| Homebrew tap repository | does not exist yet | create it (step 4) |
+| Homebrew tap repository | `vishwas1234567/homebrew-tap`, public, holds the 0.2.0 formula | nothing |
 | `HOMEBREW_TAP_TOKEN` secret | not set | optional: lets the workflow update the tap (step 5) |
 | `PUBLISH_TO_PYPI` variable | not set: nothing goes to PyPI | leave it, or follow the appendix |
 
@@ -126,7 +126,8 @@ the tap.
 ```bash
 python -m venv /tmp/ax && /tmp/ax/bin/pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"
 /tmp/ax/bin/axyvora --version                                   # 0.2.0
-brew tap vishwas1234567/tap && brew install axyvora-ml && brew test axyvora-ml
+brew tap vishwas1234567/tap && brew trust --formula vishwas1234567/tap/axyvora-ml
+brew install axyvora-ml && brew test axyvora-ml
 ```
 
 ## Every later release
