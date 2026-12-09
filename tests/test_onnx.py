@@ -117,7 +117,13 @@ class TestProto:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.float16, np.int8, np.uint8, np.int16,
                                        np.int32, np.int64, np.bool_, np.uint16])
     def test_tensor_roundtrip(self, dtype):
-        arr = (RNG.standard_normal((2, 3)) * 10).astype(dtype)
+        x = RNG.standard_normal((2, 3)) * 10
+        if np.issubdtype(dtype, np.unsignedinteger):
+            # A negative float has no defined unsigned value (x86 wraps it, arm64 Linux warns), so
+            # take magnitudes, and cover the top bit with the type's largest value.
+            x = np.abs(x)
+            x[0, 0] = np.iinfo(dtype).max
+        arr = x.astype(dtype)
         t = _proto.decode("TensorProto", _proto.encode("TensorProto", _proto.tensor_proto("a", arr)))
         back = _proto.tensor_to_numpy(t)
         assert back.dtype == arr.dtype and back.shape == arr.shape
