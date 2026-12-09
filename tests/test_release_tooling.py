@@ -42,8 +42,13 @@ def test_the_repository_itself_is_consistent():
 
 def test_bump_cuts_the_changelog_and_updates_every_file(repo):
     old = release.current_version(repo)
-    unreleased = _read(repo, "CHANGELOG.md").split("## [Unreleased]", 1)[1].split("\n## [", 1)[0].strip()
-    assert unreleased, "the fixture expects unreleased changes"
+    log = _read(repo, "CHANGELOG.md")
+    unreleased = log.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0].strip()
+    if not unreleased:  # right after a release the real changelog has nothing pending: add an entry
+        unreleased = "### Added\n\n- An entry written by the test."
+        log = log.replace("## [Unreleased]\n", f"## [Unreleased]\n\n{unreleased}\n", 1)
+        with open(os.path.join(repo, "CHANGELOG.md"), "w", encoding="utf-8") as f:
+            f.write(log)
     changed = release.bump("9.1.0", repo, date="2031-05-06")
     assert set(changed) == {"CHANGELOG.md", "src/axyvora/_version.py", "CITATION.cff", "SECURITY.md"}
     assert release.current_version(repo) == "9.1.0"
