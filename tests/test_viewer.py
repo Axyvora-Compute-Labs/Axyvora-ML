@@ -364,8 +364,10 @@ class TestServerAndCli:
 # the page itself, in a real browser (when one is installed)
 # --------------------------------------------------------------------------- #
 def _chrome():
+    windows = [os.path.join(os.environ[v], "Google", "Chrome", "Application", "chrome.exe")
+               for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(v)]
     for c in (os.environ.get("AXYVORA_TEST_BROWSER"), "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-              shutil.which("google-chrome"), shutil.which("chromium"), shutil.which("chromium-browser")):
+              shutil.which("google-chrome"), shutil.which("chromium"), shutil.which("chromium-browser"), *windows):
         if c and os.path.exists(c):
             return c
     return None
@@ -379,7 +381,7 @@ def test_page_self_test_in_headless_browser(files, tmp_path, which):
     save_html(load_graph(files[which], profile=2 if which == "axm" else False), str(page))
     proc = subprocess.run([_chrome(), "--headless=new", "--disable-gpu", "--no-first-run",
                            f"--user-data-dir={tmp_path / 'profile'}", "--virtual-time-budget=8000", "--dump-dom",
-                           page.as_uri() + "#selftest"], capture_output=True, text=True, timeout=120)
+                           page.as_uri() + "#selftest"], capture_output=True, encoding="utf-8", timeout=120)
     assert 'id="selftest"' in proc.stdout, proc.stderr[-2000:]
     res = json.loads(proc.stdout.split('id="selftest" hidden="">', 1)[1].split("</pre>", 1)[0]
                      .replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
