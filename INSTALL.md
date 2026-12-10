@@ -30,7 +30,8 @@ below in this window. In a new window, run the second line again first.
 
 ## 2. Install
 
-The full library, to train, evaluate, export and serve models:
+The full library, to train, evaluate, export and serve models, with everything it can use on a CPU
+(see [What gets installed](#what-gets-installed)):
 
 ```bash
 python -m pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
@@ -47,35 +48,31 @@ you installed both, remove both and install the one you want:
 `python -m pip uninstall -y axyvora-runtime axyvora-ml`. Uninstalling only one of them deletes files
 the other needs.
 
-### With more dependencies (optional)
+### What gets installed
 
-pip installs Axyvora ML's optional dependencies in the same step when you name them in brackets.
-Everything that runs on a CPU, in one command:
+pip installs the full library with everything it can use on a CPU: SciPy, ONNX and ONNX Runtime,
+gRPC, the `axyvora.numeric` backends (NumExpr, Bottleneck, Numba, Cython, Pythran), JAX, Dask,
+xarray, pandas and SymPy. That is 0.8 to 0.9 GB in the environment. The exceptions:
+
+- **Python 3.15**: no ONNX Runtime, which has no release for 3.15 yet. Exporting ONNX files does not
+  need it.
+- **Windows**: Cython and Pythran come only with the `[compile]` extra (Pythran needs clang-cl there).
+- **NVIDIA GPUs** (Linux or Windows): CuPy is never installed by default. Add it with the `[gpu]` extra:
+
+  ```bash
+  python -m pip install "axyvora-ml[gpu] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+  ```
+
+For a small install, use `--no-deps`. Axyvora's own code needs only NumPy, and a feature that uses
+another package names the one to install:
 
 ```bash
-python -m pip install "axyvora-ml[all,onnx,grpc] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+python -m pip install --no-deps "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl" numpy
 ```
 
-That adds SciPy, ONNX and ONNX Runtime, gRPC, the `axyvora.numeric` backends (NumExpr, Bottleneck,
-Numba, Cython, Pythran), JAX, Dask, xarray, pandas and SymPy: 0.8 to 0.9 GB in the environment. On
-Python 3.15 it leaves out ONNX Runtime, which has no release for 3.15 yet. For less, pick extras
-from [Optional extras](#optional-extras), for example `[fast,onnx]`.
-
-Or install what your kind of work needs. Axyvora groups its features into suites (`research`,
-`production`, `enterprise`, `hft`, `edge`, `genai`), and each suite recommends extras. Once
-Axyvora ML is installed, this writes a suite's requirements to a file, installs them, and checks the
-result:
-
-```bash
-axyvora suite list
-axyvora suite env production --format requirements -o axyvora-production.txt
-python -m pip install -r axyvora-production.txt
-axyvora suite doctor production
-```
-
-`doctor` marks each package `[ok]`, or `[--]` with what to do. In a notebook, run them with `%pip`
-in place of `python -m pip` and `!{sys.executable} -m axyvora` in place of `axyvora` (after
-`import sys`), so they use the kernel's Python, then restart the kernel.
+To see what one kind of work uses, `axyvora suite list` names the suites (`research`, `production`,
+`enterprise`, `hft`, `edge`, `genai`), and `axyvora suite doctor production` marks each of a suite's
+packages `[ok]`, or `[--]` with what to do.
 
 ## 3. Check
 
@@ -196,7 +193,7 @@ Use this route for a machine without internet access, or to check the file befor
 
 1. From the [v0.3.0 release page](https://github.com/vishwas1234567/Axyvora-ML/releases/tag/v0.3.0),
    download `axyvora_ml-0.3.0-py3-none-any.whl` and `SHA256SUMS` into one folder, and open a terminal
-   there. pip still downloads NumPy from PyPI, unless NumPy is already installed.
+   there. pip still downloads the dependencies from PyPI (see step 5 for a machine without internet).
 2. If the browser saved the file as `axyvora_ml-0.3.0-py3-none-any (1).whl`, rename it to remove the
    ` (1)`, because pip rejects that name.
 3. Check the file:
@@ -208,19 +205,18 @@ Use this route for a machine without internet access, or to check the file befor
      with the file's line in `SHA256SUMS` (letter case doesn't matter).
 4. Install it: `python -m pip install ./axyvora_ml-0.3.0-py3-none-any.whl`.
    On Windows, use `.\` in place of `./`.
+5. Without internet access: on a connected machine with the same operating system and Python
+   version, `python -m pip download -d wheels ./axyvora_ml-0.3.0-py3-none-any.whl` saves the wheel and
+   every dependency into `wheels/`. Copy that folder over, then install from it alone:
+   `python -m pip install --no-index --find-links wheels wheels/axyvora_ml-0.3.0-py3-none-any.whl`.
 
 ## Optional extras
 
-Extras add optional dependencies, for example SciPy:
-
-```bash
-python -m pip install "axyvora-ml[fast] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
-```
-
-Once Axyvora ML is installed, `python -m pip install "axyvora-ml[fast]"` adds an extra to it, because
-pip takes the extra's packages from PyPI and finds Axyvora ML already installed.
-On Python 3.15, `[onnx]` installs `onnx` without `onnxruntime`, which has no release for 3.15 yet:
-exporting ONNX files needs neither, and running them needs `onnxruntime` once it supports 3.15.
+From 0.3.0, the default install already includes every extra except `[gpu]` (CuPy, for NVIDIA GPUs),
+`[cuda]` (the same), `[dev]` and `[docs]`; on Windows, `[compile]` too. Older commands that name an
+extra, such as `"axyvora-ml[fast] @ ..."`, still work. Once Axyvora ML is installed,
+`python -m pip install "axyvora-ml[gpu]"` adds an extra to it, because pip takes the extra's packages
+from PyPI and finds Axyvora ML already installed.
 [docs/installation.md](docs/installation.md#optional-extras) lists every extra. It also covers
 installing with Homebrew and from a git tag.
 
@@ -249,6 +245,8 @@ installing with Homebrew and from a git tag.
 | `looks like a filename, but the file does not exist` | the terminal is in another folder, or the name differs | `ls *.whl` (Windows: `dir *.whl`), then use that exact name |
 | `command not found: axyvora_ml-0.3.0-py3-none-any.whl` | the file name was typed on its own | put `python -m pip install ./` in front of it |
 | `Directory cannot be installed in editable mode` (`editable mode currently requires a setuptools-based build`) | pip is older than 21.3 | `python -m pip install --upgrade pip`, then run the command again |
+| `No space left on device` while installing | the full install takes 0.8 to 0.9 GB | free some space, or use the small install (`--no-deps`, step 2) |
+| `Failed building wheel for ...` (for example `grpcio` or `numba`) | a dependency has no ready-made wheel for this platform and Python, so pip tries to compile it | use the small install (`--no-deps`, step 2), or a Python version the package supports |
 | `requires a different Python` | Python is older than 3.9 | install a newer Python, then repeat from step 1 |
 | `No module named 'axyvora'` | the environment is not active, or the notebook uses another kernel | activate it (step 1), or pick the kernel from step 4 |
 | `zsh: no matches found` | zsh treats `[...]` as a file pattern | put the argument in double quotes |

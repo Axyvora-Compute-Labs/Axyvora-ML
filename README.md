@@ -36,20 +36,27 @@ dense layers within about 2x of PyTorch's CPU speed and convolutions 3 to 4x slo
 
 ## Install
 
-Axyvora ML is installed from GitHub; it is not on PyPI. NumPy is the only required dependency.
+Axyvora ML is installed from GitHub; it is not on PyPI. `pip install` also installs everything it can
+use on a CPU: SciPy, ONNX and ONNX Runtime, gRPC, the `axyvora.numeric` backends, JAX, Dask, xarray,
+pandas and SymPy (0.8 to 0.9 GB). The code itself needs only NumPy, so `pip install --no-deps` with
+NumPy, or the inference-only `axyvora-runtime`, gives a small install.
 
 ```bash
 # the latest release (pin a version with @vX.Y.Z; see the releases page)
 pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.3.0"
 
-# with extras, from the release's wheel (no git needed)
-pip install "axyvora-ml[cpu] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+# from the release's wheel (no git needed); [gpu] adds CuPy on Linux or Windows with an NVIDIA GPU
+pip install "axyvora-ml[gpu] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
 
 # macOS and Linux with Homebrew: the CLI in its own virtualenv
 brew tap vishwas1234567/tap
 brew trust --formula vishwas1234567/tap/axyvora-ml   # current Homebrew loads formulae from other taps only once trusted
 brew install axyvora-ml
 ```
+
+Every extra but `[cuda]`, `[gpu]`, `[dev]` and `[docs]` is part of the default install from 0.3.0 (on
+Windows, Cython and Pythran come only with `[compile]`). The names still work, so older commands do
+too:
 
 | Extra | Adds | For |
 |---|---|---|

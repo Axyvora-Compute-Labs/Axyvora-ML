@@ -5,15 +5,16 @@ TensorRT, OpenVINO, CoreML converters, browsers (onnxruntime-web) and on edge de
 by other frameworks can be run, served and fine-tuned with Axyvora.
 
 Both directions work with **NumPy only**: Axyvora contains its own protobuf encoder/decoder, so neither the
-`onnx` nor the `onnxruntime` package is required. Install them only if you want to run the exported files with
-ONNX Runtime or validate them with the official checker:
+`onnx` nor the `onnxruntime` package is required. From 0.3.0, `pip install axyvora-ml` installs both
+anyway, to run the exported files with ONNX Runtime and validate them with the official checker. To add
+them to an install made with `--no-deps`, or to 0.2.0:
 
 ```bash
-pip install "axyvora-ml[onnx]"     # onnx + onnxruntime (optional), added to an installed Axyvora ML
+pip install "axyvora-ml[onnx]"     # onnx + onnxruntime, added to an installed Axyvora ML
 ```
 
-On Python 3.15 the extra installs `onnx` alone: `onnxruntime` has no release for 3.15 yet, so the
-checks that run exported files in ONNX Runtime are skipped there. Exporting and importing work.
+On Python 3.15 only `onnx` is installed: `onnxruntime` has no release for 3.15 yet, so the checks
+that run exported files in ONNX Runtime are skipped there. Exporting and importing work.
 
 ```mermaid
 flowchart LR

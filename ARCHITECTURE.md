@@ -204,8 +204,10 @@ both cases.
 
 ## Design rules
 
-1. **NumPy is the only required dependency.** Optional extras (`scipy`, `cupy`, `onnx`,
-   `onnxruntime`, `grpcio`) are imported lazily and never needed for correctness.
+1. **NumPy is the only package the code needs.** Since 0.3.0 `pip install axyvora-ml` also installs
+   what the CPU extras add (`scipy`, `onnx`, `onnxruntime`, `grpcio`, Numba, JAX, Dask, ...), but each
+   is imported when first used and never needed for correctness, so an install with NumPy alone
+   (Homebrew's, `pip install --no-deps`, the `axyvora-runtime` wheel) still runs. `cupy` stays an extra.
 2. **One primitive = one `Function`.** Everything else composes primitives.
 3. **Fail loudly.** Tracing, export and ONNX conversion raise explanatory errors
    (`ConcretizationError`, `ExportError`, `OnnxExportError`, `OnnxImportError`) instead of producing a

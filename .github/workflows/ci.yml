@@ -64,9 +64,16 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: python -m pip install --upgrade pip
-      - run: pip install -e ".[dev]"
-      - if: matrix.numpy != 'latest'
-        run: pip install "numpy==${{ matrix.numpy }}"
+      # NumPy is pinned in the same command, so pip picks SciPy, pandas, Numba and the other default
+      # dependencies built for that NumPy (installing it afterwards would leave them broken)
+      - name: Install
+        shell: bash
+        run: |
+          if [ "${{ matrix.numpy }}" = "latest" ]; then
+            pip install -e ".[dev]"
+          else
+            pip install -e ".[dev]" "numpy==${{ matrix.numpy }}"
+          fi
       - name: Show the CPU, NumPy's BLAS and the C++ compiler (results depend on them)
         shell: bash
         run: |

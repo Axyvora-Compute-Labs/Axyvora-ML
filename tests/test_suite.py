@@ -46,7 +46,9 @@ def test_doctor_in_this_environment_has_no_errors():
     assert len(names) == len(set(names))  # each check once, even when suites share facets
 
 
-def test_doctor_reports_missing_packages_and_tools():
+def test_doctor_reports_missing_packages_and_tools(monkeypatch):
+    # on a Python every package has a release for (3.15 is covered by the test below)
+    monkeypatch.setattr(suite, "_python", lambda: (3, 14))
     rows = suite.doctor("production", find_module=lambda m: None)
     missing = {r.name for r in rows if r.status == "missing"}
     assert {"grpc", "onnx", "onnxruntime"} <= missing
