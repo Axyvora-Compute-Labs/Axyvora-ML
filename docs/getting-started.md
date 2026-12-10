@@ -2,11 +2,11 @@
 
 ## Install
 
-Axyvora ML is installed from its GitHub releases (it is not on PyPI); NumPy is the only dependency:
+Axyvora ML is installed from its GitHub releases (it is not on PyPI). pip also installs everything it
+can use on a CPU (SciPy, ONNX Runtime, gRPC, Numba, JAX, Dask and more; 0.8 to 0.9 GB):
 
 ```bash
 pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
-pip install "axyvora-ml[fast]"     # optional, once installed: SciPy accelerates the exact erf used by GELU
 ```
 
 [INSTALL.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/INSTALL.md) goes through it step by

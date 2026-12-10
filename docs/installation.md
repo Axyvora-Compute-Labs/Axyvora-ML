@@ -7,6 +7,11 @@ archive, `SHA256SUMS` and a Homebrew formula attached. It is not published on Py
 Requirements: Python 3.9 to 3.15 and NumPy 1.23 or newer, on Linux, macOS and Windows. pip refuses
 to install on an older Python (`requires-python >= 3.9`).
 
+From 0.3.0, `pip install` installs `axyvora-ml` with everything it can use on a CPU (the extras
+below but `[gpu]`, `[cuda]`, `[dev]` and `[docs]`): 0.8 to 0.9 GB. Axyvora's code needs only NumPy,
+so `pip install --no-deps <wheel> numpy` gives a small install, and the Homebrew formula installs
+Axyvora and NumPy alone.
+
 [INSTALL.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/INSTALL.md) is the step-by-step
 version of this page, from a new environment to Jupyter notebooks, the use cases and the examples.
 
@@ -76,6 +81,10 @@ extras, install it with pip into your environment instead.
 
 ## Optional extras
 
+Installed by default from 0.3.0: every extra in this table but `[cuda]`, `[gpu]` and `[dev]`. On
+Windows, `[compile]` also stays an extra, and on Python 3.15 `onnxruntime` is left out (no release
+yet). The names still work, so commands that use them keep working.
+
 | Extra | Adds | Notes |
 |---|---|---|
 | `[fast]` | SciPy | the exact erf in GELU, faster sparse products |
@@ -91,17 +100,9 @@ extras, install it with pip into your environment instead.
 | `[all]` | every extra of `axyvora.numeric` except `[gpu]` | |
 | `[dev]` | pytest, ruff, build, twine, ... | contributing |
 
-**CPU only** (any machine): `[cpu,ml,distributed,symbolic]`, or `[all]`, which adds the compiled
-backends. Nothing in Axyvora needs a GPU. Everything that runs on a CPU, in one command (0.8 to
-0.9 GB; on Python 3.15 without ONNX Runtime):
-
-```bash
-pip install "axyvora-ml[all,onnx,grpc] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
-```
-
-**By suite**: `axyvora suite env NAME --format requirements -o reqs.txt` writes the extras a
-[suite](suite.md) recommends, as a requirement on this version's release wheel; `pip install -r
-reqs.txt` installs them, and `axyvora suite doctor NAME` checks the result.
+**CPU only** (any machine): the default install. Nothing in Axyvora needs a GPU.
+`axyvora suite doctor NAME` checks the packages a [suite](suite.md) uses, and
+`axyvora suite env NAME` writes an environment file for it.
 
 **NVIDIA GPU** (Linux or Windows): `[gpu]` installs `cupy-cuda12x`, which needs an NVIDIA driver for
 CUDA 12 (version 525 or newer on Linux) and, unless the CUDA toolkit is installed, CuPy's own

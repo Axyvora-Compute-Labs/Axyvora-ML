@@ -6,7 +6,7 @@ versions differ.
 
 | file | contents |
 |---|---|
-| `core.txt` | the required dependency (NumPy) |
+| `core.txt` | NumPy, the one package Axyvora's code needs (for `pip install --no-deps`) |
 | `cpu.txt` | `[cpu]`: NumExpr, Bottleneck, Numba, SciPy, psutil |
 | `all.txt` | `[all]`: every `axyvora.numeric` extra except the GPU |
 | `gpu.txt` | `[gpu]`: CuPy for CUDA 12 (Linux and Windows) |
@@ -18,6 +18,10 @@ Install a pinned environment, then Axyvora without letting pip change the pins:
 pip install -r requirements/all.txt
 pip install --no-deps "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"
 ```
+
+From 0.3.0 the default install also brings the CPU extras' packages; these files pin them for an
+install made with `--no-deps`, as above. Regenerating with the commands below now pins the default
+dependencies in every file; for `core.txt`, compile `numpy>=1.23` alone instead of `pyproject.toml`.
 
 The pins are conservative: one Numba release has to cover every platform, and Numba's last
 Intel-Mac release (0.62.1) holds it, with NumPy, below the newest versions. The `numeric` CI job

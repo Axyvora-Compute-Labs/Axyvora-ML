@@ -32,6 +32,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **`pip install axyvora-ml` installs everything Axyvora can use on a CPU.** The default dependencies
+  are now NumPy plus what the `[fast]`, `[onnx]`, `[grpc]`, `[cpu]`, `[compile]`, `[ml]`,
+  `[distributed]` and `[symbolic]` extras add: SciPy, ONNX and ONNX Runtime, gRPC, NumExpr, Bottleneck,
+  psutil, Numba, Cython, Pythran, JAX, Dask, xarray, pandas and SymPy, 0.8 to 0.9 GB. Before, it
+  installed NumPy alone and each feature's package had to be added by hand. Exceptions: CuPy stays
+  the `[gpu]` extra; on Windows, Cython and Pythran stay `[compile]`; on Python 3.15 ONNX Runtime is
+  left out (no release yet). The code still needs only NumPy, so `pip install --no-deps <wheel> numpy`
+  gives the small install, and the `axyvora-runtime` wheel and the Homebrew formula keep NumPy only.
+  The extras keep their names, so commands that use them still work.
 - **Dropout is faster.** `F.dropout`, `F.dropout2d`, `nn.Dropout` and every layer built on them now draw
   one pre-scaled mask op (`RandomDropoutMask`, from 16-bit random integers) and multiply once. Before,
   they drew a 0/1 mask from float64 uniforms and multiplied twice. Forward and backward on a 16x4x32x32
