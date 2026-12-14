@@ -25,6 +25,10 @@ All notable changes to this project are documented here. The format follows
   on 3.15 with `No matching distribution found for onnxruntime`.
 - **INSTALL.md**: installing from the GitHub release, step by step, with Jupyter notebooks, the use
   cases, the examples and the errors people run into.
+- **`tools/check_wheels.py`**, run by CI on every change: resolves the default install's whole
+  dependency tree for every supported Python on Linux, macOS 14+ and Windows (x86-64 and ARM) with
+  wheels only, and fails when something would need a compiler, so a new Python or a package dropping
+  a platform is caught before users install it.
 - **Installing with more dependencies in one step.** INSTALL.md gives one command for everything that
   runs on a CPU (`"axyvora-ml[all,onnx,grpc] @ <release wheel>"`), and a per-suite route:
   `axyvora suite env NAME --format requirements -o FILE`, `pip install -r FILE`, then
@@ -36,11 +40,17 @@ All notable changes to this project are documented here. The format follows
   are now NumPy plus what the `[fast]`, `[onnx]`, `[grpc]`, `[cpu]`, `[compile]`, `[ml]`,
   `[distributed]` and `[symbolic]` extras add: SciPy, ONNX and ONNX Runtime, gRPC, NumExpr, Bottleneck,
   psutil, Numba, Cython, Pythran, JAX, Dask, xarray, pandas and SymPy, 0.8 to 0.9 GB. Before, it
-  installed NumPy alone and each feature's package had to be added by hand. Exceptions: CuPy stays
-  the `[gpu]` extra; on Windows, Cython and Pythran stay `[compile]`; on Python 3.15 ONNX Runtime is
-  left out (no release yet). The code still needs only NumPy, so `pip install --no-deps <wheel> numpy`
-  gives the small install, and the `axyvora-runtime` wheel and the Homebrew formula keep NumPy only.
-  The extras keep their names, so commands that use them still work.
+  installed NumPy alone and each feature's package had to be added by hand. The install never
+  compiles: environment markers leave a package out where it has no wheel, for example ONNX Runtime
+  and NumExpr on Python 3.15, JAX on Windows on ARM, and ONNX Runtime on Intel Macs from Python 3.14
+  (INSTALL.md lists them all). CuPy stays the `[gpu]` extra, and on Windows Cython and Pythran stay
+  `[compile]`. The code still needs only NumPy, so `pip install --no-deps <wheel> numpy` gives the
+  small install, and the `axyvora-runtime` wheel and the Homebrew formula keep NumPy only. The extras
+  keep their names, so commands that use them still work; naming one installs its packages even where
+  they must be compiled.
+- **The repository moved to `Axyvora-Compute-Labs/Axyvora-ML`.** Install commands, package metadata
+  and project templates use the new address; links to `vishwas1234567/Axyvora-ML` redirect. The
+  Homebrew tap stays `vishwas1234567/tap`.
 - **Dropout is faster.** `F.dropout`, `F.dropout2d`, `nn.Dropout` and every layer built on them now draw
   one pre-scaled mask op (`RandomDropoutMask`, from 16-bit random integers) and multiply once. Before,
   they drew a 0/1 mask from float64 uniforms and multiplied twice. Forward and backward on a 16x4x32x32
@@ -79,6 +89,10 @@ All notable changes to this project are documented here. The format follows
 - **Install commands in the documentation.** `docs/getting-started.md` and the runtime wheel's
   description said `pip install axyvora-ml` / `pip install axyvora-runtime`, which look on PyPI. They
   give the release files now. The error messages that suggest an extra quote it, as zsh needs.
+- **`axyvora.numeric.labeled` with some xarray and Dask versions.** With xarray 2025.6 (the last for
+  Python 3.10) and Dask 2026.11, `anomalies()` split its result into one chunk per date, and a later
+  `rolling()` failed with `Moving window (=12) must between 1 and 11`. `anomalies()` now keeps the
+  input's chunks, and `rolling()` makes every chunk at least as long as the window.
 - **`axyvora suite env` installs from the release.** It wrote `axyvora-ml[...]>=X`, which pip looks
   up on PyPI, where Axyvora ML is not. It now names this version's wheel on its GitHub release with
   the suite's extras. A URL given with `--package` gets the `axyvora-ml[...] @ URL` form that pip

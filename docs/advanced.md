@@ -2,7 +2,7 @@
 
 This page covers the 30 capabilities added in ROADMAP §15. For each one it gives the module, a
 minimal example, the dependencies and the known limits. Measured results are in
-[BENCHMARKS.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/BENCHMARKS.md) (Run 4), and
+[BENCHMARKS.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/BENCHMARKS.md) (Run 4), and
 examples 29–33 run every area end to end.
 
 Everything runs on NumPy. Optional packages speed some things up or unlock hardware:

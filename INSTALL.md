@@ -1,6 +1,6 @@
 # Install Axyvora ML from GitHub
 
-Axyvora ML is installed from its [GitHub releases](https://github.com/vishwas1234567/Axyvora-ML/releases), not
+Axyvora ML is installed from its [GitHub releases](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases), not
 from PyPI. The commands below install release **v0.3.0** and can be pasted as they are. For another
 release, change `0.3.0` everywhere.
 
@@ -34,13 +34,13 @@ The full library, to train, evaluate, export and serve models, with everything i
 (see [What gets installed](#what-gets-installed)):
 
 ```bash
-python -m pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+python -m pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
 ```
 
 Or only the runtime, which loads, runs and serves exported `.axm` models and depends on NumPy alone:
 
 ```bash
-python -m pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_runtime-0.3.0-py3-none-any.whl"
+python -m pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_runtime-0.3.0-py3-none-any.whl"
 ```
 
 Install **one** of the two per environment: both provide `import axyvora`, in the same folder. If
@@ -52,22 +52,37 @@ the other needs.
 
 pip installs the full library with everything it can use on a CPU: SciPy, ONNX and ONNX Runtime,
 gRPC, the `axyvora.numeric` backends (NumExpr, Bottleneck, Numba, Cython, Pythran), JAX, Dask,
-xarray, pandas and SymPy. That is 0.8 to 0.9 GB in the environment. The exceptions:
+xarray, pandas and SymPy. That is 0.8 to 0.9 GB in the environment.
 
-- **Python 3.15**: no ONNX Runtime, which has no release for 3.15 yet. Exporting ONNX files does not
-  need it.
-- **Windows**: Cython and Pythran come only with the `[compile]` extra (Pythran needs clang-cl there).
+The install never compiles anything. Where a package has no ready-made wheel, pip leaves it out, and
+whatever uses it says so when you call it. On Linux, on macOS 14 or newer and on Windows, that leaves
+out:
+
+- **Python 3.15**: ONNX Runtime and NumExpr, which have no releases for 3.15 yet. Exporting ONNX files
+  needs neither.
+- **Intel Macs**: from Python 3.14, ONNX Runtime, JAX and Numba; on Python 3.9 and 3.10, Bottleneck.
+- **Windows**: Cython and Pythran. They come with the `[compile]` extra (Pythran needs clang-cl).
+- **Windows on ARM**: JAX and gRPC; Numba before Python 3.12 and on 3.15; Dask before 3.12. On
+  Python 3.9 and 3.10, NumPy itself has no wheel there.
+
+Two setups need more than that:
+
+- **macOS 13 or older with Python 3.14**: ONNX Runtime has no wheel there, and pip stops with
+  `No matching distribution found for onnxruntime`. Update macOS, or use the small install below.
+- **Alpine and other musl-based Linux**: JAX and ONNX Runtime publish no wheels for it, and pip
+  cannot tell musl from other Linux. Use the small install below, or a Debian-based image such as
+  `python:3.13-slim`.
 - **NVIDIA GPUs** (Linux or Windows): CuPy is never installed by default. Add it with the `[gpu]` extra:
 
   ```bash
-  python -m pip install "axyvora-ml[gpu] @ https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+  python -m pip install "axyvora-ml[gpu] @ https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
   ```
 
 For a small install, use `--no-deps`. Axyvora's own code needs only NumPy, and a feature that uses
 another package names the one to install:
 
 ```bash
-python -m pip install --no-deps "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl" numpy
+python -m pip install --no-deps "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl" numpy
 ```
 
 To see what one kind of work uses, `axyvora suite list` names the suites (`research`, `production`,
@@ -107,7 +122,7 @@ To install into a notebook that already runs another kernel (Jupyter, VS Code or
 a cell, then restart the kernel (**Kernel > Restart**):
 
 ```python
-%pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+%pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
 ```
 
 - Use `%pip`, not `!pip`. `%pip` installs into the Python the kernel runs; `!pip` installs into
@@ -154,7 +169,7 @@ source code. Download and unpack it, then run one, or all of them:
 macOS and Linux:
 
 ```bash
-curl -L https://github.com/vishwas1234567/Axyvora-ML/archive/refs/tags/v0.3.0.tar.gz | tar -xz
+curl -L https://github.com/Axyvora-Compute-Labs/Axyvora-ML/archive/refs/tags/v0.3.0.tar.gz | tar -xz
 python Axyvora-ML-0.3.0/examples/01_quickstart.py
 python Axyvora-ML-0.3.0/examples/run_all.py --skip-slow
 ```
@@ -162,7 +177,7 @@ python Axyvora-ML-0.3.0/examples/run_all.py --skip-slow
 Windows (PowerShell, Windows 10 or later):
 
 ```powershell
-curl.exe -L -o axyvora-0.3.0.tar.gz https://github.com/vishwas1234567/Axyvora-ML/archive/refs/tags/v0.3.0.tar.gz
+curl.exe -L -o axyvora-0.3.0.tar.gz https://github.com/Axyvora-Compute-Labs/Axyvora-ML/archive/refs/tags/v0.3.0.tar.gz
 tar -xzf axyvora-0.3.0.tar.gz
 python Axyvora-ML-0.3.0\examples\01_quickstart.py
 python Axyvora-ML-0.3.0\examples\run_all.py --skip-slow
@@ -191,7 +206,7 @@ templates: `llm`, `rag`, `extension`, `hft` and `edge`.
 
 Use this route for a machine without internet access, or to check the file before installing it.
 
-1. From the [v0.3.0 release page](https://github.com/vishwas1234567/Axyvora-ML/releases/tag/v0.3.0),
+1. From the [v0.3.0 release page](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/tag/v0.3.0),
    download `axyvora_ml-0.3.0-py3-none-any.whl` and `SHA256SUMS` into one folder, and open a terminal
    there. pip still downloads the dependencies from PyPI (see step 5 for a machine without internet).
 2. If the browser saved the file as `axyvora_ml-0.3.0-py3-none-any (1).whl`, rename it to remove the
@@ -237,7 +252,8 @@ installing with Homebrew and from a git tag.
 | `Requirement already satisfied: axyvora-ml`, but `axyvora.nn` is still missing | both wheels are installed: 0.2.0 then keeps the runtime's limits, and pip does not replace an installed package | the same fix as the line above |
 | `UserWarning: axyvora-runtime and axyvora-ml are both installed` | both wheels are installed: from 0.3.0 this works as the full library, but uninstalling one breaks the other | the same fix, when convenient |
 | a notebook still shows the old error after `%pip install` | the kernel keeps what it imported before | restart the kernel |
-| `No matching distribution found for onnxruntime` | Python 3.15 with release 0.2.0: `onnxruntime` has no 3.15 release yet | install 0.3.0, or `python -m pip install onnx` alone |
+| `No matching distribution found for onnxruntime` | Python 3.15 with release 0.2.0, or macOS 13 with Python 3.14: `onnxruntime` has no release there | install 0.3.0 (it leaves `onnxruntime` out on 3.15); on macOS 13, update macOS or use the small install (`--no-deps`, step 2) |
+| `No matching distribution found for jaxlib` (or `onnxruntime`) on Alpine | musl-based Linux: these packages publish no wheels for it | use the small install (`--no-deps`, step 2), or a Debian-based image such as `python:3.13-slim` |
 | `No module named '_common'` | release 0.2.0: a use case pasted into a notebook, or run away from its folder | use 0.3.0: `axyvora.usecases.run(...)` (step 5) |
 | `UsageError: option --quick not recognized` | `%run -m` read the module's option as its own | put `--` before the module's options: `%run -m axyvora.usecases.fraud_detection -- --quick` |
 | `error: unrecognized arguments: -f ...` | release 0.2.0: an example with options pasted into a notebook | use 0.3.0's examples, or `%run` the example's file |

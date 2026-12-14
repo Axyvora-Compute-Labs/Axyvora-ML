@@ -34,35 +34,48 @@ classifiers = [
     "Typing :: Typed",
 ]
 # Since 0.3.0, `pip install axyvora-ml` also installs what the CPU extras below add: [fast], [onnx], [grpc],
-# [cpu], [compile], [ml], [distributed] and [symbolic] (about 0.9 GB). The code itself needs only NumPy: every
-# other package is imported when first used, so an install without them (Homebrew's, or pip --no-deps)
-# runs with fewer backends. The same markers as in the extras; keep the two in step.
+# [cpu], [compile], [ml], [distributed] and [symbolic] (0.8 to 0.9 GB). The code itself needs only NumPy:
+# every other package is imported when first used, so an install without them (Homebrew's, or pip
+# --no-deps) runs with fewer backends.
+# The default install never compiles on Linux (glibc), macOS 14 or newer, or Windows: a package is left out
+# where it has no wheel (checked 2026-12-14 with `python tools/check_wheels.py`, which CI runs). The extras
+# still ask for these packages there, so `pip install "axyvora-ml[cpu]"` builds NumExpr on Python 3.15.
+# 'ARM64' is platform_machine on Windows on ARM only (Linux says 'aarch64', macOS 'arm64').
 dependencies = [
   "numpy>=1.23",
   "scipy>=1.8",
   "onnx>=1.14",
-  "onnxruntime>=1.16; python_version < '3.15'",
-  "grpcio>=1.50",
-  "numexpr>=2.8.4", "bottleneck>=1.5", "psutil>=6.0",
-  "numba>=0.57; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+  # no wheels for Python 3.15, nor for Intel Macs from Python 3.14, and no source archive
+  "onnxruntime>=1.16; python_version < '3.15' and (sys_platform != 'darwin' or platform_machine != 'x86_64' or python_version < '3.14')",
+  "grpcio>=1.50; platform_machine != 'ARM64'",
+  "numexpr>=2.8.4; python_version < '3.15'",
+  "bottleneck>=1.5; sys_platform != 'darwin' or platform_machine != 'x86_64' or python_version >= '3.11'",
+  "psutil>=6.0",
+  "numba>=0.57; (sys_platform != 'darwin' or platform_machine != 'x86_64') and (platform_machine != 'ARM64' or (python_version >= '3.12' and python_version < '3.15'))",
   "numba>=0.57,<0.63; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
-  # On Windows the compiled backends come only with [compile]: Pythran needs clang-cl there, and CI has
+  # on Windows the compiled backends come only with [compile]: Pythran needs clang-cl there, and CI has
   # not tested either backend on Windows
   "cython>=3.0; sys_platform != 'win32'", "pythran>=0.15; sys_platform != 'win32'", "setuptools>=64",
-  "jax>=0.4.20; sys_platform != 'darwin' or platform_machine != 'x86_64'",
-  "jaxlib>=0.4.20; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+  "jax>=0.4.20; (sys_platform != 'darwin' or platform_machine != 'x86_64') and platform_machine != 'ARM64'",
+  "jaxlib>=0.4.20; (sys_platform != 'darwin' or platform_machine != 'x86_64') and platform_machine != 'ARM64'",
   "jax>=0.4.20,<0.4.39; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
   "jaxlib>=0.4.20,<0.4.39; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
-  "dask[array]>=2023.6", "distributed>=2023.6", "xarray>=2023.1", "pandas>=1.5",
+  # Dask needs PyYAML, which has no wheel for Python 3.11 on Windows on ARM
+  "dask[array]>=2023.6; platform_machine != 'ARM64' or python_version >= '3.12'",
+  "distributed>=2023.6; platform_machine != 'ARM64' or python_version >= '3.12'",
+  "xarray>=2023.1", "pandas>=1.5",
   "sympy>=1.11",
 ]
 
 [project.optional-dependencies]
 fast = ["scipy>=1.8"]
 cuda = ["cupy-cuda12x>=13"]
-# onnxruntime has no wheels (and no source archive) for Python 3.15 yet (checked 2026-12-09): there this
-# extra installs onnx alone, and the onnxruntime checks skip until you install onnxruntime yourself
-onnx = ["onnx>=1.14", "onnxruntime>=1.16; python_version < '3.15'"]
+# onnxruntime has no wheels and no source archive for Python 3.15, nor for Intel Macs from Python 3.14
+# (checked 2026-12-14): there this extra installs onnx alone, and the onnxruntime checks skip
+onnx = [
+  "onnx>=1.14",
+  "onnxruntime>=1.16; python_version < '3.15' and (sys_platform != 'darwin' or platform_machine != 'x86_64' or python_version < '3.14')",
+]
 grpc = ["grpcio>=1.50"]
 # axyvora.numeric backends; lower bounds are tested, see docs/compatibility.md
 # Numba 0.63+ has no Intel-Mac wheels (0.62.1 is the last, and none for Python 3.14 there); Bottleneck 1.5
@@ -75,10 +88,10 @@ cpu = [
 compile = ["cython>=3.0", "pythran>=0.15", "setuptools>=64"]  # and a C/C++ compiler at run time
 gpu = ["cupy-cuda12x>=13; sys_platform == 'linux' or sys_platform == 'win32'"]  # NVIDIA driver for CUDA 12
 # JAX < 0.4.27 does not require jaxlib by itself. jaxlib 0.4.38 is the last with Intel-Mac wheels (none
-# for Python 3.14 there), and jaxlib has no source archive to fall back to.
+# for Python 3.14 there), there are none for Windows on ARM, and jaxlib has no source archive to fall back to.
 ml = [
-  "jax>=0.4.20; sys_platform != 'darwin' or platform_machine != 'x86_64'",
-  "jaxlib>=0.4.20; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+  "jax>=0.4.20; (sys_platform != 'darwin' or platform_machine != 'x86_64') and platform_machine != 'ARM64'",
+  "jaxlib>=0.4.20; (sys_platform != 'darwin' or platform_machine != 'x86_64') and platform_machine != 'ARM64'",
   "jax>=0.4.20,<0.4.39; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
   "jaxlib>=0.4.20,<0.4.39; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
 ]
@@ -92,12 +105,12 @@ docs = ["mkdocs>=1.5", "mkdocs-material>=9"]
 axyvora = "axyvora.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/vishwas1234567/Axyvora-ML"
-Documentation = "https://github.com/vishwas1234567/Axyvora-ML/tree/main/docs"
-Source = "https://github.com/vishwas1234567/Axyvora-ML"
-Issues = "https://github.com/vishwas1234567/Axyvora-ML/issues"
-Changelog = "https://github.com/vishwas1234567/Axyvora-ML/blob/main/CHANGELOG.md"
-Releases = "https://github.com/vishwas1234567/Axyvora-ML/releases"
+Homepage = "https://github.com/Axyvora-Compute-Labs/Axyvora-ML"
+Documentation = "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/tree/main/docs"
+Source = "https://github.com/Axyvora-Compute-Labs/Axyvora-ML"
+Issues = "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/issues"
+Changelog = "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/CHANGELOG.md"
+Releases = "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases"
 
 [tool.setuptools]
 include-package-data = false  # ship exactly the package-data listed below

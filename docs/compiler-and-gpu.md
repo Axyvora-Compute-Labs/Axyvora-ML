@@ -31,7 +31,7 @@ passes=["fold_affine", ...])`. Fused primitives have differentiable backward pas
 
 ### What to expect on a CPU
 
-Measured on an Apple M-series laptop ([BENCHMARKS.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/BENCHMARKS.md#compiler)):
+Measured on an Apple M-series laptop ([BENCHMARKS.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/BENCHMARKS.md#compiler)):
 
 | Workload | `InferenceSession` | optimised |
 |---|---|---|

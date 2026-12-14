@@ -37,7 +37,7 @@ work, for an install made with `--no-deps` or before 0.3.0:
 | `[all]` | every extra above except `[gpu]` | |
 
 ```bash
-pip install "axyvora-ml[cpu] @ git+https://github.com/vishwas1234567/Axyvora-ML.git"
+pip install "axyvora-ml[cpu] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git"
 pip install -e ".[cpu,ml]"               # in a clone of the repository
 ```
 

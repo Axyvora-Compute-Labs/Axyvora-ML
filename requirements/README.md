@@ -16,7 +16,7 @@ Install a pinned environment, then Axyvora without letting pip change the pins:
 
 ```bash
 pip install -r requirements/all.txt
-pip install --no-deps "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"
+pip install --no-deps "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.2.0"
 ```
 
 From 0.3.0 the default install also brings the CPU extras' packages; these files pin them for an

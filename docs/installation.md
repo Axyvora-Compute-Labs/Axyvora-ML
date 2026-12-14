@@ -8,11 +8,14 @@ Requirements: Python 3.9 to 3.15 and NumPy 1.23 or newer, on Linux, macOS and Wi
 to install on an older Python (`requires-python >= 3.9`).
 
 From 0.3.0, `pip install` installs `axyvora-ml` with everything it can use on a CPU (the extras
-below but `[gpu]`, `[cuda]`, `[dev]` and `[docs]`): 0.8 to 0.9 GB. Axyvora's code needs only NumPy,
-so `pip install --no-deps <wheel> numpy` gives a small install, and the Homebrew formula installs
-Axyvora and NumPy alone.
+below but `[gpu]`, `[cuda]`, `[dev]` and `[docs]`): 0.8 to 0.9 GB. It never compiles: where a package
+has no wheel (ONNX Runtime and NumExpr on Python 3.15, for example), pip leaves it out.
+[INSTALL.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/INSTALL.md#what-gets-installed)
+lists where, and the two setups that need the small install: macOS 13 with Python 3.14, and Alpine
+Linux. Axyvora's code needs only NumPy, so `pip install --no-deps <wheel> numpy` gives a small
+install, and the Homebrew formula installs Axyvora and NumPy alone.
 
-[INSTALL.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/INSTALL.md) is the step-by-step
+[INSTALL.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/INSTALL.md) is the step-by-step
 version of this page, from a new environment to Jupyter notebooks, the use cases and the examples.
 
 The release has two wheels: `axyvora-ml`, the full library, and `axyvora-runtime`, inference only.
@@ -23,29 +26,29 @@ Both provide `import axyvora` in the same folder, so install one of them per env
 From a release tag (recommended: the version is fixed):
 
 ```bash
-pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.3.0"
+pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0"
 ```
 
 From the release files, without git (the wheel is pure Python and installs anywhere):
 
 ```bash
-pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
 ```
 
 The newest commit on `main` (not a release):
 
 ```bash
-pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git"
+pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git"
 ```
 
 Extras go before the `@`:
 
 ```bash
-pip install "axyvora-ml[cpu,ml] @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.3.0"
+pip install "axyvora-ml[cpu,ml] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0"
 ```
 
 In a `requirements.txt`, the same lines work as written:
-`axyvora-ml[cpu] @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.3.0`.
+`axyvora-ml[cpu] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0`.
 
 ### Checking a download
 
@@ -53,7 +56,7 @@ Each release has a `SHA256SUMS` file. To install from files you have checked:
 
 ```bash
 v=0.3.0
-base=https://github.com/vishwas1234567/Axyvora-ML/releases/download/v$v
+base=https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v$v
 curl -LO "$base/axyvora_ml-$v-py3-none-any.whl" -LO "$base/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS      # macOS: shasum -a 256 --check --ignore-missing
 pip install "./axyvora_ml-$v-py3-none-any.whl"
@@ -81,9 +84,10 @@ extras, install it with pip into your environment instead.
 
 ## Optional extras
 
-Installed by default from 0.3.0: every extra in this table but `[cuda]`, `[gpu]` and `[dev]`. On
-Windows, `[compile]` also stays an extra, and on Python 3.15 `onnxruntime` is left out (no release
-yet). The names still work, so commands that use them keep working.
+Installed by default from 0.3.0: every extra in this table but `[cuda]`, `[gpu]` and `[dev]`, except
+where a package has no wheel (on Windows, `[compile]` too). Naming an extra installs its packages even
+there, building them from source if needed: `pip install "axyvora-ml[cpu]"` on Python 3.15 compiles
+NumExpr. The names still work, so commands that use them keep working.
 
 | Extra | Adds | Notes |
 |---|---|---|
@@ -115,7 +119,7 @@ Install into the Python the notebook's kernel runs, with `%pip` in a cell (`!pip
 Python), then restart the kernel, which keeps the version it imported before:
 
 ```python
-%pip install "https://github.com/vishwas1234567/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+%pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
 ```
 
 To use an environment of your own as a kernel, run `python -m pip install ipykernel` and
@@ -126,7 +130,7 @@ choose "Python (axyvora)" in Jupyter, JupyterLab or VS Code. The use cases run i
 ## For development
 
 ```bash
-git clone https://github.com/vishwas1234567/Axyvora-ML.git
+git clone https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git
 cd Axyvora-ML
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 python -m pip install --upgrade pip                   # pip install -e needs pip 21.3 or newer

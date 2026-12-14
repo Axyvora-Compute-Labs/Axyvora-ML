@@ -128,7 +128,7 @@ axyvora = ["py.typed"]
 
 README = """# axyvora-runtime
 
-The inference runtime of [Axyvora ML](https://github.com/vishwas1234567/Axyvora-ML). It loads and runs exported
+The inference runtime of [Axyvora ML](https://github.com/Axyvora-Compute-Labs/Axyvora-ML). It loads and runs exported
 `.axm` models (`axyvora.load_model`), optimises them, serves them over HTTP and gRPC (`axyvora serve`), shows
 them in the graph viewer (`axyvora view`) and converts them to ONNX, with NumPy as its only dependency.
 

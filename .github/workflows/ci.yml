@@ -300,11 +300,26 @@ jobs:
         with:
           dist: dist
 
+  # `pip install axyvora-ml` must not need a compiler wherever NumPy has a wheel: the full dependency tree,
+  # resolved for every supported Python on Linux, macOS 14+ and Windows (x86-64 and ARM), with wheels only.
+  # A new Python or a package dropping a platform shows up here first: add an environment marker.
+  wheels:
+    name: default install has wheels everywhere
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install uv
+      - run: python tools/check_wheels.py
+
   # One status for branch protection to require: it fails if any job above failed or was cancelled.
   ci-passed:
     name: CI passed
     if: always()
-    needs: [lint, test, numeric, onnx-interop, pytorch-parity, examples, docs, package, install]
+    needs: [lint, test, numeric, onnx-interop, pytorch-parity, examples, docs, package, install, wheels]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

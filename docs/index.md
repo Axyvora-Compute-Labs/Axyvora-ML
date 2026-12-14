@@ -68,11 +68,11 @@ flowchart TB
 | [Roadmap](roadmap.md) | what is next |
 
 The repository root holds the
-[architecture map](https://github.com/vishwas1234567/Axyvora-ML/blob/main/ARCHITECTURE.md),
-the [release guide](https://github.com/vishwas1234567/Axyvora-ML/blob/main/RELEASING.md),
-the [contributing guide](https://github.com/vishwas1234567/Axyvora-ML/blob/main/CONTRIBUTING.md),
-the [API reference](https://github.com/vishwas1234567/Axyvora-ML/blob/main/API_REFERENCE.md) and
-the [benchmarks](https://github.com/vishwas1234567/Axyvora-ML/blob/main/BENCHMARKS.md).
+[architecture map](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/ARCHITECTURE.md),
+the [release guide](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/RELEASING.md),
+the [contributing guide](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/CONTRIBUTING.md),
+the [API reference](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/API_REFERENCE.md) and
+the [benchmarks](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/BENCHMARKS.md).
 
 ## Find your way in the package
 

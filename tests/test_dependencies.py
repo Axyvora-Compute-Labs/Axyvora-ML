@@ -16,14 +16,65 @@ def _project() -> dict:
         return tomllib.load(f)["project"]
 
 
+MACHINES = [("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "x86_64"), ("darwin", "arm64"),
+            ("win32", "AMD64"), ("win32", "ARM64")]
+
+
+def _selected(requirements: list, env: dict) -> dict:
+    """``{name: {specifier, ...}}`` of the requirements whose markers hold in ``env``."""
+    from packaging.requirements import Requirement
+
+    chosen: dict = {}
+    for item in requirements:
+        req = Requirement(item)
+        if req.marker is None or req.marker.evaluate(env):
+            chosen.setdefault(req.name, set()).add(str(req.specifier))
+    return chosen
+
+
 def test_default_dependencies_are_numpy_and_the_cpu_extras():
+    """The default install is NumPy plus the CPU extras' packages, minus some where they have no wheel
+    (tools/check_wheels.py checks that part against PyPI): it never asks for a package, or a version,
+    that the package's extra would not install on the same Python and platform."""
+    pytest.importorskip("packaging")
+    from packaging.requirements import Requirement
+
     project = _project()
-    deps, extras = set(project["dependencies"]), project["optional-dependencies"]
-    wanted = {"numpy>=1.23"}.union(*(extras[e] for e in DEFAULT_EXTRAS))
-    compiled = {r for r in wanted if r.startswith(("cython", "pythran"))}  # left out on Windows by default
-    assert compiled and deps == (wanted - compiled) | {f"{r}; sys_platform != 'win32'" for r in compiled}
-    assert not any(r.startswith("cupy") for r in deps)  # the GPU stays an extra: it needs an NVIDIA driver
+    deps, extras = project["dependencies"], project["optional-dependencies"]
+    from_extras = [r for e in DEFAULT_EXTRAS for r in extras[e]]
+    assert {Requirement(r).name for r in deps} == {"numpy"} | {Requirement(r).name for r in from_extras}
+    assert not any(Requirement(r).name.startswith("cupy") for r in deps)  # the GPU stays an extra
     assert extras["all"] == ["axyvora-ml[cpu,compile,ml,distributed,symbolic]"]  # older commands still work
+    for minor in range(9, 17):
+        for plat, mach in MACHINES:
+            env = {"python_version": f"3.{minor}", "python_full_version": f"3.{minor}.0", "sys_platform": plat,
+                   "platform_machine": mach, "os_name": "nt" if plat == "win32" else "posix", "extra": ""}
+            default = _selected(deps, env)
+            offered = _selected(from_extras, env)
+            assert "numpy" in default, env
+            for name, specs in default.items():
+                if name != "numpy":
+                    assert specs <= offered.get(name, set()), (name, specs, env)
+
+
+def test_where_the_default_install_leaves_packages_out():
+    """The exclusions documented in INSTALL.md, as the markers evaluate them."""
+    pytest.importorskip("packaging")
+    deps = _project()["dependencies"]
+
+    def left_out(minor, plat, mach):
+        env = {"python_version": f"3.{minor}", "python_full_version": f"3.{minor}.0", "sys_platform": plat,
+               "platform_machine": mach, "os_name": "nt" if plat == "win32" else "posix", "extra": ""}
+        mainstream = {**env, "python_version": "3.12", "python_full_version": "3.12.0", "sys_platform": "linux",
+                      "platform_machine": "x86_64", "os_name": "posix"}
+        return sorted(set(_selected(deps, mainstream)) - set(_selected(deps, env)))
+
+    assert left_out(13, "linux", "x86_64") == []                     # everything on mainstream platforms
+    assert left_out(13, "darwin", "arm64") == []
+    assert left_out(15, "linux", "x86_64") == ["numexpr", "onnxruntime"]  # no wheels for 3.15 yet
+    assert left_out(14, "darwin", "x86_64") == ["jax", "jaxlib", "numba", "onnxruntime"]
+    assert left_out(13, "win32", "AMD64") == ["cython", "pythran"]  # they come with [compile]
+    assert left_out(13, "win32", "ARM64") == ["cython", "grpcio", "jax", "jaxlib", "pythran"]
 
 
 BLOCKED = ("scipy", "onnx", "onnxruntime", "grpc", "numexpr", "bottleneck", "psutil", "numba", "Cython", "pythran",

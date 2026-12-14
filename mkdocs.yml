@@ -1,6 +1,6 @@
 site_name: Axyvora ML
 site_description: A NumPy-native deep learning framework with PyTorch-style modules, JAX-style transforms and built-in serving.
-repo_url: https://github.com/vishwas1234567/Axyvora-ML
+repo_url: https://github.com/Axyvora-Compute-Labs/Axyvora-ML
 edit_uri: edit/main/docs/
 theme:
   name: material

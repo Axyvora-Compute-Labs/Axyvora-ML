@@ -7,7 +7,7 @@ authors:
 version: 0.3.0
 date-released: 2026-12-09
 license: Apache-2.0
-repository-code: "https://github.com/vishwas1234567/Axyvora-ML"
+repository-code: "https://github.com/Axyvora-Compute-Labs/Axyvora-ML"
 keywords:
   - deep learning
   - automatic differentiation

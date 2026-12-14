@@ -80,16 +80,23 @@ SUITES = {s.name: s for s in (
 )}
 
 _EXTRAS = {"fast": ("scipy",), "grpc": ("grpc",), "onnx": ("onnx", "onnxruntime"), "cuda": ("cupy",)}
-# Packages an extra leaves out from some Python version on (the python_version markers in pyproject.toml):
-# there the report says why, instead of a pip command that would install nothing.
-_NOT_FROM_PYTHON = {
-    "onnxruntime": ((3, 15), "no onnxruntime release for this Python yet, so [onnx] leaves it out; "
-                             "exporting ONNX files does not need it"),
+# Packages an extra leaves out on some Pythons and platforms, where they have no release (the environment
+# markers in pyproject.toml; tests/test_suite.py checks that the two agree): there the report says why,
+# instead of a pip command that would install nothing. Each rule gets (python, sys_platform, machine).
+_LEFT_OUT = {
+    "onnxruntime": (lambda py, plat, mach: py >= (3, 15) or (plat == "darwin" and mach == "x86_64" and py >= (3, 14)),
+                    "no onnxruntime release for this Python and platform yet, so [onnx] leaves it out; "
+                    "exporting ONNX files does not need it"),
 }
 
 
 def _python() -> tuple:
     return tuple(sys.version_info[:2])
+
+
+def _machine() -> tuple:
+    """``(sys.platform, platform.machine())``: what environment markers call sys_platform and platform_machine."""
+    return sys.platform, platform.machine()
 
 
 class Check(NamedTuple):
@@ -147,8 +154,8 @@ def doctor(name: Optional[str] = None, find_module: Callable = importlib.util.fi
                 seen.add(("package", mod))
                 found = find_module(mod) is not None
                 hint = f'pip install "axyvora-ml[{extra}]"'
-                if mod in _NOT_FROM_PYTHON and _python() >= _NOT_FROM_PYTHON[mod][0]:
-                    hint = _NOT_FROM_PYTHON[mod][1]
+                if mod in _LEFT_OUT and _LEFT_OUT[mod][0](_python(), *_machine()):
+                    hint = _LEFT_OUT[mod][1]
                 rows.append(Check("package", mod, "ok" if found else "missing", "" if found else hint))
         for tool, why in s.tools:
             if ("tool", tool) in seen:

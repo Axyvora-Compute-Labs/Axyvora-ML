@@ -519,7 +519,7 @@ cancel. Such requests are logged at INFO, not as errors.
 ### Throughput
 
 Measured on an Apple M-series laptop (8 concurrent clients, batch-1 requests, MLP 784→256→10; see
-[BENCHMARKS.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/BENCHMARKS.md#serving)):
+[BENCHMARKS.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/BENCHMARKS.md#serving)):
 v1 JSON REST 701 req/s (p50 10.7 ms), v2 REST with binary tensors 2,834 req/s (p50 2.6 ms), gRPC 2,630 req/s
 (p50 3.0 ms). JSON encoding dominates for large inputs — prefer the binary protocols for high throughput.
 

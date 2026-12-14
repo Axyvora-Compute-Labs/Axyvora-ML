@@ -127,7 +127,7 @@ have, or for fusing several NumPy passes; a single elementwise built-in is not a
 ## Plugins
 
 A plugin is any installed distribution that declares entry points in one of three groups. The
-[`plugins`](https://github.com/vishwas1234567/Axyvora-ML/blob/main/src/axyvora/plugins.py) facet reads them.
+[`plugins`](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/src/axyvora/plugins.py) facet reads them.
 
 | Group | The entry point names | Loaded |
 |---|---|---|
@@ -187,7 +187,7 @@ you trust, as with any package.
 ## Adding a facet to Axyvora
 
 A facet is a subpackage with one area of responsibility. The manifest,
-[`src/axyvora/_facets.py`](https://github.com/vishwas1234567/Axyvora-ML/blob/main/src/axyvora/_facets.py),
+[`src/axyvora/_facets.py`](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/src/axyvora/_facets.py),
 declares each one once, and everything else reads it: the lazy loader, the runtime wheel builder,
 `axyvora info --facets` and the contract tests.
 
@@ -238,7 +238,7 @@ imports, or a runtime flag that disagrees with the wheel.
 ## Adding a project template
 
 Templates live in `src/axyvora/_templates/<name>/` and are registered in `TEMPLATES` in
-[`scaffold.py`](https://github.com/vishwas1234567/Axyvora-ML/blob/main/src/axyvora/scaffold.py). Every
+[`scaffold.py`](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/src/axyvora/scaffold.py). Every
 file ends in `.tmpl`, and `dot-` stands for a leading dot. See [Project templates](project-templates.md)
 for the token rules. `tests/test_platform.py` generates every registered template and runs its test
 suite and `ruff`, so a new template is tested as soon as it is registered.
