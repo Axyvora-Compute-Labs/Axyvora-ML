@@ -309,6 +309,64 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_audit(args: argparse.Namespace) -> int:
+    from . import audit
+
+    try:
+        rep = audit.stats(args.model)
+        change = audit.diff(args.model, args.diff) if args.diff else None
+    except (OSError, ValueError, TypeError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(rep.summary(top=args.top))
+    if change is not None:
+        print()
+        print(change.summary(top=args.top))
+    if args.json:
+        doc = {"report": rep.to_dict(), **({"diff": change.to_dict()} if change is not None else {})}
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=1, allow_nan=False, default=lambda v: None)
+        print(f"wrote {args.json}")
+    if args.html:
+        audit.to_html(rep, args.html, diff=change)
+        print(f"wrote {args.html}: open it in a browser")
+    levels = {"critical": ("critical",), "warning": ("critical", "warning")}.get(args.fail_on, ())
+    bad = [f for f in rep.findings if f.severity in levels]
+    if bad:
+        print(f"{len(bad)} findings at or above {args.fail_on!r}: failing (--fail-on)", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _cmd_decompile(args: argparse.Namespace) -> int:
+    from . import audit
+
+    try:
+        d = audit.decompile(args.model, args.output, check=not args.no_check)
+    except (OSError, ValueError, KeyError, RuntimeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    n = len(d.program.graph.nodes)
+    print(f"wrote {d.path} ({n} operations) and {d.weights}")
+    if not args.no_check:
+        print("checked: it computes exactly what the exported model computes on example inputs")
+    print(f"run it: python {d.path}   compile it again: axyvora compile {d.path} -o model.axm")
+    return 0
+
+
+def _cmd_compile(args: argparse.Namespace) -> int:
+    from . import audit
+
+    try:
+        prog = audit.compile_model(args.source, args.output, onnx=args.onnx)
+    except (OSError, ValueError, AttributeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"wrote {args.output} ({os.path.getsize(args.output) / 1e6:.2f} MB; inputs: "
+          f"{', '.join(repr(s) for s in prog.inputs)})" + (f" and {args.onnx}" if args.onnx else ""))
+    return 0
+
+
 def _cmd_installers(args: argparse.Namespace) -> int:
     from . import supplychain
 
@@ -575,6 +633,31 @@ def build_parser() -> argparse.ArgumentParser:
         db.add_argument("--port", type=int, default=6006, help="port (default: 6006; 0 picks a free one)")
         db.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
 
+        au = sub.add_parser("audit", help="parameter statistics, findings and diffs of a model (text, JSON, HTML)",
+                            description="Statistics of every parameter tensor (exact moments, histograms, int8 "
+                                        "error), findings (NaN/Inf, dead units, extreme values, tied weights), "
+                                        "and with --diff what changed between two versions.")
+        au.add_argument("model", help=".axm, .onnx, .safetensors or .npz")
+        au.add_argument("--diff", metavar="OTHER", help="compare with another version of the model")
+        au.add_argument("--html", help="write an interactive report to this file")
+        au.add_argument("--json", help="write everything as JSON to this file")
+        au.add_argument("--top", type=int, default=20, help="tensors and findings to list (default: 20)")
+        au.add_argument("--fail-on", choices=["critical", "warning"],
+                        help="exit with status 1 when a finding is this severe (for CI and release gates)")
+        dc = sub.add_parser("decompile", help="turn an .axm or .onnx model into readable, trainable Python",
+                            description="Writes DIR/model.py (an nn.Module: one line per operation of the exported "
+                                        "graph, with its shape) and DIR/weights.safetensors, and checks that it "
+                                        "computes exactly what the exported model computes.")
+        dc.add_argument("model", help=".axm or .onnx file")
+        dc.add_argument("-o", "--output", required=True, help="folder for model.py and weights.safetensors")
+        dc.add_argument("--no-check", action="store_true", help="do not run the generated model against the original")
+        cp = sub.add_parser("compile", help="export a Python model file (build() -> model, inputs) to .axm (and .onnx)",
+                            description="Runs the file's build() and exports the model with its EXPORT settings, "
+                                        "as `axyvora decompile` writes them. Compiling a file runs its code.")
+        cp.add_argument("source", help="a .py file with build() returning (model, example_inputs)")
+        cp.add_argument("-o", "--output", required=True, help="the .axm file to write")
+        cp.add_argument("--onnx", help="also write this .onnx file")
+
         ac = sub.add_parser("accel", add_help=False,
                             help="optimize/benchmark models across backends: bench, explain, backends, models "
                                  "(`axyvora accel -h`)")
@@ -690,7 +773,8 @@ _BUILTIN = {"info": _cmd_info, "init": _cmd_init, "serve": _cmd_serve, "js-clien
             "inspect": _cmd_inspect, "view": _cmd_view,
             "predict": _cmd_predict, "benchmark": _cmd_benchmark, "convert": _cmd_convert, "suite": _cmd_suite,
             "firmware": _cmd_firmware, "hft": _cmd_hft, "accel": _cmd_accel, "dashboard": _cmd_dashboard,
-            "installers": _cmd_installers, "bundle": _cmd_bundle, "sbom": _cmd_sbom}
+            "installers": _cmd_installers, "bundle": _cmd_bundle, "sbom": _cmd_sbom, "audit": _cmd_audit,
+            "decompile": _cmd_decompile, "compile": _cmd_compile}
 
 
 def _add_plugin_commands(sub: argparse._SubParsersAction) -> dict:

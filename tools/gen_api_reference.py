@@ -97,6 +97,10 @@ MODULES = [
     ("axyvora.supplychain",
      "Verified installs: installers, offline (air-gapped) bundles with hash-pinned locks, checksums and SBOMs",
      None),
+    ("axyvora.audit",
+     "Model audit: parameter statistics and health findings, version diffs, decompile .axm/.onnx to editable Python "
+     "and compile it back, an HTML parameter explorer",
+     None),
 ]
 
 

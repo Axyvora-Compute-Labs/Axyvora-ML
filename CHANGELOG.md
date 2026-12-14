@@ -19,6 +19,15 @@ All notable changes to this project are documented here. The format follows
   `pip --no-index --require-hashes`. `axyvora bundle verify` names any changed, missing or unlisted
   file. `axyvora sbom` writes a CycloneDX 1.5 SBOM (valid against the specification's schema) of an
   environment or a bundle. Releases now carry the installers, listed in `SHA256SUMS` and attested.
+- **Model audit (`axyvora.audit`).** `axyvora audit MODEL` gives exact statistics of every parameter tensor
+  (streamed in float64, so 133M parameters take about 2 seconds and 190 MB), per-module totals and
+  findings: NaN/Inf, dead units, all-zero matrices, extreme values, high int8 quantization error and
+  tied weights; `--diff OTHER` compares two versions tensor by tensor, `--html` writes a
+  self-contained parameter explorer (histograms, weight heatmaps, a sortable table, light and dark),
+  and `--fail-on critical` makes it a release gate. `axyvora decompile` turns an `.axm` or `.onnx`
+  model into `model.py`, an `nn.Module` listing every operation of the exported graph with its shape,
+  checked to compute exactly what the file computes (dynamic sizes included) and trainable;
+  `axyvora compile` exports it back, with the same parameter names.
 - **`docs/enterprise.md`**: procedures for managed and air-gapped machines and internal mirrors, the
   supported platforms, every network connection Axyvora can make, and where it writes.
 

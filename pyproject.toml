@@ -150,6 +150,7 @@ ignore = [
 "examples/*" = ["E402"]
 "src/axyvora/__init__.py" = ["F401", "F403", "E402"]
 "src/axyvora/ops/__init__.py" = ["A001", "E402"]
+"src/axyvora/audit/_page.py" = ["E501"]  # an HTML page with inline JavaScript, in one string
 
 [tool.coverage.run]
 source = ["axyvora"]
