@@ -149,7 +149,7 @@ a cell, then restart the kernel (**Kernel > Restart**):
 
 ## 5. Run the use cases
 
-Three end-to-end pipelines are part of the library. Each one generates its data, trains, compares
+Six end-to-end pipelines are part of the library. Each one generates its data, trains, compares
 against baselines, ships the model, and checks its own results with pass/fail gates. They need the
 full library from step 2.
 
@@ -157,14 +157,19 @@ full library from step 2.
 python -m axyvora.usecases --quick
 ```
 
-It prints a `PASS` line for each use case and `3 passed, 0 failed` (about 30 seconds on a laptop).
-Leave out `--quick` for the full-size runs, and add `--out results` to keep the reports.
+It prints a `PASS` line for each use case and `6 passed, 0 failed` (about 30 seconds on a laptop).
+Leave out `--quick` for the full-size runs, and add `--out results` to keep the reports: a JSON
+report and a model card (`<name>.card.md`: intended use, data, every gate with its evidence,
+limitations, the SHA-256 of each file shipped, versions and seeds) per use case, and `REPORT.md`.
 
 | Use case | What it does |
 |---|---|
 | `fraud_detection` | flags fraudulent card transactions and serves the model over HTTP |
 | `demand_forecasting` | forecasts 14 days of demand for 40 products and turns them into orders |
 | `predictive_maintenance` | diagnoses pump and motor faults and builds int8 C firmware for a microcontroller |
+| `benefits_triage` | routes benefit claims to human review, fairly across groups, with the reasons for each |
+| `network_intrusion` | detects known attacks and an attack it never saw in training, at a false-alarm budget |
+| `federated_agencies` | trains one model across agencies without moving their records, with secure aggregation |
 
 One use case: `python -m axyvora.usecases.demand_forecasting --quick`. In a notebook:
 

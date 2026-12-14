@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -132,6 +133,7 @@ def signature(name: str, obj) -> str:
     if inspect.isclass(obj):
         sig = sig.replace("(self, ", "(").replace("(self)", "()")
     sig = sig.replace("'", "").replace("|", "\\|")
+    sig = re.sub(r" at 0x[0-9a-fA-F]+>", ">", sig)  # default values' memory addresses change on every run
     if len(sig) > 110:
         sig = sig[:107] + "...)"
     return f"{name}{sig}"

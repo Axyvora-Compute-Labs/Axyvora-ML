@@ -4,6 +4,7 @@ every quality gate must pass, and they run from a terminal, from Python and from
 import importlib
 import inspect
 import os
+import re
 import subprocess
 import sys
 import types
@@ -27,7 +28,8 @@ def _checkout_module(name):
 
 
 def test_usecases_are_discovered():
-    assert {"fraud_detection", "demand_forecasting", "predictive_maintenance"} <= set(NAMES)
+    assert {"fraud_detection", "demand_forecasting", "predictive_maintenance", "benefits_triage",
+            "network_intrusion", "federated_agencies"} <= set(NAMES)
     assert not any(n.startswith("_") for n in NAMES)
     assert ax.usecases is usecases and _checkout_module("run_all").discover() == NAMES
     with pytest.raises(ValueError, match="available"):
@@ -49,6 +51,14 @@ def test_usecase_quick_run_passes_its_gates(name, tmp_path):
     assert report.gates and not failed, failed
     assert report.to_markdown().startswith(f"## {report.title}")
     assert repr(report) == f"Report({name!r}, quick run, {len(report.gates)} gates, all passed)"
+    # governance: every shipped artifact hashed, the model audited, a model card with every gate
+    assert report.artifacts and all(len(a["sha256"]) == 64 for a in report.artifacts)
+    assert any(g["gate"].startswith("parameter audit") for g in report.gates)
+    card = report.model_card()
+    assert card.startswith(f"# Model card: {report.title}") and "## Intended use" in card and "## Out of scope" in card
+    assert all(g["gate"] in card for g in report.gates) and all(a["sha256"] in card for a in report.artifacts)
+    manifest = report.to_dict()["manifest"]
+    assert manifest["seeds"] and manifest["axyvora"] == ax.__version__
 
 
 def _fake_run(passed):
@@ -59,6 +69,38 @@ def _fake_run(passed):
         return rep
 
     return run
+
+
+def _rows(markdown, header):
+    """The rows of the Markdown table that starts with ``header``, split on unescaped ``|``."""
+    lines = markdown.splitlines()
+    start = lines.index(header) + 2
+    rows = []
+    for line in lines[start:]:
+        if not line.startswith("|"):
+            break
+        rows.append([c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]])
+    return rows
+
+
+def test_report_tables_keep_a_pipe_in_its_cell(tmp_path, monkeypatch):
+    """A gate detail such as ``max |exported - eager|`` must not split its Markdown table cell."""
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    rep = usecases.Report("fake", "Fake", True)
+    rep.metric("a|b", 1.5)
+    rep.gate("export parity", True, "max |exported - eager| = 0.00e+00")
+    rep.describe(intended_use="tests", users="tests", out_of_scope="all else", data="none", limitations="none")
+    (tmp_path / "m.axm").write_bytes(b"x")
+    rep.artifact(str(tmp_path / "m.axm"), "model")
+    gate = ["export parity", "pass", r"max \|exported - eager\| = 0.00e+00"]
+    for text in (rep.to_markdown(), rep.model_card()):
+        assert _rows(text, next(h for h in text.splitlines() if h.startswith("| Gate |"))) == [gate]
+        assert _rows(text, "| Metric | Value |") == [[r"a\|b", "1.5"]]
+    assert "set, a rerun" in rep.model_card()  # no SOURCE_DATE_EPOCH: the card says how to make files reproducible
+    text = importlib.import_module("axyvora.usecases.__main__")._markdown(rep.to_dict())
+    assert _rows(text, "| Gate | Result | Detail |") == [gate]
+    assert _rows(text, "| Metric | Value |") == [[r"a\|b", "1.5"]]
+    assert _rows(text, "| Artifact | SHA-256 |")[0][0] == "m.axm"
 
 
 def test_main_in_a_terminal_exits_with_the_gates(capsys):
@@ -115,3 +157,30 @@ def test_python_m_usecases_runs_one_in_its_own_process(tmp_path):
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-3000:]
     assert "1 passed, 0 failed" in proc.stdout and (out / "demand_forecasting.json").is_file()
     assert (out / "REPORT.md").read_text(encoding="utf-8").startswith("# Use-case reports (quick runs)")
+
+
+def test_manifest_and_card_record_source_date_epoch(tmp_path, monkeypatch):
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1765843200")
+    rep = usecases.Report("fake", "Fake", True)
+    (tmp_path / "m.axm").write_bytes(b"x")
+    rep.artifact(str(tmp_path / "m.axm"), "model")
+    assert rep.manifest()["source_date_epoch"] == 1765843200
+    card = rep.model_card()
+    assert "`SOURCE_DATE_EPOCH=1765843200`" in card and "| source_date_epoch | 1765843200 |" in card
+    monkeypatch.delenv("SOURCE_DATE_EPOCH")
+    assert "source_date_epoch" not in rep.manifest()
+
+
+def test_audit_gate_names_each_shipped_model(tmp_path):
+    """A use case shipping two models gets one audit gate and one parameter count per model."""
+    import axyvora.nn as nn
+
+    rep = usecases.Report("fake", "Fake", True)
+    rep.audit(nn.Linear(3, 2))
+    rep.audit(nn.Linear(4, 4), "classifier")
+    rep.audit(nn.Linear(2, 1), "anomaly detector")
+    assert [g["gate"] for g in rep.gates] == ["parameter audit: no critical findings",
+                                              "parameter audit of the classifier: no critical findings",
+                                              "parameter audit of the anomaly detector: no critical findings"]
+    assert (rep.metrics["model_parameters"], rep.metrics["classifier_parameters"],
+            rep.metrics["anomaly_detector_parameters"]) == (8, 20, 3)

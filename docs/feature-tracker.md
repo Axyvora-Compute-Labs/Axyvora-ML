@@ -5,12 +5,12 @@ such as TensorFlow. Each row points at the module that implements the feature an
 check it. **Done** means implemented and tested on this repository's CI. **Partial** means
 implemented, with the gap named. **Pending** means not implemented yet.
 
-Last updated: 2026-12-09. Measured results for the features added in this round are at the end,
+Last updated: 2026-12-15. Measured results for the features added in this round are at the end,
 from `benchmarks/features.py`.
 
 | Status | Count |
 |---|---|
-| Done | 82 |
+| Done | 88 |
 | Partial | 10 |
 | Pending | 1 |
 
@@ -118,6 +118,8 @@ from `benchmarks/features.py`.
 | Memory profiling | Done | `accel.measure_peak`, `gpu.memory_summary`, `compiler.schedule.plan_memory` | |
 | Experiment tracking | Done | `tracking.Tracker`, `ModelRegistry` | |
 | Training performance analysis | Done | `utils.Profiler`, `accel` benchmarks, `hardware.measure` | |
+| Parameter statistics and weight inspection | Done | `audit.stats`, `audit.to_html` (`axyvora audit`), `tests/test_audit.py` | exact float64 statistics of every tensor, streamed in chunks; per-module totals; findings (NaN/Inf, dead units, all-zero matrices, extreme values, int8 error, tied weights); a self-contained HTML explorer; `--fail-on critical` as a release gate |
+| Model diffs | Done | `audit.diff` (`axyvora audit --diff`), `tests/test_audit.py` | per-tensor relative and largest change, share of values changed, added, removed and reshaped tensors |
 
 ## 8. Production and deployment
 
@@ -135,6 +137,9 @@ from `benchmarks/features.py`.
 | ONNX import and export | Done | `onnx` (no `onnx` package needed) | |
 | Model serialisation | Done | `serialization`, `.axm` | |
 | Model registry | Done | `tracking.ModelRegistry` | |
+| Reproducible model files | Done | `SOURCE_DATE_EPOCH` in `.axm` export and `.axfw` bundles (`serialization.source_date_epoch`), `tests/test_jit_export.py`, `tests/test_firmware.py` | the same weights give byte-identical files; the six use cases reproduced every artifact's SHA-256 run to run (macOS, quick mode) |
+| Verified and offline installation | Done | `supplychain` (`install.sh`, `install.ps1`, `axyvora bundle`, `axyvora sbom`), `tests/test_supplychain.py` | SHA-256 and attestation checks, wheel-only installs, hash-pinned offline bundles for any platform, CycloneDX 1.5 SBOMs (schema-checked); `install.ps1` is exercised only by the Windows CI job |
+| Model cards | Done | `usecases.Report.model_card` (`--card`), `tests/test_usecases.py` | intended use, out-of-scope uses, data, every gate with its evidence, limitations, artifacts with SHA-256, versions and seeds |
 
 ## 9. Developer ecosystem
 
@@ -146,7 +151,8 @@ from `benchmarks/features.py`.
 | Custom operator development | Done | `library.custom_op`, `opcheck`, ONNX domains | |
 | Plugin-based backend architecture | Done | `backend` array modules, `plugins` entry points, `accel.register_backend` | |
 | Model conversion tools | Done | ONNX import/export, Hugging Face checkpoints, safetensors, PyTorch state dicts | |
-| CLI tools | Done | `axyvora` (`serve`, `js-client`, `convert`, `inspect`, `view`, `predict`, `benchmark`, `dashboard`, `accel`, `firmware`, `hft`, `suite`, `init`) | |
+| Decompiling exported models | Done | `audit.decompile`, `audit.compile_model` (`axyvora decompile`, `axyvora compile`), `tests/test_audit.py` | an `.axm` or `.onnx` file becomes an `nn.Module` (`model.py`, one operation per line with its shape) checked to compute exactly what the file computes, dynamic sizes included; trainable, and compiles back with the same parameter names |
+| CLI tools | Done | `axyvora` (`serve`, `js-client`, `convert`, `inspect`, `view`, `predict`, `benchmark`, `dashboard`, `accel`, `firmware`, `hft`, `suite`, `init`, `audit`, `decompile`, `compile`, `installers`, `bundle`, `sbom`) | |
 | API documentation | Done | `API_REFERENCE.md`, the guides in `docs/` | |
 | Profiling utilities | Done | `utils.Profiler`, `utils.Timer`, `accel` | |
 | Symbolic mathematics | Done | `numeric.symbolic` (SymPy), `tests/test_numeric_symbolic.py` | expressions for `numeric.evaluate`, functions for NumPy, NumExpr, JAX, CuPy and Dask, and symbolic gradients that cross-check autodiff |
@@ -193,8 +199,11 @@ get numbers for your machine.
 | `numeric.fft`, 1024 x 1024 | `np.fft.fft`: 6.0-6.1 ms | SciPy, chosen automatically: 0.93 ms (6.5x) |
 | `numeric.nanstd`, 2^22 values | automatic choice (NumPy): 13.7-13.9 ms | `backend="numba"`: 5.0-5.1 ms (2.7-2.8x); opt-in because it compiles |
 | Pipeline parallelism, 4 processes, 8 x `Linear(1024)` MLP | one process: 32.1 MiB of parameters, 49.1 MiB peak | 8.0 MiB of parameters and 22.8 MiB peak per rank (1F1B; 27.9 MiB with GPipe), but 0.48-1.04x the speed: slower or equal on one CPU |
+| `audit.stats`, 16.8M parameters (16 x 1024x1024 float32) | NumPy float64 mean, std, min, max and zeros per tensor: 49-50 ms, 8 MiB peak | 399 ms, 34 MiB peak (8x the time: it also finds problems, builds histograms, measures int8 error and hashes each tensor); mean and std equal NumPy's float64 to 6e-16 |
+| `audit.diff`, the same 16.8M parameters | NumPy relative change per tensor: 5 ms | 57-71 ms (also the largest change, the share of values changed, and added, removed or reshaped tensors) |
+| `audit.decompile` and `compile_model`, 2-layer Transformer encoder (74 operations) | | 31-34 ms and 13-15 ms; the decompiled and recompiled models give exactly the original outputs |
 
-Three results changed the code during this round:
+Four results changed the code during this round:
 
 * `Pipeline` batching first measured 9.5x slower than `DataLoader`. `batch()` now slices whole
   batches from `from_tensor_slices`.
@@ -204,6 +213,9 @@ Three results changed the code during this round:
   convolution group its own weight views instead of an offset made batch 64 about 7% faster.
 * `nn.Model` got a fast path for single-input layer calls: its overhead over `Sequential` went from
   1.27x to 1.10x.
+* `audit.stats` first measured 1,054 ms on 16.8M parameters, three quarters of it in `np.histogram`
+  sorting the values because the bins were given as edges; given as a count and a range, NumPy bins
+  by arithmetic with identical counts, and `stats` takes 399 ms.
 
 Measurements also changed `axyvora.numeric` while it was built ([numeric-benchmarks.md](numeric-benchmarks.md)
 has the final numbers):

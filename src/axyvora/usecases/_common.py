@@ -5,13 +5,21 @@ A use case is a module with ``run(quick=False, workdir=None) -> Report``. A :cla
 metrics, timings and *gates*: named pass/fail checks (accuracy against a baseline, latency against
 a budget, parity of the exported file, ...). ``python -m axyvora.usecases`` and the tests fail when a
 gate fails.
+
+For review and audit, a report also records each artifact it produced with its SHA-256
+(:meth:`Report.artifact`), runs a parameter audit of the exported model (:meth:`Report.audit`),
+keeps a reproducibility manifest (versions, platform, seeds) and writes a model card
+(:meth:`Report.model_card`: intended use, data, evaluation, gates, limitations, artifacts).
 """
 
 from __future__ import annotations
 
 import contextlib
+import datetime as _dt
+import hashlib
 import json
 import os
+import platform
 import sys
 import tempfile
 import threading
@@ -32,6 +40,64 @@ class Report:
         self.timings: dict[str, float] = {}
         self.gates: list[dict] = []
         self.notes: list[str] = []
+        self.artifacts: list[dict] = []
+        self.seeds: dict[str, int] = {}
+        self.card: dict[str, Any] = {}
+        self.started = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+
+    def seed(self, name: str, value: int) -> int:
+        """Record a random seed the run used (for the reproducibility manifest); returns it."""
+        self.seeds[name] = int(value)
+        return int(value)
+
+    def artifact(self, path: str, kind: str) -> str:
+        """Record a file the run produced, with its size and SHA-256 (the model card lists them)."""
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        self.artifacts.append({"file": os.path.basename(path), "kind": kind, "bytes": os.path.getsize(path),
+                               "sha256": h.hexdigest()})
+        return path
+
+    def describe(self, *, intended_use: str, users: str, out_of_scope: str, data: str, limitations: str,
+                 ethics: str = "") -> None:
+        """What the model card says beyond the numbers: who it is for, what it must not be used for, the
+        data it was trained and tested on, and its known limits."""
+        self.card = {"intended_use": intended_use, "users": users, "out_of_scope": out_of_scope, "data": data,
+                     "limitations": limitations, "ethics": ethics}
+
+    def audit(self, model: Any, label: Optional[str] = None) -> Any:
+        """Parameter audit of the shipped model (an exported file or the model itself, ``axyvora.audit``): a
+        gate that it has no critical finding (NaN or infinite weights); warnings are kept as notes. A use
+        case that ships several models names each with ``label``, which goes into the gate and the
+        ``<label>_parameters`` metric."""
+        from ..audit import stats
+
+        rep = stats(model)
+        critical = [f for f in rep.findings if f.severity == "critical"]
+        self.metric(f"{label.replace(' ', '_')}_parameters" if label else "model_parameters", rep.total_parameters)
+        self.gate(f"parameter audit{f' of the {label}' if label else ''}: no critical findings", not critical,
+                  f"{rep.total_parameters:,} parameters in {len(rep.tensors)} tensors; "
+                  f"{len(critical)} critical, {sum(f.severity == 'warning' for f in rep.findings)} warnings"
+                  + (f" ({critical[0]!r})" if critical else ""))
+        for f in rep.findings:
+            if f.severity == "warning":
+                self.note(f"audit{f' ({label})' if label else ''}: {f!r}")
+        return rep
+
+    def manifest(self) -> dict:
+        """What a rerun needs to match this one: versions, platform, seeds, when and how it ran, and
+        ``SOURCE_DATE_EPOCH`` when it was set (then a rerun with the same value, versions and platform
+        reproduces the artifacts byte for byte)."""
+        from .. import FLAVOR, __version__
+        from ..serialization import source_date_epoch
+
+        epoch = source_date_epoch()
+        return {"axyvora": __version__, "flavor": FLAVOR, "python": platform.python_version(),
+                "numpy": np.__version__, "platform": platform.platform(), "machine": platform.machine(),
+                **({"source_date_epoch": epoch} if epoch is not None else {}),
+                "started": self.started, "quick": self.quick, "seeds": self.seeds}
 
     def metric(self, key: str, value: Any) -> Any:
         self.metrics[key] = float(value) if isinstance(value, (np.floating, np.integer)) else value
@@ -64,15 +130,58 @@ class Report:
     def to_dict(self) -> dict:
         return {"name": self.name, "title": self.title, "quick": self.quick, "passed": self.passed,
                 "metrics": self.metrics, "timings_s": {k: round(v, 4) for k, v in self.timings.items()},
-                "gates": self.gates, "notes": self.notes}
+                "gates": self.gates, "notes": self.notes, "artifacts": self.artifacts, "card": self.card,
+                "manifest": self.manifest()}
+
+    def model_card(self) -> str:
+        """A model card (Markdown): purpose, users, out-of-scope uses, data, evaluation (metrics and every
+        gate), limitations, ethical considerations, the artifacts with their SHA-256, and the environment."""
+        c, m = self.card, self.manifest()
+        lines = [f"# Model card: {self.title}", "",
+                 f"Generated by `axyvora.usecases.{self.name}` ({'quick' if self.quick else 'full'} run) on "
+                 f"{self.started}. Every number below was measured in that run.", ""]
+        for key, heading in (("intended_use", "Intended use"), ("users", "Intended users"),
+                             ("out_of_scope", "Out of scope"), ("data", "Data")):
+            if c.get(key):
+                lines += [f"## {heading}", "", c[key], ""]
+        lines += ["## Evaluation", "", "| Metric | Value |", "|---|---|"]
+        lines += [f"| {_cell(k)} | {_cell(v)} |" for k, v in self.metrics.items()]
+        lines += ["", "## Quality gates", "",
+                  f"{sum(g['passed'] for g in self.gates)} of {len(self.gates)} passed.", "",
+                  "| Gate | Result | Evidence |", "|---|---|---|"]
+        lines += [f"| {_cell(g['gate'])} | {'pass' if g['passed'] else '**FAIL**'} | {_cell(g['detail'])} |"
+                  for g in self.gates]
+        for key, heading in (("limitations", "Limitations"), ("ethics", "Ethical considerations")):
+            if c.get(key):
+                lines += ["", f"## {heading}", "", c[key]]
+        if self.notes:
+            lines += ["", "## Notes", ""] + [f"* {n}" for n in self.notes]
+        if self.artifacts:
+            epoch = m.get("source_date_epoch")
+            if epoch is not None:
+                how = (f"Exported with `SOURCE_DATE_EPOCH={epoch}`: the files do not record when they were written, "
+                       "so a rerun with the same value, seeds, versions and platform can be checked against these "
+                       "SHA-256.")
+            else:
+                how = ("The files record when they were exported; with `SOURCE_DATE_EPOCH` set, a rerun with the "
+                       "same seeds, versions and platform gives byte-identical files that can be checked against the "
+                       "SHA-256.")
+            lines += ["", "## Artifacts", "", how, "", "| File | Kind | Bytes | SHA-256 |", "|---|---|---|---|"]
+            lines += [f"| {_cell(a['file'])} | {_cell(a['kind'])} | {a['bytes']:,} | `{a['sha256']}` |"
+                      for a in self.artifacts]
+        lines += ["", "## Environment", "", "| | |", "|---|---|"]
+        lines += [f"| {k} | {_cell(v)} |" for k, v in m.items() if k not in ("seeds", "started", "quick")]
+        lines += [f"| seed: {_cell(k)} | {v} |" for k, v in m["seeds"].items()]
+        return "\n".join(lines) + "\n"
 
     def to_markdown(self) -> str:
         lines = [f"## {self.title}", "", "| Metric | Value |", "|---|---|"]
-        lines += [f"| {k} | {_fmt(v)} |" for k, v in self.metrics.items()]
+        lines += [f"| {_cell(k)} | {_cell(v)} |" for k, v in self.metrics.items()]
         lines += ["", "| Stage | Seconds |", "|---|---|"]
         lines += [f"| {k} | {v:.2f} |" for k, v in self.timings.items()]
         lines += ["", "| Gate | Result | Detail |", "|---|---|---|"]
-        lines += [f"| {g['gate']} | {'pass' if g['passed'] else '**FAIL**'} | {g['detail']} |" for g in self.gates]
+        lines += [f"| {_cell(g['gate'])} | {'pass' if g['passed'] else '**FAIL**'} | {_cell(g['detail'])} |"
+                  for g in self.gates]
         if self.notes:
             lines += [""] + [f"* {n}" for n in self.notes]
         return "\n".join(lines)
@@ -93,6 +202,11 @@ def _fmt(v: Any) -> str:
     if isinstance(v, float):
         return f"{v:.4g}"
     return str(v)
+
+
+def _cell(v: Any) -> str:
+    """A value for a Markdown table cell: formatted, with ``|`` escaped so it stays in its column."""
+    return _fmt(v).replace("|", "\\|")
 
 
 def workdir_for(name: str, workdir: Optional[str]) -> str:
@@ -119,6 +233,7 @@ def main(run: Callable[..., Report], argv: Optional[list] = None) -> Optional[Re
     parser.add_argument("--quick", action="store_true", help="smaller data, fewer epochs (CI smoke run)")
     parser.add_argument("--workdir", help="where to write models and reports (default: a temporary directory)")
     parser.add_argument("--json", help="write the report as JSON")
+    parser.add_argument("--card", help="write the model card (Markdown) here")
     notebook = _in_notebook()
     if notebook and argv is None:
         args = parser.parse_known_args()[0]  # the kernel runs with `-f kernel.json`; `%run x.py --quick` works
@@ -129,6 +244,9 @@ def main(run: Callable[..., Report], argv: Optional[list] = None) -> Optional[Re
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(report.to_dict(), f, indent=2)
+    if args.card:
+        with open(args.card, "w", encoding="utf-8") as f:
+            f.write(report.model_card())
     if notebook:
         return report
     sys.exit(0 if report.passed else 1)

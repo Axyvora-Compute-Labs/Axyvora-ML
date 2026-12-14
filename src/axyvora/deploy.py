@@ -22,7 +22,6 @@ made dynamic along that axis; export raises an explanatory error instead.
 
 from __future__ import annotations
 
-import datetime as _dt
 import io
 import itertools
 import json
@@ -51,7 +50,7 @@ from .jit.graph import (
     resolve_function,
 )
 from .jit.tracer import RANDOM_OPS, Node, scope_stack
-from .serialization import FILE_MODE, load_safetensors_bytes, safetensors_bytes
+from .serialization import FILE_MODE, export_time, load_safetensors_bytes, safetensors_bytes, zip_entry
 from .tree import tree_unflatten
 
 __all__ = ["export", "load_model", "ExportedProgram", "InferenceSession", "TensorSpec", "ExportError", "to_javascript",
@@ -217,7 +216,7 @@ class ExportedProgram:
         return {
             "format": FORMAT,
             "producer": f"axyvora-ml {__version__}",
-            "created": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+            "created": export_time(),  # SOURCE_DATE_EPOCH when set: the same model gives the same file
             "metadata": self.metadata,
             "inputs": [s.to_json() for s in self.inputs],
             "outputs": [s.to_json() for s in self.outputs],
@@ -235,8 +234,10 @@ class ExportedProgram:
     def to_bytes(self) -> bytes:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("graph.json", json.dumps(self.manifest(), indent=1), compress_type=zipfile.ZIP_DEFLATED)
-            zf.writestr("weights.safetensors", safetensors_bytes(self.weights), compress_type=zipfile.ZIP_STORED)
+            zf.writestr(zip_entry("graph.json"), json.dumps(self.manifest(), indent=1),
+                        compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr(zip_entry("weights.safetensors"), safetensors_bytes(self.weights),
+                        compress_type=zipfile.ZIP_STORED)
         return buf.getvalue()
 
     def save(self, path: str) -> str:

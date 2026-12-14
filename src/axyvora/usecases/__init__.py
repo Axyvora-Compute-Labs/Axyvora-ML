@@ -2,12 +2,17 @@
 
 Each use case generates data with the structure of the real problem, trains, compares against the
 baselines a practitioner would use, makes a business decision with the model, ships it (export,
-serving or firmware), and ends with quality gates: named pass/fail checks.
+serving or firmware), and ends with quality gates: named pass/fail checks. Each run also records
+the SHA-256 of every file it ships, audits the shipped model's parameters and writes a model card.
 
 * ``fraud_detection``: card-transaction fraud with cost-sensitive alerts, served over HTTP with a
   registry entry and a drift monitor
 * ``demand_forecasting``: 14-day forecasts for 40 SKUs that drive replenishment orders
 * ``predictive_maintenance``: vibration diagnosis as int8 C firmware for a microcontroller
+* ``benefits_triage``: routing public-benefit claims to review, fairly across groups, with reasons
+* ``network_intrusion``: known attacks and an attack family never seen in training, at a
+  false-alarm budget
+* ``federated_agencies``: one model across agencies that keep their records, with secure aggregation
 
 They are installed with the package, so they run anywhere it is installed::
 

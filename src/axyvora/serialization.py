@@ -8,17 +8,23 @@
   `safetensors <https://github.com/huggingface/safetensors>`_ format natively,
   for interoperability with the Hugging Face ecosystem.
 * Writes are atomic (temp file + rename), so a crash never leaves a corrupt checkpoint.
+* Exported files (``.axm`` models, firmware bundles) take the times they record from
+  ``SOURCE_DATE_EPOCH`` when it is set (:func:`source_date_epoch`), so exporting the same model
+  again gives a byte-identical file with the same SHA-256.
 """
 
 from __future__ import annotations
 
+import datetime as _dt
 import io
 import json
 import os
 import struct
 import tempfile
+import time
+import zipfile
 from collections import OrderedDict
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import numpy as np
 
@@ -38,6 +44,50 @@ def _new_file_mode() -> int:
 
 #: permissions of newly written files: what ``open(path, "w")`` would give (temp files start as 0600)
 FILE_MODE = _new_file_mode()
+
+#: 1980-01-01 00:00:00 and 2107-12-31 23:59:58 UTC: the earliest and latest times a ZIP entry can record
+_ZIP_FIRST, _ZIP_LAST = 315532800, 4354819198
+#: 9999-12-31 23:59:59 UTC: the latest time an ISO 8601 date can show
+_LAST_SECOND = 253402300799
+
+
+def source_date_epoch() -> Optional[int]:
+    """The ``SOURCE_DATE_EPOCH`` environment variable (seconds since 1970-01-01 UTC), or ``None`` when it is
+    unset or empty.
+
+    Set, it replaces the current time in the files Axyvora exports (``.axm`` models, firmware bundles):
+    exporting the same weights gives the same bytes, so a rebuild can be checked against a recorded
+    SHA-256 (https://reproducible-builds.org/specs/source-date-epoch/). A value that is not a
+    non-negative integer is an error, as the specification asks, rather than silently ignored.
+    """
+    value = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    if not value:
+        return None
+    if not (value.isascii() and value.isdigit()) or int(value) > _LAST_SECOND:
+        raise ValueError("SOURCE_DATE_EPOCH must be a whole number of seconds since 1970-01-01 UTC, before the "
+                         f"year 10000, got {value!r}")
+    return int(value)
+
+
+def export_time() -> str:
+    """The time an export records (ISO 8601, UTC, whole seconds): ``SOURCE_DATE_EPOCH`` when set, else now."""
+    t = source_date_epoch()
+    now = _dt.datetime.now(_dt.timezone.utc) if t is None else _dt.datetime.fromtimestamp(t, _dt.timezone.utc)
+    return now.isoformat(timespec="seconds")
+
+
+def zip_entry(name: str, mode: int = 0o600) -> Union[str, zipfile.ZipInfo]:
+    """What to pass ``ZipFile.writestr`` for an entry ``name``. With ``SOURCE_DATE_EPOCH`` set: a
+    ``ZipInfo`` with that time (UTC, so the time zone does not matter; within 1980-2107, the times a
+    ZIP entry can hold), Unix permissions ``mode`` and Unix as the creating system, so Windows and
+    Unix give the same bytes. Unset: ``name`` itself, so the entry gets the current time as before."""
+    t = source_date_epoch()
+    if t is None:
+        return name
+    info = zipfile.ZipInfo(name, date_time=time.gmtime(min(max(t, _ZIP_FIRST), _ZIP_LAST))[:6])
+    info.create_system = 3  # Unix: the default is the machine's system (0 on Windows)
+    info.external_attr = mode << 16
+    return info
 
 
 def _atomic_write(path: str, data: bytes) -> None:

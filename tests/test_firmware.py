@@ -178,6 +178,25 @@ def test_bundles_detect_tampering_and_bad_keys(tmp_path):
         firmware.verify_bundle(str(extra))
 
 
+
+def test_bundle_with_source_date_epoch_is_byte_identical(tmp_path, monkeypatch):
+    """Reproducible builds: with ``SOURCE_DATE_EPOCH`` a bundle's entries carry that time and fixed permissions,
+    not the files' modification times, so bundling the same firmware again gives the same bytes."""
+    import hashlib
+
+    fw = firmware.build(mlp(nn.ReLU()), str(tmp_path / "fw"), example_inputs=example(), name="net")
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1765843200")  # 2025-12-16 00:00:00 UTC
+    first = firmware.bundle(fw, str(tmp_path / "a.axfw"), key=b"k", version="1.0.0")
+    for f in os.listdir(fw.directory):  # the build is touched, as a copy or a checkout would do
+        os.utime(os.path.join(fw.directory, f), (1_600_000_000, 1_600_000_000))
+    second = firmware.bundle(fw, str(tmp_path / "b.axfw"), key=b"k", version="1.0.0")
+    digest = [hashlib.sha256(open(p, "rb").read()).hexdigest() for p in (first, second)]
+    assert digest[0] == digest[1]
+    with zipfile.ZipFile(first) as zf:
+        assert {i.date_time for i in zf.infolist()} == {(2025, 12, 16, 0, 0, 0)}
+        assert {i.external_attr >> 16 for i in zf.infolist()} == {0o644}
+    assert firmware.verify_bundle(first, key=b"k")["version"] == "1.0.0"
+
 def test_cli(tmp_path, capsys, monkeypatch):
     path = str(tmp_path / "m.axm")
     ax.export(mlp(nn.ReLU(), nn.ReLU()), example(), path)

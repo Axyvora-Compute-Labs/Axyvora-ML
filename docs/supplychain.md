@@ -13,6 +13,7 @@ uses only the standard library and pip, so it is part of the runtime package too
 | `axyvora bundle verify` | check every file of a bundle before it is installed |
 | `install.sh --offline` | install a bundle with no network access (`pip --no-index --require-hashes`) |
 | `axyvora sbom` | CycloneDX 1.5 SBOM of an environment or a bundle |
+| `SOURCE_DATE_EPOCH` | exported models and firmware bundles that are byte-identical when rebuilt ([below](#reproducible-model-files)) |
 
 ## The installers
 
@@ -108,6 +109,27 @@ The SBOM is CycloneDX 1.5 JSON (checked against the specification's schema) with
 component, its name, version, purl, licence, author and, for a bundle, the wheel's SHA-256, and
 which components each one depends on: the minimum elements of the NTIA guidance. A dependency is
 listed when the package requires it outside of an extra.
+
+## Reproducible model files
+
+An exported model (`.axm`) or firmware bundle (`.axfw`) records when it was written, so exporting
+the same weights twice gives two files with different SHA-256. With the
+[`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/) environment variable
+set (seconds since 1970-01-01 UTC, usually the time of the commit being built), the file records that
+time instead (in `graph.json` and in its ZIP entries, in UTC, with fixed permissions), so the same
+weights give the same bytes:
+
+```bash
+export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)     # PowerShell: $env:SOURCE_DATE_EPOCH = "1765843200"
+python -m axyvora.usecases.fraud_detection --workdir build --card build/card.md
+shasum -a 256 build/fraud.axm      # the card's Artifacts table has the same SHA-256; Linux: sha256sum
+```
+
+The use cases record the value in their manifest and model card. A rebuild matches when the training
+is deterministic too: same seeds, same versions of Axyvora ML and NumPy, same platform. All six use
+cases were run twice this way (quick mode, macOS on an Apple M2): every metric except timings, and
+every artifact's SHA-256, came out the same. A value that is not a whole number of seconds is an
+error rather than ignored, as the specification asks. Unset, nothing changes.
 
 ## From Python
 

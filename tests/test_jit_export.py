@@ -291,3 +291,57 @@ def test_export_keeps_zero_dim_constants_and_inputs_zero_dim():
     y, c, s1 = sess.run(np.ones(2, np.float32), np.asarray(4.0, np.float32))
     assert y.shape == (2,) and c.shape == () and s1.shape == ()
     assert float(c) == 6.0 and float(s1) == 5.0
+
+
+def test_export_with_source_date_epoch_is_byte_identical(tmp_path, monkeypatch):
+    """Reproducible builds: with ``SOURCE_DATE_EPOCH`` the file records that time (in ``graph.json`` and in its
+    ZIP entries) instead of the clock, so exporting the same model again gives the same bytes and SHA-256."""
+    import hashlib
+    import json
+    import time
+    import zipfile
+
+    ax.manual_seed(0)
+    model = nn.Sequential(nn.Linear(4, 8), nn.ReLU(), nn.Linear(8, 2)).eval()
+    x = ax.randn(3, 4)
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1765843200")  # 2025-12-16 00:00:00 UTC
+    paths = []
+    for i, clock in enumerate((1_700_000_000.0, 1_800_000_000.0)):  # two exports, years apart on the clock
+        monkeypatch.setattr(time, "time", lambda c=clock: c)
+        paths.append(str(tmp_path / f"m{i}.axm"))
+        ax.export(model, x, paths[-1], dynamic_batch=True)
+    monkeypatch.undo()
+    digests = {hashlib.sha256(open(p, "rb").read()).hexdigest() for p in paths}
+    assert len(digests) == 1
+    with zipfile.ZipFile(paths[0]) as zf:
+        assert {i.date_time for i in zf.infolist()} == {(2025, 12, 16, 0, 0, 0)}
+        assert {i.create_system for i in zf.infolist()} == {3}  # Unix on every OS, so Windows gives the same bytes
+        assert json.loads(zf.read("graph.json"))["created"] == "2025-12-16T00:00:00+00:00"
+    with ax.no_grad():
+        np.testing.assert_allclose(ax.load_model(paths[0]).run(x), model(x).numpy(), rtol=1e-6)
+
+    # unset: the time of the export, as before
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    path = str(tmp_path / "now.axm")
+    before = time.time()
+    ax.export(model, x, path)
+    with zipfile.ZipFile(path) as zf:
+        created = json.loads(zf.read("graph.json"))["created"]
+    import datetime as dt
+    assert before - 2 <= dt.datetime.fromisoformat(created).timestamp() <= time.time() + 1
+
+    # before 1980 (ZIP's first date) the entries say 1980-01-01; anything but whole seconds is an error
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+    ax.export(model, x, path)
+    with zipfile.ZipFile(path) as zf:
+        assert {i.date_time for i in zf.infolist()} == {(1980, 1, 1, 0, 0, 0)}
+        assert json.loads(zf.read("graph.json"))["created"] == "1970-01-01T00:00:00+00:00"
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "5000000000")  # 2128: after ZIP's last date, still a valid time
+    ax.export(model, x, path)
+    with zipfile.ZipFile(path) as zf:
+        assert {i.date_time for i in zf.infolist()} == {(2107, 12, 31, 23, 59, 58)}
+        assert json.loads(zf.read("graph.json"))["created"] == "2128-06-11T08:53:20+00:00"
+    for bad in ("yesterday", "-5", "1.5", "\u00b2", "99999999999999"):
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", bad)
+        with pytest.raises(ValueError, match="SOURCE_DATE_EPOCH"):
+            ax.export(model, x, path)

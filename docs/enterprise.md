@@ -15,6 +15,9 @@ tools are in [Supply chain](supplychain.md); this page is the procedure.
 | A bill of materials | `axyvora sbom`: CycloneDX 1.5 with names, versions, purls, licences, authors, hashes and dependencies |
 | No root or administrator rights | everything installs into a virtual environment owned by the user |
 | No telemetry | Axyvora sends nothing anywhere on its own (see [Network connections](#network-connections)) |
+| A model file can be rebuilt and compared | with `SOURCE_DATE_EPOCH` set, exported models and firmware bundles are byte-identical for the same weights ([reproducible model files](supplychain.md#reproducible-model-files)) |
+| A model's weights can be inspected before it ships | `axyvora audit MODEL --fail-on critical` as a release gate (NaN or infinite weights fail it); `--diff` against the version in production ([Model audit](audit.md)) |
+| Each use case documents itself | a model card per run: intended use, out-of-scope uses, data, every quality gate with its evidence, limitations, the SHA-256 of each file shipped, seeds and versions ([Use cases](usecases.md#model-cards-and-audit-trail)) |
 
 ## Procedures
 

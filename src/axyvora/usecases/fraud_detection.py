@@ -136,12 +136,23 @@ def _one_hot_features(d: dict, mean: np.ndarray, std: np.ndarray) -> np.ndarray:
 
 def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
     rep = Report("fraud_detection", "Card-fraud scoring (imbalanced, cost-sensitive, served)", quick)
+    rep.describe(
+        intended_use="Scoring card transactions in real time and ranking them for fraud review; the alert threshold "
+                     "minimises the expected cost (missed fraud plus review cost) on validation data.",
+        users="Payments risk teams and the analysts who review alerts.",
+        out_of_scope="Declining transactions without a person reviewing them; populations or merchant mixes it was "
+                     "not trained on; credit, eligibility or any other decision about a person.",
+        data="Synthetic transactions from axyvora.usecases.fraud_detection.generate (log-normal amounts, daily "
+             "cycle, merchant categories with different risk, about 1.4% fraud), split by time into train, "
+             "validation and test days.",
+        limitations="The data are synthetic: the numbers show what the pipeline does, not what it would score on "
+                    "real transactions. Retrain and validate on your own data, and watch the drift monitor.")
     work = workdir_for("fraud", workdir)
     n = 40_000 if quick else 120_000
     with rep.timed("generate"):
-        data = generate(n, seed=7)
-        normal_week = generate(8_000, seed=8)
-        shifted_week = generate(8_000, seed=9, shift=True)
+        data = generate(n, seed=rep.seed("transactions", 7))
+        normal_week = generate(8_000, seed=rep.seed("normal_week", 8))
+        shifted_week = generate(8_000, seed=rep.seed("shifted_week", 9), shift=True)
     i_tr, i_va = int(0.7 * n), int(0.85 * n)
     split = {k: {f: v[a:b] for f, v in data.items()} for k, (a, b) in
              {"train": (0, i_tr), "val": (i_tr, i_va), "test": (i_va, n)}.items()}
@@ -153,7 +164,8 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
 
     # -- baseline: logistic regression on standardised features + one-hot merchant category
     with rep.timed("baseline_fit"):
-        sub = np.random.default_rng(0).choice(len(tr["y"]), min(len(tr["y"]), 30_000), replace=False)
+        sub = np.random.default_rng(rep.seed("baseline_sample", 0)).choice(len(tr["y"]), min(len(tr["y"]), 30_000),
+                                                                           replace=False)
         lr = ax.ml.LogisticRegression(C=1.0, max_iter=200).fit(_one_hot_features({k: v[sub] for k, v in tr.items()},
                                                                                  mean, std), tr["y"][sub])
         p_base = lr.predict_proba(_one_hot_features(te, mean, std))[:, 1]
@@ -161,7 +173,7 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
     rep.metric("oracle_pr_auc", average_precision_score(te["y"], te["true_p"]))  # true fraud probability: the ceiling
 
     # -- model
-    ax.manual_seed(0)
+    ax.manual_seed(rep.seed("training", 0))
     net = FraudNet(mean, std)
     trainer = ax.Trainer(net, ax.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=1e-4),
                          loss_fn=lambda logit, y: F.binary_cross_entropy_with_logits(logit, y.astype(np.float32)),
@@ -169,7 +181,7 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
                          verbose=0)
     with rep.timed("train"):
         trainer.fit(ax.data.DataLoader(ax.data.TensorDataset(tr["x_num"], tr["x_cat"], tr["y"]), batch_size=512,
-                                       shuffle=True, seed=0),
+                                       shuffle=True, seed=rep.seed("batches", 0)),
                     val_data=(va["x_num"], va["x_cat"], va["y"]), epochs=20, batch_size=4096)
     rep.metric("epochs_trained", trainer.epoch + 1)
 
@@ -204,6 +216,8 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
     max_diff = parity(session, served, (te["x_num"][:512], te["x_cat"][:512]))
     rep.metric("export_parity_max_abs", max_diff)
     rep.metric("model_file_kb", os.path.getsize(path) / 1024)
+    rep.artifact(path, "model (.axm)")
+    rep.audit(path)
     registry = ax.tracking.ModelRegistry(os.path.join(work, "registry"))
     version = registry.register("fraud", path, metrics={k: rep.metrics[k] for k in ("model_pr_auc",
                                                                                      "cost_saved_share")},

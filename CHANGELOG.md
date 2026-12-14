@@ -20,9 +20,9 @@ All notable changes to this project are documented here. The format follows
   file. `axyvora sbom` writes a CycloneDX 1.5 SBOM (valid against the specification's schema) of an
   environment or a bundle. Releases now carry the installers, listed in `SHA256SUMS` and attested.
 - **Model audit (`axyvora.audit`).** `axyvora audit MODEL` gives exact statistics of every parameter tensor
-  (streamed in float64, so 133M parameters take about 2 seconds and 190 MB), per-module totals and
-  findings: NaN/Inf, dead units, all-zero matrices, extreme values, high int8 quantization error and
-  tied weights; `--diff OTHER` compares two versions tensor by tensor, `--html` writes a
+  (streamed in float64: 124M parameters with GPT-2-small shapes take 2-2.7 s and 135 MiB), per-module
+  totals and findings: NaN/Inf, dead units, all-zero matrices, extreme values, high int8 quantization
+  error and tied weights; `--diff OTHER` compares two versions tensor by tensor, `--html` writes a
   self-contained parameter explorer (histograms, weight heatmaps, a sortable table, light and dark),
   and `--fail-on critical` makes it a release gate. `axyvora decompile` turns an `.axm` or `.onnx`
   model into `model.py`, an `nn.Module` listing every operation of the exported graph with its shape,
@@ -30,11 +30,30 @@ All notable changes to this project are documented here. The format follows
   `axyvora compile` exports it back, with the same parameter names.
 - **`docs/enterprise.md`**: procedures for managed and air-gapped machines and internal mirrors, the
   supported platforms, every network connection Axyvora can make, and where it writes.
+- **Three use cases for public-sector and regulated work** (`python -m axyvora.usecases`, now six):
+  `benefits_triage` routes benefit claims to review with a fairness-checked model (gaps in unneeded
+  reviews and in caught issues between groups, no protected attribute or proxy among the inputs,
+  reasons checked by a deletion test; the model can only fast-track or review, never deny);
+  `network_intrusion` pairs a classifier for known attacks with an autoencoder that catches an attack
+  family held out of training, at a false-alarm budget; `federated_agencies` trains one model across
+  agencies that keep their records, with secure aggregation, a trimmed mean against a corrupted
+  agency, a membership-inference test, and DP-FedAvg's privacy cost measured and reported.
+- **Model cards and an audit trail for every use case.** Each run records the files it ships with
+  their SHA-256, audits the parameters of each shipped model as a gate (`axyvora.audit`), keeps a
+  manifest (versions, platform, seeds) and writes a model card: intended use, out-of-scope uses, data,
+  every gate with its evidence, limitations, artifacts. `--card FILE` for one use case;
+  `python -m axyvora.usecases --out DIR` writes `<name>.card.md` for each. New `Report` methods:
+  `describe`, `seed`, `artifact`, `audit`, `manifest`, `model_card`.
+- **Reproducible model files.** With `SOURCE_DATE_EPOCH` set, `.axm` exports and `.axfw` firmware
+  bundles record that time instead of the clock, so the same weights give a byte-identical file that
+  can be checked against a recorded SHA-256. Unset, nothing changes.
 
 ### Fixed
 
 - `tools/check_dist.py` checks that both wheels ship every data file of the package (templates,
   `py.typed`), so a file missing from `package-data` fails the build instead of the installed package.
+- Use-case reports: a `|` in a gate's detail (`max |exported - eager|`) split its row of the Markdown
+  tables in `REPORT.md`; table cells now escape it.
 
 ## [0.3.0] - 2026-12-14
 

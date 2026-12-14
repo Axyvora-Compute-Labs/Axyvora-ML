@@ -40,8 +40,10 @@ rep.groups()                # parameters per module: model.layers.3, model.embed
 The moments are exact: computed in float64 over the tensor in chunks of 4M values and combined
 with Chan's parallel algorithm, so memory stays bounded and a large mean does not cost precision.
 The int8 error is the relative L2 error of a symmetric round trip per output channel, exact and
-streamed the same way. On 133M parameters, `stats` takes about 2 seconds and 190 MB of extra memory
-(Apple M2). Histograms use at most 1M values, taken at a fixed stride (`sampled` says when).
+streamed the same way. On the 124M parameters of a GPT-2-small-shaped model (148 tensors, 475 MiB),
+`stats` takes 2.0-2.7 seconds with a peak of 135 MiB above the weights, and `diff` against a second
+version 0.7-1.0 seconds (Apple M2 in Low Power Mode). Histograms use at most 1M values, taken at a
+fixed stride (`sampled` says when).
 
 ## Diffs
 
@@ -109,7 +111,8 @@ order, with the module it came from and the shape it produced for example inputs
 
 `axyvora compile` runs the file's `build()` (it returns the model and example inputs) and exports it
 with the file's `EXPORT` settings (the original input and output names and dynamic axes). Compiling a
-file runs its code, as `python` would.
+file runs its code, as `python` would. With `SOURCE_DATE_EPOCH` set, compiling the same file again
+gives a byte-identical `.axm` ([reproducible model files](supplychain.md#reproducible-model-files)).
 
 ```python
 src = audit.decompile("model.onnx", "src/")   # ONNX too; or a module with example_inputs=

@@ -40,6 +40,7 @@ import numpy as np
 
 from . import _chain
 from ._version import __version__
+from .serialization import source_date_epoch, zip_entry
 
 __all__ = ["Target", "TARGETS", "FirmwareBuild", "FirmwareError", "targets", "build", "simulate", "verify", "bundle",
            "verify_bundle", "find_compiler"]
@@ -530,8 +531,12 @@ def bundle(build_or_dir: Union[FirmwareBuild, str], path: str, key: Optional[byt
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for f in names:
-            zf.write(os.path.join(directory, f), f)
-        zf.writestr("bundle.json", json.dumps(manifest, indent=2, sort_keys=True))
+            if source_date_epoch() is None:
+                zf.write(os.path.join(directory, f), f)
+            else:  # SOURCE_DATE_EPOCH: fixed times and permissions, so the same firmware gives the same bundle
+                with open(os.path.join(directory, f), "rb") as src:
+                    zf.writestr(zip_entry(f, 0o644), src.read())
+        zf.writestr(zip_entry("bundle.json", 0o644), json.dumps(manifest, indent=2, sort_keys=True))
     return path
 
 
