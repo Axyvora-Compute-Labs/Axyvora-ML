@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Verified and offline installs (`axyvora.supplychain`).** Release installers `install.sh` (bash 3.2
+  and later, macOS and Linux) and `install.ps1` (Windows PowerShell 5.1 and PowerShell 7) create a
+  virtual environment, check the wheel against the release's `SHA256SUMS` (and, with
+  `--verify-attestation`, GitHub's build provenance), install with wheels only, remove a conflicting
+  `axyvora-runtime`/`axyvora-ml`, and check the result; `--base-url` takes a mirror or a file share.
+  `axyvora bundle create` collects a release and every dependency as wheels for any supported Python
+  and platform (another machine's through uv), pinned by SHA-256 in `requirements.lock`, with
+  `SHA256SUMS`, a CycloneDX SBOM and the installers; `install.sh --offline` installs it with
+  `pip --no-index --require-hashes`. `axyvora bundle verify` names any changed, missing or unlisted
+  file. `axyvora sbom` writes a CycloneDX 1.5 SBOM (valid against the specification's schema) of an
+  environment or a bundle. Releases now carry the installers, listed in `SHA256SUMS` and attested.
+- **`docs/enterprise.md`**: procedures for managed and air-gapped machines and internal mirrors, the
+  supported platforms, every network connection Axyvora can make, and where it writes.
+
+### Fixed
+
+- `tools/check_dist.py` checks that both wheels ship every data file of the package (templates,
+  `py.typed`), so a file missing from `package-data` fails the build instead of the installed package.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

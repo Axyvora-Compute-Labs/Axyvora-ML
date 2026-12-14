@@ -80,6 +80,10 @@ def check(dist: str, version: Optional[str] = None) -> tuple:
         for need in ("axyvora/py.typed", "axyvora/__main__.py", "axyvora/_facets.py", "axyvora/viewer/_template.py"):
             if need not in names:
                 problems.append(f"{os.path.basename(main_whl)}: {need} is missing")
+        for need in _data_files():  # setuptools ships only the data files pyproject.toml lists
+            if need not in names:
+                problems.append(f"{os.path.basename(main_whl)}: data file {need} is missing "
+                                "(add it to [tool.setuptools.package-data])")
         if any(n.startswith("tests/") or "/tests/test_" in n and "_templates" not in n for n in names):
             problems.append(f"{os.path.basename(main_whl)}: test files leaked into the wheel")
         meta = _metadata(names, z.read)
@@ -99,6 +103,11 @@ def check(dist: str, version: Optional[str] = None) -> tuple:
                 problems.append(f"{os.path.basename(rt_whl)}: training-only {rel} must not be shipped")
         if "axyvora/_flavor.py" not in names:
             problems.append(f"{os.path.basename(rt_whl)}: axyvora/_flavor.py is missing")
+        excluded = [f"axyvora/{rel}" for rel in _runtime_excludes()]
+        for need in _data_files():
+            if not any(need == x or need.startswith(x + "/") for x in excluded) and need not in names:
+                problems.append(f"{os.path.basename(rt_whl)}: data file {need} is missing "
+                                "(add it to package-data in tools/build_runtime.py)")
         meta = _metadata(names, z.read)
         if f"Version: {version}" not in meta or "Name: axyvora-runtime" not in meta:
             problems.append(f"{os.path.basename(rt_whl)}: METADATA name/version mismatch")
@@ -116,6 +125,18 @@ def check(dist: str, version: Optional[str] = None) -> tuple:
                 problems.append(f"{os.path.basename(sdist)}: {need} is missing")
         summary.append(f"{os.path.basename(sdist)}: {len(names)} entries, {os.path.getsize(sdist) / 1e3:.0f} kB")
     return problems, summary
+
+
+def _data_files() -> list:
+    """Every file of the package that is not Python source (templates, py.typed, ...), as wheel paths."""
+    found = []
+    for dirpath, dirnames, files in os.walk(SRC):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for f in files:
+            if not f.endswith((".py", ".pyc")):
+                rel = os.path.relpath(os.path.join(dirpath, f), os.path.dirname(SRC)).replace(os.sep, "/")
+                found.append(rel)
+    return sorted(found)
 
 
 def main(argv: Optional[list] = None) -> int:

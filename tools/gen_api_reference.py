@@ -94,6 +94,9 @@ MODULES = [
     ("axyvora.usecases",
      "End-to-end use cases with quality gates: fraud detection, demand forecasting, predictive maintenance",
      None),
+    ("axyvora.supplychain",
+     "Verified installs: installers, offline (air-gapped) bundles with hash-pinned locks, checksums and SBOMs",
+     None),
 ]
 
 

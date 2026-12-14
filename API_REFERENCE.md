@@ -80,6 +80,7 @@ Generated from the code by `python tools/gen_api_reference.py` — every public 
 * [`axyvora.accel`](#axyvoraaccel) — Compiler-accelerated execution: optimize() over every backend, graph-break reports, memory limits, benchmarks
 * [`axyvora.numeric`](#axyvoranumeric) — Numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr, Bottleneck, CuPy, JAX and Dask, with device detection, explicit conversion and automatic selection
 * [`axyvora.usecases`](#axyvorausecases) — End-to-end use cases with quality gates: fraud detection, demand forecasting, predictive maintenance
+* [`axyvora.supplychain`](#axyvorasupplychain) — Verified installs: installers, offline (air-gapped) bundles with hash-pinned locks, checksums and SBOMs
 
 ## axyvora
 
@@ -1182,7 +1183,7 @@ Attributions and adversarial robustness.
 | Name | Signature | Summary |
 |---|---|---|
 | `attribution_heatmap` | `attribution_heatmap(attr: Any, image: Any = None, alpha: float = 0.6) -> np.ndarray` | RGB ``uint8`` heatmap ``(H, W, 3)`` of a 2-D attribution (optionally blended over a grey/RGB image). |
-| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10a1e4ae0>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
+| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10ca2cb80>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
 | `input_x_gradient` | `input_x_gradient(model: Model, x: Any, target: Any = None) -> Tensor` |  |
 | `integrated_gradients` | `integrated_gradients(model: Model, x: Any, target: Any = None, baseline: Any = None, steps: int = 50, batch_size: int = 512, re...)` | Integrated gradients with the trapezoidal rule over ``steps`` intervals. |
 | `pgd` | `pgd(model: Model, x: Any, y: Any, eps: float, alpha: Optional[float] = None, steps: int = 10, norm: str = linf...)` | Projected gradient descent attack within an ``eps`` ball (``norm="linf"`` or ``"l2"``). |
@@ -1743,8 +1744,8 @@ Suites: curated toolkits per team, doctor checks and environment files.
 | Name | Signature | Summary |
 |---|---|---|
 | `Check` | `Check(/, *args, **kwargs)` | One line of a :func:`doctor` report. ``status`` is ``ok``, ``missing`` (optional) or ``error``. |
-| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x108c77920>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
-| `environment` | `environment(name: str, fmt: str = conda, package: str = axyvora-ml, python: str = 3.12) -> str` | An environment file for suite ``name``. |
+| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x10b4439c0>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
+| `environment` | `environment(name: str, fmt: str = conda, package: Optional[str] = None, python: str = 3.12) -> str` | An environment file for suite ``name``: Axyvora ML with the suite's extras. |
 | `get` | `get(name: str) -> Suite` | The suite called ``name``. |
 | `report` | `report(name: Optional[str] = None, rows: Optional[list] = None) -> str` | :func:`doctor` as text (ASCII only, so it prints on any console). |
 | `Suite` | `Suite(/, *args, **kwargs)` | One curated toolkit. |
@@ -1881,3 +1882,22 @@ End-to-end use cases with quality gates: fraud detection, demand forecasting, pr
 | `Report` | `Report(name: str, title: str, quick: bool) -> None` | Metrics, timings and pass/fail gates of one use-case run. |
 | `run` | `run(name: str, quick: bool = False, workdir: Optional[str] = None) -> Report` | Run the use case ``name`` in this process and return its :class:`Report`. |
 | `workdir_for` | `workdir_for(name: str, workdir: Optional[str]) -> str` |  |
+
+## axyvora.supplychain
+
+Verified installs: installers, offline (air-gapped) bundles with hash-pinned locks, checksums and SBOMs.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Bundle` | `Bundle(path: str) -> None` | A bundle on disk: ``path``, what it was made for (``info``, from ``bundle.json``) and its wheels. |
+| `BundleError` | `BundleError(/, *args, **kwargs)` | A bundle could not be made (a download, the resolution or a checksum failed). |
+| `create_bundle` | `create_bundle(outdir: str, *, python: Optional[str] = None, target: Optional[str] = None, runtime: bool = False, small: ...)` | Make an offline bundle in ``outdir`` for ``python`` (``"3.12"``; default: this one) on ``target`` (a :data:`TARGETS` name; default: this machine). |
+| `current_target` | `current_target() -> str` | This machine's entry in :data:`TARGETS` (``ValueError`` on another platform, such as Alpine). |
+| `installers` | `installers(outdir: str, repo: Optional[str] = None, version: Optional[str] = None, *, require_repo: bool = True) -> list` | Write ``install.sh`` and ``install.ps1`` for ``version`` (default: this one) of ``repo`` (default: the GitHub repository in this package's metadata) into ``outdir``; returns the paths. |
+| `read_sha256sums` | `read_sha256sums(path: str) -> dict` | ``{relative path: sha256}`` from a ``SHA256SUMS`` file (``sha256sum`` and ``shasum`` formats). |
+| `render_installer` | `render_installer(name: str, repo: Optional[str], version: str) -> str` | The text of ``install.sh`` or ``install.ps1`` for release ``version`` of GitHub repository ``repo`` (``None`` leaves it open: the script then asks git, or needs ``--base-url``). |
+| `sbom` | `sbom(bundle: Optional[str] = None) -> dict` | A CycloneDX 1.5 SBOM (a JSON-ready dict) of the wheels in ``bundle``, or of the packages installed in this environment. It has every component's name, version, purl, licence and author, SHA-256 hashes for bundled wheels, and who depends on whom: the NTIA minimum elements. |
+| `sha256_file` | `sha256_file(path: str) -> str` | Hex SHA-256 of a file, read in 1 MiB blocks. |
+| `TARGETS` | `TARGETS` |  |
+| `verify_bundle` | `verify_bundle(path: str) -> list` | Problems with the bundle at ``path`` (``[]`` when every file matches ``SHA256SUMS``, every wheel is listed there, and ``requirements.lock`` pins each wheel by the hash it has). |
+| `write_sha256sums` | `write_sha256sums(root: str, files: Iterable[str], name: str = SHA256SUMS) -> str` | Write ``<sha256>  <path>`` lines (paths relative to ``root``, with ``/``) in the ``sha256sum`` format. |

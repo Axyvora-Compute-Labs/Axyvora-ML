@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# Axyvora ML installer for macOS and Linux, for release __AXYVORA_VERSION__ of __AXYVORA_REPO__.
+#
+# Installs Axyvora ML into a virtual environment from its GitHub release (or a mirror of it, or an
+# offline bundle), after checking every downloaded file against the release's SHA256SUMS.
+# Nothing is compiled: dependencies come as ready-made wheels. Read it before you run it:
+#
+#   bash install.sh                       # the full library, into ~/venvs/axyvora
+#   bash install.sh --runtime             # inference only (load, run and serve exported models)
+#   bash install.sh --offline ./bundle    # air-gapped: from `axyvora bundle create ./bundle`
+#   bash install.sh --help                # every option
+#
+# Written by `axyvora installers`; works with the bash 3.2 that macOS ships.
+set -eu
+set -o pipefail
+
+REPO="${AXYVORA_REPO:-__AXYVORA_REPO__}"
+VERSION="${AXYVORA_VERSION:-__AXYVORA_VERSION__}"
+BASE_URL="${AXYVORA_BASE_URL:-}"
+VENV="${AXYVORA_VENV:-$HOME/venvs/axyvora}"
+PYTHON=""
+FLAVOR="full"          # full | small | runtime
+OFFLINE=""
+NO_VENV=0
+JUPYTER=0
+CHECK=0
+ALLOW_BUILD=0
+ATTEST=0
+REINSTALL=0
+QUIET="--quiet"
+
+say() { printf '%s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Install Axyvora ML into a virtual environment, checking every download against SHA256SUMS.
+
+usage: bash install.sh [options]
+
+  --version X.Y.Z      the release to install (default: the one this script came with)
+  --runtime            the inference-only axyvora-runtime package (NumPy only)
+  --small              the full library without its optional dependencies (NumPy only)
+  --venv DIR           where to create the environment (default: ~/venvs/axyvora)
+  --no-venv            install into the Python given by --python instead
+  --python PATH        the Python to use (default: python3); 3.9 or newer
+  --base-url URL|DIR   a mirror of the release files: an https:// URL, file:// URL or folder
+  --offline DIR        install from a bundle made by `axyvora bundle create`, without network
+  --jupyter            also register the environment as a Jupyter kernel "Python (axyvora)"
+  --check              also run the use cases (full) or `axyvora info` (runtime) afterwards
+  --verify-attestation also check GitHub's build provenance attestation (needs the gh CLI)
+  --allow-build        let pip compile a dependency that has no wheel for this machine
+  --reinstall          reinstall Axyvora ML even if this version is already there
+  --verbose            show pip's output
+  -h, --help           this help
+
+Environment variables AXYVORA_VERSION, AXYVORA_BASE_URL and AXYVORA_VENV set the same defaults.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION="$2"; shift ;;
+    --runtime) FLAVOR="runtime" ;;
+    --small) FLAVOR="small" ;;
+    --venv) [ $# -ge 2 ] || die "--venv needs a value"; VENV="$2"; shift ;;
+    --no-venv) NO_VENV=1 ;;
+    --python) [ $# -ge 2 ] || die "--python needs a value"; PYTHON="$2"; shift ;;
+    --base-url) [ $# -ge 2 ] || die "--base-url needs a value"; BASE_URL="$2"; shift ;;
+    --offline) [ $# -ge 2 ] || die "--offline needs a value"; OFFLINE="$2"; shift ;;
+    --jupyter) JUPYTER=1 ;;
+    --check) CHECK=1 ;;
+    --verify-attestation) ATTEST=1 ;;
+    --allow-build) ALLOW_BUILD=1 ;;
+    --reinstall) REINSTALL=1 ;;
+    --verbose) QUIET="" ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+  shift
+done
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# -- the repository and the version ------------------------------------------------------------ #
+case "$REPO" in
+  *__AXYVORA_*)  # not rendered: running from a checkout, so ask git
+    url="$(git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null || true)"
+    url="${url%.git}"
+    REPO="${url#*github.com[:/]}"
+    [ -n "$url" ] && [ "$REPO" != "$url" ] || REPO="" ;;
+esac
+case "$VERSION" in *__AXYVORA_*) VERSION="" ;; esac
+VERSION="${VERSION#v}"
+
+# -- Python ------------------------------------------------------------------------------------ #
+if [ -z "$PYTHON" ]; then
+  for candidate in python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1; then PYTHON="$candidate"; break; fi
+  done
+fi
+[ -n "$PYTHON" ] || die "no Python found: install Python 3.9 or newer (https://www.python.org/downloads/), or pass --python"
+"$PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' 2>/dev/null ||
+  die "$PYTHON is Python $("$PYTHON" -c 'import platform; print(platform.python_version())' 2>/dev/null || echo '?'); Axyvora ML needs 3.9 or newer (pass --python)"
+
+# -- helpers ----------------------------------------------------------------------------------- #
+TMP="$(mktemp -d 2>/dev/null || mktemp -d -t axyvora)"
+trap 'rm -rf "$TMP"' EXIT
+
+fetch() {  # fetch NAME DEST: a release file from BASE_URL (https://, file:// or a folder)
+  local src="${BASE_URL%/}/$1"
+  case "$BASE_URL" in
+    http://*|https://*)
+      if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --proto '=https,http' -o "$2" "$src" || die "could not download $src"
+      elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$2" "$src" || die "could not download $src"
+      else
+        "$PYTHON" -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' "$src" "$2" ||
+          die "could not download $src"
+      fi ;;
+    file://*) cp "${src#file://}" "$2" || die "missing ${src#file://}" ;;
+    *) cp "$src" "$2" || die "missing $src" ;;
+  esac
+}
+
+sha256() {  # sha256 FILE: the hex digest
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+  elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else "$PYTHON" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
+  fi
+}
+
+verify() {  # verify FILE NAME SUMS: FILE must match NAME's line in SUMS
+  local want got
+  want="$(awk -v n="$2" '$2 == n || $2 == "*" n {print $1; exit}' "$3")"
+  [ -n "$want" ] || die "$2 is not listed in SHA256SUMS: not installing an unverified file"
+  got="$(sha256 "$1")"
+  [ "$want" = "$got" ] || die "$2 does not match SHA256SUMS (expected $want, got $got): download it again, or ask your administrator"
+  say "  verified $2 (sha256 $got)"
+}
+
+# -- the environment --------------------------------------------------------------------------- #
+if [ "$NO_VENV" = 1 ]; then
+  VPY="$PYTHON"
+else
+  if [ ! -x "$VENV/bin/python" ] && [ ! -x "$VENV/Scripts/python.exe" ]; then
+    say "Creating the environment $VENV"
+    "$PYTHON" -m venv "$VENV" 2>"$TMP/venv.err" || {
+      cat "$TMP/venv.err" >&2
+      die "could not create $VENV; on Debian and Ubuntu install python3-venv first (sudo apt install python3-venv)"
+    }
+  fi
+  if [ -x "$VENV/bin/python" ]; then VPY="$VENV/bin/python"; else VPY="$VENV/Scripts/python.exe"; fi
+fi
+pip() { "$VPY" -m pip "$@"; }
+
+BINARY="--only-binary=:all:"
+[ "$ALLOW_BUILD" = 1 ] && BINARY="--prefer-binary"
+
+if [ -n "$OFFLINE" ]; then
+  # ---------------------------------------------------------------------------- offline bundle #
+  [ -f "$OFFLINE/SHA256SUMS" ] && [ -f "$OFFLINE/requirements.lock" ] ||
+    die "$OFFLINE is not an Axyvora bundle (no SHA256SUMS or requirements.lock); make one with: axyvora bundle create DIR"
+  say "Checking every file of the bundle $OFFLINE against its SHA256SUMS"
+  (cd "$OFFLINE" && "$PYTHON" - <<'PY') || die "the bundle failed its checksums: do not install it; make or copy it again"
+import hashlib, os, sys
+bad, n = [], 0
+for line in open("SHA256SUMS", encoding="utf-8"):
+    if not line.strip():
+        continue
+    digest, name = line.split(None, 1)
+    name = name.strip().lstrip("*")
+    n += 1
+    if not os.path.isfile(name):
+        bad.append(f"missing {name}")
+        continue
+    h = hashlib.sha256()
+    with open(name, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    if h.hexdigest() != digest:
+        bad.append(f"changed {name}")
+listed = {line.split(None, 1)[1].strip().lstrip("*") for line in open("SHA256SUMS", encoding="utf-8") if line.strip()}
+for root, _, files in os.walk("wheels"):
+    for f in files:
+        rel = os.path.join(root, f).replace(os.sep, "/")
+        if rel not in listed:
+            bad.append(f"not in SHA256SUMS: {rel}")
+for b in bad:
+    print("  " + b, file=sys.stderr)
+print(f"  {n} files checked" + ("" if not bad else f", {len(bad)} problems"))
+sys.exit(1 if bad else 0)
+PY
+  if ls "$OFFLINE"/wheels/pip-*.whl >/dev/null 2>&1; then
+    pip install $QUIET --no-index --find-links "$OFFLINE/wheels" --upgrade pip
+  fi
+  for other in axyvora-ml axyvora-runtime; do
+    if pip show "$other" >/dev/null 2>&1 && ! grep -qi "^$other==" "$OFFLINE/requirements.lock"; then
+      say "Removing $other: it shares the axyvora folder with the package being installed"
+      pip uninstall $QUIET -y "$other"
+      for kept in axyvora-ml axyvora-runtime; do  # reinstall the other one cleanly over the shared folder
+        if [ "$kept" != "$other" ] && pip show "$kept" >/dev/null 2>&1; then pip uninstall $QUIET -y "$kept"; fi
+      done
+    fi
+  done
+  say "Installing from the bundle (no network, every file pinned by its hash)"
+  NODEPS=""
+  grep -q '^# no-deps' "$OFFLINE/requirements.lock" && NODEPS="--no-deps"
+  pip install $QUIET $NODEPS --no-index --find-links "$OFFLINE/wheels" --require-hashes -r "$OFFLINE/requirements.lock"
+  if [ "$JUPYTER" = 1 ]; then
+    pip install $QUIET --no-index --find-links "$OFFLINE/wheels" ipykernel ||
+      die "the bundle has no ipykernel: make it with --jupyter"
+  fi
+else
+  # ---------------------------------------------------------------------------- online install #
+  if [ -z "$VERSION" ]; then
+    [ -n "$REPO" ] || die "unknown repository: pass --version and --base-url, or set AXYVORA_REPO=owner/name"
+    say "Looking up the latest release of $REPO"
+    latest="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null || true)"
+    VERSION="${latest##*/v}"
+    case "$VERSION" in ""|*/*) die "could not find the latest release of $REPO: pass --version X.Y.Z" ;; esac
+  fi
+  if [ -z "$BASE_URL" ]; then
+    [ -n "$REPO" ] || die "unknown repository: pass --base-url, or set AXYVORA_REPO=owner/name"
+    BASE_URL="https://github.com/$REPO/releases/download/v$VERSION"
+  fi
+  if [ "$FLAVOR" = runtime ]; then NAME="axyvora_runtime-$VERSION-py3-none-any.whl"; DIST="axyvora-runtime"; OTHER="axyvora-ml"
+  else NAME="axyvora_ml-$VERSION-py3-none-any.whl"; DIST="axyvora-ml"; OTHER="axyvora-runtime"; fi
+  say "Downloading $NAME and SHA256SUMS from $BASE_URL"
+  fetch SHA256SUMS "$TMP/SHA256SUMS"
+  fetch "$NAME" "$TMP/$NAME"
+  verify "$TMP/$NAME" "$NAME" "$TMP/SHA256SUMS"
+  if [ "$ATTEST" = 1 ]; then
+    command -v gh >/dev/null 2>&1 || die "--verify-attestation needs the GitHub CLI (https://cli.github.com)"
+    [ -n "$REPO" ] || die "--verify-attestation needs the repository: set AXYVORA_REPO=owner/name"
+    gh attestation verify "$TMP/$NAME" --repo "$REPO" >/dev/null || die "$NAME has no valid build attestation from $REPO"
+    say "  verified the build attestation of $NAME"
+  fi
+  say "Updating pip"
+  pip install $QUIET --upgrade pip || warn "could not update pip; continuing with $(pip --version 2>/dev/null)"
+  if pip show "$OTHER" >/dev/null 2>&1; then
+    say "Removing $OTHER: it shares the axyvora folder with $DIST, so keep one"
+    remove="$OTHER"
+    if pip show "$DIST" >/dev/null 2>&1; then remove="$OTHER $DIST"; REINSTALL=1; fi
+    # shellcheck disable=SC2086  # two package names
+    pip uninstall $QUIET -y $remove
+  fi
+  extra=""
+  [ "$REINSTALL" = 1 ] && extra="--force-reinstall"
+  say "Installing $DIST $VERSION$( [ "$FLAVOR" = small ] && echo ' without optional dependencies' )"
+  if [ "$FLAVOR" = small ]; then
+    pip install $QUIET $extra --no-deps "$TMP/$NAME"
+    pip install $QUIET $BINARY "numpy>=1.23"
+  else
+    pip install $QUIET $extra $BINARY "$TMP/$NAME" || die "pip could not install $DIST (its error is above). The full install needs about 1 GB of free disk space; if a dependency has no wheel for this machine (for example on Alpine Linux), try --small, or --allow-build with a compiler"
+  fi
+  if [ "$JUPYTER" = 1 ]; then pip install $QUIET $BINARY ipykernel; fi
+fi
+
+# -- checks ------------------------------------------------------------------------------------ #
+problems="$(pip check 2>&1 || true)"
+if [ "$FLAVOR" = small ] || grep -q '^# no-deps' "${OFFLINE:-/nonexistent}/requirements.lock" 2>/dev/null; then
+  problems="$(printf '%s\n' "$problems" | grep -v '^axyvora-ml ' || true)"  # left out on purpose
+fi
+case "$problems" in
+  ""|"No broken requirements found.") ;;
+  *) printf '%s\n' "$problems" >&2; warn "pip check found the problems above" ;;
+esac
+summary="$("$VPY" -c 'import axyvora as ax; print(ax.__version__, ax.FLAVOR)')" || die "axyvora does not import in $VPY"
+say "Installed Axyvora ML $summary in $("$VPY" -c 'import sys; print(sys.prefix)')"
+if [ "$JUPYTER" = 1 ]; then
+  "$VPY" -m ipykernel install --user --name axyvora --display-name "Python (axyvora)" >/dev/null
+  say "Registered the Jupyter kernel \"Python (axyvora)\""
+fi
+if [ "$CHECK" = 1 ]; then
+  case "$summary" in
+    *full) say "Running the use cases (about 30 seconds)"; "$VPY" -m axyvora.usecases --quick ;;
+    *) "$VPY" -m axyvora info ;;
+  esac
+fi
+if [ "$NO_VENV" = 0 ]; then
+  say ""
+  say "Activate it:   source \"$VENV/bin/activate\""
+fi
+say "Then try:      python -m axyvora info"

@@ -309,6 +309,61 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_installers(args: argparse.Namespace) -> int:
+    from . import supplychain
+
+    try:
+        paths = supplychain.installers(args.output, repo=args.repo, version=args.release)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    for path in paths:
+        print(f"wrote {path}")
+    return 0
+
+
+def _cmd_bundle(args: argparse.Namespace) -> int:
+    from . import supplychain
+
+    if args.action == "verify":
+        problems = supplychain.verify_bundle(args.dir)
+        for p in problems:
+            print(f"  {p}")
+        if problems:
+            print(f"{args.dir}: {len(problems)} problems: do not install this bundle", file=sys.stderr)
+            return 1
+        n = len(supplychain.read_sha256sums(os.path.join(args.dir, "SHA256SUMS")))
+        print(f"{args.dir}: ok ({n} files match SHA256SUMS; every wheel is pinned by its hash)")
+        return 0
+    try:
+        bundle = supplychain.create_bundle(
+            args.dir, python=args.python, target=args.platform, runtime=args.runtime, small=args.small,
+            extras=args.extra or (), jupyter=args.jupyter, wheel=args.wheel, version=args.release,
+            base_url=args.base_url, repo=args.repo, force=args.force)
+    except (supplychain.BundleError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(bundle)
+    print(f"check it:   axyvora bundle verify {args.dir}")
+    print(f"install it: bash {os.path.join(args.dir, 'install.sh')} --offline {args.dir}   "
+          f"(Windows: install.ps1 -Offline {args.dir})")
+    return 0
+
+
+def _cmd_sbom(args: argparse.Namespace) -> int:
+    from . import supplychain
+
+    doc = supplychain.sbom(bundle=args.bundle)
+    text = json.dumps(doc, indent=1)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+        print(f"wrote {args.output}: {len(doc['components'])} components (CycloneDX {doc['specVersion']})")
+    else:
+        print(text)
+    return 0
+
+
 def _cmd_suite(args: argparse.Namespace) -> int:
     from . import suite
 
@@ -581,6 +636,35 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--warmup", type=int, default=10)
     b.add_argument("--int-high", type=int, default=2, help="exclusive upper bound for random integer inputs")
 
+    ins = sub.add_parser("installers", help="write install.sh and install.ps1 (verified installs of a release)")
+    ins.add_argument("-o", "--output", default=".", help="folder to write them to (default: here)")
+    ins.add_argument("--repo", help="GitHub repository OWNER/NAME (default: from this package's metadata)")
+    ins.add_argument("--release", help="release version (default: this one)")
+
+    bd = sub.add_parser("bundle", help="offline (air-gapped) bundles: create one, or verify one before installing",
+                        description="A bundle holds the Axyvora wheel and every dependency as wheels, pinned by "
+                                    "SHA-256 in requirements.lock, with SHA256SUMS, a CycloneDX SBOM and the "
+                                    "installers. Install it with install.sh --offline DIR (install.ps1 -Offline DIR).")
+    bd.add_argument("action", choices=["create", "verify"])
+    bd.add_argument("dir", help="the bundle folder")
+    bd.add_argument("--python", help="create: target Python, e.g. 3.12 (default: this one)")
+    bd.add_argument("--platform", help="create: target platform, one of " + ", ".join(
+        ["linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64", "windows-amd64", "windows-arm64"])
+        + " (default: this machine; another one needs uv)")
+    bd.add_argument("--runtime", action="store_true", help="create: the inference-only axyvora-runtime")
+    bd.add_argument("--small", action="store_true", help="create: without the optional dependencies")
+    bd.add_argument("--extra", action="append", help="create: also an extra, e.g. gpu (repeatable)")
+    bd.add_argument("--jupyter", action="store_true", help="create: also ipykernel")
+    bd.add_argument("--wheel", help="create: a local Axyvora wheel instead of the release's")
+    bd.add_argument("--release", help="create: release version (default: this one)")
+    bd.add_argument("--base-url", help="create: a mirror of the release files (URL or folder)")
+    bd.add_argument("--repo", help="create: GitHub repository OWNER/NAME (default: from this package's metadata)")
+    bd.add_argument("--force", action="store_true", help="create: write into a folder that is not empty")
+
+    sb = sub.add_parser("sbom", help="CycloneDX SBOM of this environment or of a bundle")
+    sb.add_argument("-o", "--output", help="write it here instead of printing it")
+    sb.add_argument("--bundle", help="the SBOM of this bundle's wheels instead of this environment")
+
     c = sub.add_parser("convert", help="convert between .axm and .onnx")
     c.add_argument("source", help="input model (.axm or .onnx)")
     c.add_argument("dest", help="output model (.onnx or .axm)")
@@ -605,7 +689,8 @@ def build_parser() -> argparse.ArgumentParser:
 _BUILTIN = {"info": _cmd_info, "init": _cmd_init, "serve": _cmd_serve, "js-client": _cmd_js_client,
             "inspect": _cmd_inspect, "view": _cmd_view,
             "predict": _cmd_predict, "benchmark": _cmd_benchmark, "convert": _cmd_convert, "suite": _cmd_suite,
-            "firmware": _cmd_firmware, "hft": _cmd_hft, "accel": _cmd_accel, "dashboard": _cmd_dashboard}
+            "firmware": _cmd_firmware, "hft": _cmd_hft, "accel": _cmd_accel, "dashboard": _cmd_dashboard,
+            "installers": _cmd_installers, "bundle": _cmd_bundle, "sbom": _cmd_sbom}
 
 
 def _add_plugin_commands(sub: argparse._SubParsersAction) -> dict:
