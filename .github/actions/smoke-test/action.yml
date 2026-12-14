@@ -14,7 +14,9 @@ runs:
       env:
         DIST: ${{ inputs.dist }}
       run: |
-        python -m pip install "$DIST"/axyvora_ml-*.whl pytest
+        # wheels only: the default install must never need a compiler (tools/check_wheels.py)
+        python -m pip install --only-binary=:all: "$DIST"/axyvora_ml-*.whl pytest
+        python -m pip check
         python -m axyvora --version
         axyvora info
         python -m axyvora info --facets

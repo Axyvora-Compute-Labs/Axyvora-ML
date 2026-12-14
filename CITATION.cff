@@ -5,7 +5,7 @@ type: software
 authors:
   - name: "The Axyvora ML Authors"
 version: 0.3.0
-date-released: 2026-12-09
+date-released: 2026-12-14
 license: Apache-2.0
 repository-code: "https://github.com/Axyvora-Compute-Labs/Axyvora-ML"
 keywords:
