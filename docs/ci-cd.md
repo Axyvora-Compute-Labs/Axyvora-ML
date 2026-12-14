@@ -71,7 +71,7 @@ flowchart TB
 - **Provenance.** For public repositories, the build is attested (`gh attestation verify`).
 
 The step-by-step release guide, including the Homebrew tap and the optional PyPI setup, is
-[RELEASING.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/RELEASING.md).
+[RELEASING.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/RELEASING.md).
 
 ## Documentation: the Docs workflow
 

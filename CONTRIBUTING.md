@@ -28,7 +28,7 @@ flowchart LR
 ## Development setup
 
 ```bash
-git clone https://github.com/vishwas1234567/Axyvora-ML.git
+git clone https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git
 cd Axyvora-ML
 python -m venv .venv && source .venv/bin/activate
 python -m pip install --upgrade pip   # pip install -e needs pip 21.3 or newer
@@ -75,8 +75,10 @@ tests, a guide, the API reference, the README), and tells you what is missing.
 * [ ] Public APIs have docstrings and are in `__all__`; `python tools/gen_api_reference.py` if the
       public API changed.
 * [ ] User-facing changes are described in `docs/` and under `## [Unreleased]` in `CHANGELOG.md`.
-* [ ] No new required dependencies (NumPy is the only one). Optional extras need a good reason and
-      a lazy import.
+* [ ] The code imports nothing but NumPy and the standard library at startup; every other package is
+      imported when first used. A new default dependency or extra needs a good reason, and goes into
+      both `dependencies` and its extra in `pyproject.toml` (a test keeps them in step), with an
+      environment marker wherever it has no wheel: `python tools/check_wheels.py` must pass.
 * [ ] Performance claims come with before/after numbers from `benchmarks/` or the profiler
       (`ax.utils.profile()`), including when the result is "no faster".
 

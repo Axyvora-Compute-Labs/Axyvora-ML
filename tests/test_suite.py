@@ -2,6 +2,7 @@
 
 import os
 import re
+import sys
 
 import pytest
 
@@ -46,7 +47,10 @@ def test_doctor_in_this_environment_has_no_errors():
     assert len(names) == len(set(names))  # each check once, even when suites share facets
 
 
-def test_doctor_reports_missing_packages_and_tools():
+def test_doctor_reports_missing_packages_and_tools(monkeypatch):
+    # where every package has a release (the others are covered by the tests below)
+    monkeypatch.setattr(suite, "_python", lambda: (3, 13))
+    monkeypatch.setattr(suite, "_machine", lambda: ("linux", "x86_64"))
     rows = suite.doctor("production", find_module=lambda m: None)
     missing = {r.name for r in rows if r.status == "missing"}
     assert {"grpc", "onnx", "onnxruntime"} <= missing
@@ -59,24 +63,44 @@ def test_doctor_reports_missing_packages_and_tools():
 
 def test_doctor_explains_packages_an_extra_leaves_out(monkeypatch):
     absent = lambda m: None  # noqa: E731
-    monkeypatch.setattr(suite, "_python", lambda: (3, 15))
-    rows = {r.name: r for r in suite.doctor("production", find_module=absent)}
-    assert "no onnxruntime release for this Python" in rows["onnxruntime"].detail
-    assert rows["onnx"].detail == 'pip install "axyvora-ml[onnx]"'  # onnx itself installs on 3.15
-    monkeypatch.setattr(suite, "_python", lambda: (3, 14))
-    rows = {r.name: r for r in suite.doctor("production", find_module=absent)}
-    assert rows["onnxruntime"].detail == 'pip install "axyvora-ml[onnx]"'
+    cases = [((3, 15), ("linux", "x86_64"), True), ((3, 14), ("darwin", "x86_64"), True),
+             ((3, 14), ("darwin", "arm64"), False), ((3, 13), ("darwin", "x86_64"), False),
+             ((3, 14), ("win32", "AMD64"), False)]
+    for py, machine, left_out in cases:
+        monkeypatch.setattr(suite, "_python", lambda py=py: py)
+        monkeypatch.setattr(suite, "_machine", lambda machine=machine: machine)
+        rows = {r.name: r for r in suite.doctor("production", find_module=absent)}
+        if left_out:
+            assert "no onnxruntime release for this Python and platform" in rows["onnxruntime"].detail, (py, machine)
+        else:
+            assert rows["onnxruntime"].detail == 'pip install "axyvora-ml[onnx]"', (py, machine)
+        assert rows["onnx"].detail == 'pip install "axyvora-ml[onnx]"'  # onnx itself installs everywhere
 
 
 def test_doctor_notes_match_the_markers_in_pyproject():
-    """Every ``python_version <`` marker on an extra's package has a matching doctor note, and back."""
-    with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as f:
-        block = f.read().split("[project.optional-dependencies]", 1)[1].split("\n[", 1)[0]
-    marked = {name: tuple(int(p) for p in version.split("."))
-              for name, version in re.findall(r'"([A-Za-z0-9_.-]+)[^";]*; *python_version *< *\'([0-9.]+)\'"', block)}
-    modules = {m for mods in suite._EXTRAS.values() for m in mods}
-    assert {n: v for n, v in marked.items() if n in modules} == \
-        {n: floor for n, (floor, _) in suite._NOT_FROM_PYTHON.items()}
+    """For each package the doctor checks, its extra's environment markers in pyproject.toml include it
+    exactly where the doctor's rule does not say it is left out (Pythons 3.9 to 3.16, six platforms)."""
+    tomllib = pytest.importorskip("tomllib") if sys.version_info >= (3, 11) else pytest.importorskip("tomli")
+    pytest.importorskip("packaging")
+    from packaging.requirements import Requirement
+
+    with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:
+        extras = tomllib.load(f)["project"]["optional-dependencies"]
+    dist = {"grpc": "grpcio", "cupy": "cupy-cuda12x"}  # import name -> distribution name
+    machines = [("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "x86_64"), ("darwin", "arm64"),
+                ("win32", "AMD64"), ("win32", "ARM64")]
+    for extra, modules in suite._EXTRAS.items():
+        for mod in modules:
+            lines = [Requirement(r) for r in extras[extra] if Requirement(r).name == dist.get(mod, mod)]
+            assert lines, (extra, mod)
+            for minor in range(9, 17):
+                for plat, mach in machines:
+                    env = {"python_version": f"3.{minor}", "python_full_version": f"3.{minor}.0", "sys_platform": plat,
+                           "platform_machine": mach, "os_name": "nt" if plat == "win32" else "posix", "extra": extra}
+                    included = any(r.marker is None or r.marker.evaluate(env) for r in lines)
+                    rule = suite._LEFT_OUT.get(mod)
+                    left_out = bool(rule and rule[0]((3, minor), plat, mach))
+                    assert included != left_out, (extra, mod, f"3.{minor}", plat, mach)
 
 
 def test_environment_files(monkeypatch):

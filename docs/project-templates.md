@@ -3,7 +3,7 @@
 `axyvora init` starts a new project on Axyvora with the parts every project needs from day one:
 a package under `src/`, tests that check the project actually works, a `ruff` configuration, a
 GitHub Actions workflow and a README with a diagram of the pipeline. The templates come from the
-[`scaffold`](https://github.com/vishwas1234567/Axyvora-ML/blob/main/src/axyvora/scaffold.py) facet.
+[`scaffold`](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/src/axyvora/scaffold.py) facet.
 
 ```bash
 axyvora init --list                              # the templates

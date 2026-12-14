@@ -28,7 +28,7 @@ entry point with `if __name__ == "__main__":`. Inside a worker, `axyvora.data.ge
 `(id, num_workers, seed, dataset)`.
 
 Measured on an Apple M-series laptop, 2,048 samples whose loading runs a pure-Python loop
-([BENCHMARKS.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/BENCHMARKS.md#data-loading)):
+([BENCHMARKS.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/BENCHMARKS.md#data-loading)):
 no workers 1,052 ms/epoch, 4 threads 1,091 ms, 4 processes 3,801 ms (re-spawned every epoch), **4 persistent
 processes 497 ms**.
 

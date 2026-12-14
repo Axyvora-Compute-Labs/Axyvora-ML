@@ -22,7 +22,9 @@ print(nx.report())                         # installed backends, versions, devic
 
 ## Installing the backends
 
-The core needs only NumPy. Extras add backends:
+The core needs only NumPy. Since 0.3.0 `pip install axyvora-ml` installs every backend below but
+`[gpu]` (on Windows, `[compile]` too), so `nx.report()` lists them as available. The extras still
+work, for an install made with `--no-deps` or before 0.3.0:
 
 | extra | adds | notes |
 |---|---|---|
@@ -35,7 +37,7 @@ The core needs only NumPy. Extras add backends:
 | `[all]` | every extra above except `[gpu]` | |
 
 ```bash
-pip install "axyvora-ml[cpu] @ git+https://github.com/vishwas1234567/Axyvora-ML.git"
+pip install "axyvora-ml[cpu] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git"
 pip install -e ".[cpu,ml]"               # in a clone of the repository
 ```
 

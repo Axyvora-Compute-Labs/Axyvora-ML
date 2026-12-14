@@ -23,14 +23,15 @@ flowchart LR
 | Helpers | `tools/release.py` (`version`, `bump`, `check`, `notes`, `dev-version`); `tools/homebrew_formula.py` (the formula, from a release's checksum) |
 | Homebrew tap | the repository `OWNER/homebrew-tap`; its contents are prepared in `packaging/homebrew-tap/` |
 
-## Where things stand (checked 2026-12-09)
+## Where things stand (checked 2026-12-14)
 
 | Item | State | What to do |
 |---|---|---|
 | Version | `v0.2.0` tagged and released on 2026-12-09 | the next release: [Every later release](#every-later-release) |
-| GitHub repository | public (`vishwas1234567/Axyvora-ML`) | nothing |
+| GitHub repository | public (`Axyvora-Compute-Labs/Axyvora-ML`; moved from `vishwas1234567/Axyvora-ML`, whose links redirect) | nothing |
 | Local build | wheel and sdist build; `twine check --strict` and `tools/check_dist.py` pass; both install into clean environments | repeat the local dry run before tagging |
-| Homebrew tap repository | `vishwas1234567/homebrew-tap`, public, holds the 0.2.0 formula | nothing |
+| Homebrew tap repository | `vishwas1234567/homebrew-tap`, public, holds the 0.2.0 formula; it did not move with the repository | nothing |
+| `HOMEBREW_TAP_REPO` variable | not set: the workflow then assumes `Axyvora-Compute-Labs/homebrew-tap`, which does not exist | `gh variable set HOMEBREW_TAP_REPO --body vishwas1234567/homebrew-tap --repo Axyvora-Compute-Labs/Axyvora-ML` |
 | `HOMEBREW_TAP_TOKEN` secret | not set | optional: lets the workflow update the tap (step 5) |
 | `PUBLISH_TO_PYPI` variable | not set: nothing goes to PyPI | leave it, or follow the appendix |
 
@@ -115,7 +116,7 @@ Create a fine-grained personal access token with access to `vishwas1234567/homeb
 the permission *Contents: read and write*, then:
 
 ```bash
-gh secret set HOMEBREW_TAP_TOKEN --repo vishwas1234567/Axyvora-ML     # paste the token
+gh secret set HOMEBREW_TAP_TOKEN --repo Axyvora-Compute-Labs/Axyvora-ML     # paste the token
 ```
 
 Each later final release then commits `Formula/axyvora-ml.rb` to the tap. Pre-releases never touch
@@ -124,7 +125,7 @@ the tap.
 ### 6. Verify
 
 ```bash
-python -m venv /tmp/ax && /tmp/ax/bin/pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"
+python -m venv /tmp/ax && /tmp/ax/bin/pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.2.0"
 /tmp/ax/bin/axyvora --version                                   # 0.2.0
 brew tap vishwas1234567/tap && brew trust --formula vishwas1234567/tap/axyvora-ml
 brew install axyvora-ml && brew test axyvora-ml
@@ -170,7 +171,7 @@ version needs its own changelog section; when nothing changed since the candidat
 - Files are checked at every hop: `SHA256SUMS` is written once at build time, checked before the
   release, checked again on the files downloaded back from the release, and used by the formula.
 - For public repositories, build provenance is attested (`gh attestation verify <file> --repo
-  vishwas1234567/Axyvora-ML`).
+  Axyvora-Compute-Labs/Axyvora-ML`).
 
 ## Appendix: publishing to PyPI (optional)
 
@@ -236,7 +237,7 @@ yet; the first upload creates it). Fill in:
 | Field | Value |
 |---|---|
 | PyPI project name | `axyvora-ml` |
-| Owner | `vishwas1234567` |
+| Owner | `Axyvora-Compute-Labs` |
 | Repository name | `Axyvora-ML` |
 | Workflow name | `release.yml` |
 | Environment name | `pypi` |
@@ -323,4 +324,4 @@ leaves GitHub.
 - Every workflow declares least-privilege permissions; only the publish jobs can request an ID token
   and only the GitHub-release job can write to the repository.
 - For public repositories, build provenance is attested (`gh attestation verify <file> --repo
-  vishwas1234567/Axyvora-ML`) and PyPI receives PEP 740 attestations for the uploaded files.
+  Axyvora-Compute-Labs/Axyvora-ML`) and PyPI receives PEP 740 attestations for the uploaded files.

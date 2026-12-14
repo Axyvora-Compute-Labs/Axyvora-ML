@@ -2,7 +2,7 @@
 
 What is planned next, grouped by theme. Issues and pull requests are welcome for any of these. The
 engineering record (audits, milestones, what was measured, and why) lives in
-[ROADMAP.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/ROADMAP.md).
+[ROADMAP.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/ROADMAP.md).
 
 ```mermaid
 flowchart LR
@@ -12,7 +12,7 @@ flowchart LR
 
 ## Release and project
 
-* The first PyPI release of `axyvora-ml` and `axyvora-runtime` ([release guide](https://github.com/vishwas1234567/Axyvora-ML/blob/main/RELEASING.md)).
+* The first PyPI release of `axyvora-ml` and `axyvora-runtime` ([release guide](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/RELEASING.md)).
 * Publish this documentation site on GitHub Pages.
 
 ## Performance

@@ -123,6 +123,7 @@ None of the GPU paths has run on an NVIDIA GPU in this project yet; the
 ## Checking again
 
 ```bash
+python tools/check_wheels.py                              # the default install needs no compiler (CI runs it)
 python tools/compat_matrix.py --json compat.json          # the metadata table (network access)
 uv venv -p 3.9 /tmp/low && uv pip install -p /tmp/low/bin/python --resolution lowest-direct \
     ".[cpu,compile,ml,distributed,symbolic,dev]"

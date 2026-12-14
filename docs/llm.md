@@ -146,7 +146,7 @@ emulated by NumPy: it halves the memory of weights and caches but runs *slower* 
 
 ## Benchmarks
 
-See [BENCHMARKS.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/BENCHMARKS.md#llm-inference-and-fine-tuning):
+See [BENCHMARKS.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/BENCHMARKS.md#llm-inference-and-fine-tuning):
 on an Apple M-series CPU, a 4-layer 256-wide LLaMA-style model decodes at 1.47 ms/token with the KV-cache
 (2.6× faster than recomputing the prefix), on par with `transformers` + PyTorch on the same weights
 (1.42 ms/token).

@@ -60,6 +60,12 @@ def chunk(obj: Any, chunks: Any = "auto") -> Any:
         raise
 
 
+def _chunks_along(obj: Any, dim: str) -> Optional[tuple]:
+    """The Dask chunk sizes of ``obj`` along ``dim``, or None when it is not Dask-backed there."""
+    sizes = getattr(obj, "chunksizes", None) or {}  # {} for NumPy-backed data
+    return tuple(sizes[dim]) if dim in sizes else None
+
+
 def climatology(obj: Any, dim: str = "time", group: str = "month") -> Any:
     """Mean over ``dim`` for each ``group`` of its dates (``"month"``, ``"season"``, ``"dayofyear"``)."""
     return obj.groupby(f"{dim}.{group}").mean(dim)
@@ -68,7 +74,13 @@ def climatology(obj: Any, dim: str = "time", group: str = "month") -> Any:
 def anomalies(obj: Any, dim: str = "time", group: str = "month") -> Any:
     """``obj`` minus its :func:`climatology`: departures from the mean seasonal cycle."""
     grouped = obj.groupby(f"{dim}.{group}")
-    return grouped - grouped.mean(dim)
+    out = grouped - grouped.mean(dim)
+    before, after = _chunks_along(obj, dim), _chunks_along(out, dim)
+    if before is not None and after is not None and len(after) > len(before):
+        # Some xarray and Dask versions (xarray 2025.6 with Dask 2026.11) return one chunk per date
+        # here: hundreds of tiny tasks, and too short for a later rolling window. Keep the input's.
+        out = out.chunk({dim: before})
+    return out
 
 
 def area_weighted_mean(obj: Any, lat: str = "lat", dims: Optional[tuple] = None) -> Any:
@@ -87,6 +99,11 @@ def rolling(obj: Any, dim: str, window: int, op: str = "mean", *, min_periods: O
     (default: ``window``) are NaN."""
     if op not in ("mean", "sum", "std", "var", "min", "max", "median"):
         raise ValueError(f"unknown rolling op {op!r}")
+    chunks = _chunks_along(obj, dim)
+    if chunks is not None and min(chunks) < window:
+        # xarray runs the window over each Dask chunk plus its neighbours' overlap, which fails (or, with
+        # Bottleneck, raises "Moving window must between 1 and n") when a chunk is shorter than the window
+        obj = obj.chunk({dim: min(obj.sizes[dim], max(window, *chunks))})
     return getattr(obj.rolling({dim: window}, min_periods=min_periods, center=center), op)()
 
 

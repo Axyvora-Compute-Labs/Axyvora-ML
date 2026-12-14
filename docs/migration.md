@@ -9,9 +9,9 @@ Releases come from GitHub, not PyPI ([installation.md](installation.md)):
 
 | before | from 0.2.0 |
 |---|---|
-| `pip install axyvora-ml` | `pip install "axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"` |
-| `pip install "axyvora-ml[fast]"` | `pip install "axyvora-ml[fast] @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0"` |
-| `axyvora-ml>=0.1` in `requirements.txt` | `axyvora-ml @ git+https://github.com/vishwas1234567/Axyvora-ML.git@v0.2.0` |
+| `pip install axyvora-ml` | `pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.2.0"` |
+| `pip install "axyvora-ml[fast]"` | `pip install "axyvora-ml[fast] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.2.0"` |
+| `axyvora-ml>=0.1` in `requirements.txt` | `axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.2.0` |
 | | `brew tap vishwas1234567/tap`, `brew trust --formula vishwas1234567/tap/axyvora-ml`, `brew install axyvora-ml` for the CLI |
 
 The existing extras (`[fast]`, `[onnx]`, `[grpc]`, `[cuda]`, `[dev]`, `[docs]`) are unchanged. The new
@@ -54,5 +54,5 @@ Things that behave differently from calling the libraries directly:
 
 Tags `vX.Y.Z` now produce a GitHub release with the wheel, sdist, `SHA256SUMS` and the Homebrew
 formula. PyPI publishing still exists but is off unless the repository variable `PUBLISH_TO_PYPI`
-is `"true"`. [RELEASING.md](https://github.com/vishwas1234567/Axyvora-ML/blob/main/RELEASING.md) has
+is `"true"`. [RELEASING.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/RELEASING.md) has
 the steps, including connecting the Homebrew tap.

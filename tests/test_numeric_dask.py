@@ -186,6 +186,20 @@ def test_labelled_climate_steps_are_lazy_and_match_numpy(lb):
                                rtol=1e-4, atol=1e-5, equal_nan=True)
 
 
+def test_rolling_and_anomalies_keep_usable_chunks(lb):
+    """xarray 2025.6 with Dask 2026.11 splits a groupby result into one chunk per date; a rolling window
+    longer than the chunks then failed ("Moving window (=12) must between 1 and 11")."""
+    ds = lb.example_dataset(years=3, nlat=4, nlon=4, noise=0.5)
+    t = lb.chunk(ds["temperature"], {"time": 12})
+    assert lb.anomalies(t).chunksizes["time"] == t.chunksizes["time"]
+    series = lb.area_weighted_mean(ds["temperature"])
+    expect = lb.rolling(series, "time", 12, op="mean").values
+    for size in (1, 5):
+        got = lb.rolling(lb.chunk(series, {"time": size}), "time", 12, op="mean")
+        assert _lazy(got.data)
+        np.testing.assert_allclose(got.compute().values, expect, rtol=1e-6, atol=1e-7, equal_nan=True)
+
+
 def test_trend_recovers_the_warming_rate(lb):
     ds = lb.example_dataset(years=10, nlat=4, nlon=4, noise=0.0, warming=0.03)
     assert float(lb.trend(lb.area_weighted_mean(ds["temperature"]))) == pytest.approx(0.03, rel=0.02)

@@ -64,9 +64,16 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: python -m pip install --upgrade pip
-      - run: pip install -e ".[dev]"
-      - if: matrix.numpy != 'latest'
-        run: pip install "numpy==${{ matrix.numpy }}"
+      # NumPy is pinned in the same command, so pip picks SciPy, pandas, Numba and the other default
+      # dependencies built for that NumPy (installing it afterwards would leave them broken)
+      - name: Install
+        shell: bash
+        run: |
+          if [ "${{ matrix.numpy }}" = "latest" ]; then
+            pip install -e ".[dev]"
+          else
+            pip install -e ".[dev]" "numpy==${{ matrix.numpy }}"
+          fi
       - name: Show the CPU, NumPy's BLAS and the C++ compiler (results depend on them)
         shell: bash
         run: |
@@ -293,11 +300,26 @@ jobs:
         with:
           dist: dist
 
+  # `pip install axyvora-ml` must not need a compiler wherever NumPy has a wheel: the full dependency tree,
+  # resolved for every supported Python on Linux, macOS 14+ and Windows (x86-64 and ARM), with wheels only.
+  # A new Python or a package dropping a platform shows up here first: add an environment marker.
+  wheels:
+    name: default install has wheels everywhere
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install uv
+      - run: python tools/check_wheels.py
+
   # One status for branch protection to require: it fails if any job above failed or was cancelled.
   ci-passed:
     name: CI passed
     if: always()
-    needs: [lint, test, numeric, onnx-interop, pytorch-parity, examples, docs, package, install]
+    needs: [lint, test, numeric, onnx-interop, pytorch-parity, examples, docs, package, install, wheels]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
