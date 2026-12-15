@@ -54,6 +54,9 @@ All notable changes to this project are documented here. The format follows
   `py.typed`), so a file missing from `package-data` fails the build instead of the installed package.
 - Use-case reports: a `|` in a gate's detail (`max |exported - eager|`) split its row of the Markdown
   tables in `REPORT.md`; table cells now escape it.
+- Use-case reports written on Windows (the JSON reports and `REPORT.md`) had `\r\n` line endings.
+  They, the model cards, `axyvora audit --json/--html` and `axyvora sbom -o` now write `\n` on every
+  platform, so a report has the same bytes everywhere.
 
 ## [0.3.0] - 2026-12-14
 

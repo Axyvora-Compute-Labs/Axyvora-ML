@@ -78,7 +78,7 @@ def main(argv: Optional[list] = None) -> int:
         if os.path.isfile(report_path):
             with open(report_path, encoding="utf-8") as f:
                 sections.append(_markdown(json.load(f)))
-    with open(os.path.join(out, "REPORT.md"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out, "REPORT.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(f"# Use-case reports ({'quick' if args.quick else 'full'} runs)\n\n" + "\n\n".join(sections) + "\n")
     print(f"\n{len(selected) - len(failures)} passed, {len(failures)} failed; reports in {out}")
     return 1 if failures else 0

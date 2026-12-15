@@ -324,7 +324,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         print(change.summary(top=args.top))
     if args.json:
         doc = {"report": rep.to_dict(), **({"diff": change.to_dict()} if change is not None else {})}
-        with open(args.json, "w", encoding="utf-8") as f:
+        with open(args.json, "w", encoding="utf-8", newline="\n") as f:
             json.dump(doc, f, indent=1, allow_nan=False, default=lambda v: None)
         print(f"wrote {args.json}")
     if args.html:
@@ -414,7 +414,7 @@ def _cmd_sbom(args: argparse.Namespace) -> int:
     doc = supplychain.sbom(bundle=args.bundle)
     text = json.dumps(doc, indent=1)
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as f:
+        with open(args.output, "w", encoding="utf-8", newline="\n") as f:
             f.write(text + "\n")
         print(f"wrote {args.output}: {len(doc['components'])} components (CycloneDX {doc['specVersion']})")
     else:

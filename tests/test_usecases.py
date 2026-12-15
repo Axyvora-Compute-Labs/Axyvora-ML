@@ -157,6 +157,9 @@ def test_python_m_usecases_runs_one_in_its_own_process(tmp_path):
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-3000:]
     assert "1 passed, 0 failed" in proc.stdout and (out / "demand_forecasting.json").is_file()
     assert (out / "REPORT.md").read_text(encoding="utf-8").startswith("# Use-case reports (quick runs)")
+    written = sorted(p.name for p in out.iterdir() if p.is_file())
+    assert written == ["REPORT.md", "demand_forecasting.card.md", "demand_forecasting.json"]
+    assert all(b"\r\n" not in (out / name).read_bytes() for name in written)  # the same bytes on every platform
 
 
 def test_manifest_and_card_record_source_date_epoch(tmp_path, monkeypatch):

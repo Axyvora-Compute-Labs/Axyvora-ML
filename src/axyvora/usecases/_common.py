@@ -242,10 +242,10 @@ def main(run: Callable[..., Report], argv: Optional[list] = None) -> Optional[Re
     report = run(quick=args.quick, workdir=args.workdir)
     report.print()
     if args.json:
-        with open(args.json, "w", encoding="utf-8") as f:
+        with open(args.json, "w", encoding="utf-8", newline="\n") as f:
             json.dump(report.to_dict(), f, indent=2)
     if args.card:
-        with open(args.card, "w", encoding="utf-8") as f:
+        with open(args.card, "w", encoding="utf-8", newline="\n") as f:
             f.write(report.model_card())
     if notebook:
         return report

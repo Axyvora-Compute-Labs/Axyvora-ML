@@ -232,6 +232,8 @@ def test_cli_audit_decompile_compile(tmp_path, capsys):
                      "--fail-on", "critical"]) == 0
     out = capsys.readouterr().out
     assert "83 parameters" in out and "1 changed" in out
+    # "\n" line endings on every platform (Windows text mode writes "\r\n"): the same report, the same bytes
+    assert all(b"\r\n" not in (tmp_path / f).read_bytes() for f in ("r.json", "r.html"))
     doc = json.load(open(tmp_path / "r.json"))
     status = {c["name"]: c["status"] for c in doc["diff"]["changes"]}
     assert doc["report"]["parameters"] == 83 and status == {"0.weight": "same", "0.bias": "same",

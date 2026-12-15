@@ -44,6 +44,6 @@ def to_html(report: Any, path: Optional[str] = None, *, diff: Optional[Parameter
     data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     text = PAGE.replace("__DATA__", data)
     if path:
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:  # the same bytes on every platform
             f.write(text)
     return text

@@ -199,6 +199,8 @@ def test_sbom_of_this_environment():
 def test_cli_installers_bundle_verify_and_sbom(tmp_path, capsys, monkeypatch):
     assert cli.main(["installers", "-o", str(tmp_path / "inst"), "--repo", "o/r", "--release", "1.0.0"]) == 0
     assert os.path.exists(tmp_path / "inst" / "install.ps1")
+    # written on Windows, install.sh must still run under bash: "\n" line endings only
+    assert all(b"\r\n" not in (tmp_path / "inst" / f).read_bytes() for f in ("install.sh", "install.ps1"))
     b = _fake_bundle(str(tmp_path / "b"))
     capsys.readouterr()
     assert cli.main(["bundle", "verify", b]) == 0
@@ -209,6 +211,7 @@ def test_cli_installers_bundle_verify_and_sbom(tmp_path, capsys, monkeypatch):
     assert "changed bundle.json" in capsys.readouterr().out
     assert cli.main(["sbom", "-o", str(tmp_path / "s.json"), "--bundle", b]) == 0
     assert json.load(open(tmp_path / "s.json"))["specVersion"] == "1.5"
+    assert b"\r\n" not in (tmp_path / "s.json").read_bytes()
     assert cli.main(["bundle", "create", str(b)]) == 2  # not an empty folder
     assert "not empty" in capsys.readouterr().err
 

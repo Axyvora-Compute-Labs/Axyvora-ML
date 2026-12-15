@@ -89,7 +89,7 @@ case "$REPO" in
     url="$(git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null || true)"
     url="${url%.git}"
     REPO="${url#*github.com[:/]}"
-    [ -n "$url" ] && [ "$REPO" != "$url" ] || REPO="" ;;
+    if [ -z "$url" ] || [ "$REPO" = "$url" ]; then REPO=""; fi ;;
 esac
 case "$VERSION" in *__AXYVORA_*) VERSION="" ;; esac
 VERSION="${VERSION#v}"
@@ -161,8 +161,9 @@ BINARY="--only-binary=:all:"
 
 if [ -n "$OFFLINE" ]; then
   # ---------------------------------------------------------------------------- offline bundle #
-  [ -f "$OFFLINE/SHA256SUMS" ] && [ -f "$OFFLINE/requirements.lock" ] ||
+  if [ ! -f "$OFFLINE/SHA256SUMS" ] || [ ! -f "$OFFLINE/requirements.lock" ]; then
     die "$OFFLINE is not an Axyvora bundle (no SHA256SUMS or requirements.lock); make one with: axyvora bundle create DIR"
+  fi
   say "Checking every file of the bundle $OFFLINE against its SHA256SUMS"
   (cd "$OFFLINE" && "$PYTHON" - <<'PY') || die "the bundle failed its checksums: do not install it; make or copy it again"
 import hashlib, os, sys
