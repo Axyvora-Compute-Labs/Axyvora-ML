@@ -1,0 +1,263 @@
+<#
+.SYNOPSIS
+Axyvora ML installer for Windows, for release __AXYVORA_VERSION__ of __AXYVORA_REPO__.
+
+.DESCRIPTION
+Installs Axyvora ML into a virtual environment from its GitHub release (or a mirror of it, or an
+offline bundle), after checking every downloaded file against the release's SHA256SUMS. Nothing is
+compiled: dependencies come as ready-made wheels. Works in Windows PowerShell 5.1 and PowerShell 7.
+Written by `axyvora installers`. Read it before you run it.
+
+.EXAMPLE
+.\install.ps1                          # the full library, into $HOME\venvs\axyvora
+.\install.ps1 -Runtime                 # inference only (load, run and serve exported models)
+.\install.ps1 -Offline D:\bundle       # air-gapped: from `axyvora bundle create D:\bundle`
+Get-Help .\install.ps1 -Detailed       # every option
+
+.PARAMETER Version
+The release to install (default: the one this script came with).
+.PARAMETER Runtime
+The inference-only axyvora-runtime package (NumPy only).
+.PARAMETER Small
+The full library without its optional dependencies (NumPy only).
+.PARAMETER Venv
+Where to create the environment (default: $HOME\venvs\axyvora).
+.PARAMETER NoVenv
+Install into the Python given by -Python instead.
+.PARAMETER Python
+The Python to use (default: the py launcher, then python); 3.9 or newer.
+.PARAMETER BaseUrl
+A mirror of the release files: an https:// URL, a file:// URL or a folder (for example a file share).
+.PARAMETER Offline
+Install from a bundle made by `axyvora bundle create`, without network.
+.PARAMETER Jupyter
+Also register the environment as a Jupyter kernel "Python (axyvora)".
+.PARAMETER Check
+Also run the use cases (full) or `axyvora info` (runtime) afterwards.
+.PARAMETER VerifyAttestation
+Also check GitHub's build provenance attestation (needs the gh CLI).
+.PARAMETER AllowBuild
+Let pip compile a dependency that has no wheel for this machine.
+.PARAMETER Reinstall
+Reinstall Axyvora ML even if this version is already there.
+#>
+[CmdletBinding()]
+param(
+    [string]$Version = "",
+    [switch]$Runtime,
+    [switch]$Small,
+    [string]$Venv = "",
+    [switch]$NoVenv,
+    [string]$Python = "",
+    [string]$BaseUrl = "",
+    [string]$Offline = "",
+    [switch]$Jupyter,
+    [switch]$Check,
+    [switch]$VerifyAttestation,
+    [switch]$AllowBuild,
+    [switch]$Reinstall
+)
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version 2.0
+
+$Repo = "__AXYVORA_REPO__"
+$DefaultVersion = "__AXYVORA_VERSION__"
+if ($env:AXYVORA_REPO) { $Repo = $env:AXYVORA_REPO }
+if (-not $Version -and $env:AXYVORA_VERSION) { $Version = $env:AXYVORA_VERSION }
+if (-not $Version -and $DefaultVersion -notlike "*__AXYVORA_*") { $Version = $DefaultVersion }
+if (-not $BaseUrl -and $env:AXYVORA_BASE_URL) { $BaseUrl = $env:AXYVORA_BASE_URL }
+if (-not $Venv) { if ($env:AXYVORA_VENV) { $Venv = $env:AXYVORA_VENV } else { $Venv = Join-Path $HOME "venvs\axyvora" } }
+$Version = $Version.TrimStart("v")
+
+function Say([string]$Message) { Write-Host $Message }
+function Fail([string]$Message) { Write-Host "error: $Message" -ForegroundColor Red; exit 1 }
+
+if ($Repo -like "*__AXYVORA_*") {  # not rendered: running from a checkout, so ask git
+    $Repo = ""
+    $old = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try {
+        $url = (& git -C $PSScriptRoot remote get-url origin 2>$null)
+        if ($LASTEXITCODE -eq 0 -and "$url" -match "github\.com[:/](.+?)(\.git)?$") { $Repo = $Matches[1] }
+    } catch { $Repo = "" } finally { $ErrorActionPreference = $old }
+}
+
+# Run a native program and stop if it fails ($ErrorActionPreference does not cover exit codes).
+function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$What) {
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) { Fail "$What failed (exit code $LASTEXITCODE)" }
+}
+
+# Run a native program with all output discarded and return whether it succeeded. Windows PowerShell 5.1
+# turns redirected stderr lines into errors, which "Stop" would make fatal, hence "Continue" here.
+function Test-Native([string]$Exe, [string[]]$Arguments) {
+    $old = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { & $Exe @Arguments *> $null; return ($LASTEXITCODE -eq 0) } finally { $ErrorActionPreference = $old }
+}
+
+# -- Python ---------------------------------------------------------------------------------- #
+$PyExe = $null; $PyArgs = @()
+if ($Python) { $PyExe = $Python }
+elseif (Get-Command py -ErrorAction SilentlyContinue) { $PyExe = "py"; $PyArgs = @("-3") }
+elseif (Get-Command python -ErrorAction SilentlyContinue) { $PyExe = "python" }
+else { Fail "no Python found: install Python 3.9 or newer from https://www.python.org/downloads/ (tick 'Add python.exe to PATH'), or pass -Python" }
+& $PyExe @PyArgs -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)"
+if ($LASTEXITCODE -ne 0) { Fail "$PyExe is older than Python 3.9; Axyvora ML needs 3.9 or newer (pass -Python)" }
+
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("axyvora-" + [System.Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $Tmp | Out-Null
+
+function Get-ReleaseFile([string]$Name, [string]$Dest) {
+    $src = $BaseUrl.TrimEnd("/", "\") + "/" + $Name
+    if ($BaseUrl -match "^https?://") {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = "SilentlyContinue"   # the progress bar makes Windows PowerShell 5.1 very slow
+        try { Invoke-WebRequest -Uri $src -OutFile $Dest -UseBasicParsing } catch { Fail "could not download ${src}: $($_.Exception.Message)" }
+    } else {
+        $path = $BaseUrl -replace "^file:///?", ""
+        $file = Join-Path $path $Name
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Fail "missing $file" }
+        Copy-Item -LiteralPath $file -Destination $Dest
+    }
+}
+
+function Get-Sha256([string]$Path) { return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+
+function Test-Checksum([string]$Path, [string]$Name, [string]$Sums) {
+    $want = $null
+    foreach ($line in Get-Content -LiteralPath $Sums) {
+        $parts = $line -split "\s+", 2
+        if ($parts.Count -eq 2 -and $parts[1].TrimStart("*") -eq $Name) { $want = $parts[0].ToLowerInvariant(); break }
+    }
+    if (-not $want) { Fail "$Name is not listed in SHA256SUMS: not installing an unverified file" }
+    $got = Get-Sha256 $Path
+    if ($want -ne $got) { Fail "$Name does not match SHA256SUMS (expected $want, got $got): download it again, or ask your administrator" }
+    Say "  verified $Name (sha256 $got)"
+}
+
+try {
+    # -- the environment ----------------------------------------------------------------------- #
+    if ($NoVenv) {
+        $VPy = $PyExe; $VArgs = $PyArgs
+    } else {
+        $VPy = Join-Path $Venv "Scripts\python.exe"
+        if (-not (Test-Path -LiteralPath $VPy)) {
+            Say "Creating the environment $Venv"
+            Invoke-Native $PyExe ($PyArgs + @("-m", "venv", $Venv)) "creating $Venv"
+        }
+        $VArgs = @()
+    }
+    function Pip([string[]]$Arguments, [string]$What) { Invoke-Native $VPy ($VArgs + @("-m", "pip") + $Arguments) $What }
+    function Test-Installed([string]$Dist) { return (Test-Native $VPy ($VArgs + @("-m", "pip", "show", $Dist))) }
+    $Binary = if ($AllowBuild) { "--prefer-binary" } else { "--only-binary=:all:" }
+
+    if ($Offline) {
+        # -------------------------------------------------------------------- offline bundle #
+        $sums = Join-Path $Offline "SHA256SUMS"; $lock = Join-Path $Offline "requirements.lock"
+        if (-not ((Test-Path -LiteralPath $sums) -and (Test-Path -LiteralPath $lock))) {
+            Fail "$Offline is not an Axyvora bundle (no SHA256SUMS or requirements.lock); make one with: axyvora bundle create DIR"
+        }
+        Say "Checking every file of the bundle $Offline against its SHA256SUMS"
+        $bad = 0; $n = 0; $listed = @{}
+        foreach ($line in Get-Content -LiteralPath $sums) {
+            if (-not $line.Trim()) { continue }
+            $parts = $line -split "\s+", 2
+            $name = $parts[1].TrimStart("*"); $listed[$name] = $true; $n++
+            $file = Join-Path $Offline ($name -replace "/", "\")
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Write-Host "  missing $name"; $bad++; continue }
+            if ((Get-Sha256 $file) -ne $parts[0].ToLowerInvariant()) { Write-Host "  changed $name"; $bad++ }
+        }
+        foreach ($w in Get-ChildItem -LiteralPath (Join-Path $Offline "wheels") -File) {
+            if (-not $listed.ContainsKey("wheels/" + $w.Name)) { Write-Host "  not in SHA256SUMS: wheels/$($w.Name)"; $bad++ }
+        }
+        if ($bad) { Fail "the bundle failed its checksums ($bad problems): do not install it; make or copy it again" }
+        Say "  $n files checked"
+        $wheels = Join-Path $Offline "wheels"
+        if (Get-ChildItem -LiteralPath $wheels -Filter "pip-*.whl") {
+            Pip @("install", "--quiet", "--no-index", "--find-links", $wheels, "--upgrade", "pip") "updating pip from the bundle"
+        }
+        $lockText = Get-Content -LiteralPath $lock -Raw
+        foreach ($other in @("axyvora-ml", "axyvora-runtime")) {
+            if ((Test-Installed $other) -and ($lockText -notmatch "(?im)^$other==")) {
+                Say "Removing ${other}: it shares the axyvora folder with the package being installed"
+                $remove = @($other)
+                foreach ($kept in @("axyvora-ml", "axyvora-runtime")) { if ($kept -ne $other -and (Test-Installed $kept)) { $remove += $kept } }
+                Pip (@("uninstall", "--quiet", "-y") + $remove) "removing $other"
+            }
+        }
+        Say "Installing from the bundle (no network, every file pinned by its hash)"
+        $noDeps = @(); if ($lockText -match "(?m)^# no-deps") { $noDeps = @("--no-deps") }
+        Pip (@("install", "--quiet") + $noDeps + @("--no-index", "--find-links", $wheels, "--require-hashes", "-r", $lock)) "installing from the bundle"
+        if ($Jupyter) { Pip @("install", "--quiet", "--no-index", "--find-links", $wheels, "ipykernel") "installing ipykernel from the bundle (make the bundle with --jupyter)" }
+    } else {
+        # -------------------------------------------------------------------- online install #
+        if (-not $Version) {
+            if (-not $Repo) { Fail "unknown repository: pass -Version and -BaseUrl, or set AXYVORA_REPO=owner/name" }
+            Say "Looking up the latest release of $Repo"
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            try { $Version = ((Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing).tag_name).TrimStart("v") }
+            catch { Fail "could not find the latest release of ${Repo}: pass -Version X.Y.Z" }
+        }
+        if (-not $BaseUrl) {
+            if (-not $Repo) { Fail "unknown repository: pass -BaseUrl, or set AXYVORA_REPO=owner/name" }
+            $BaseUrl = "https://github.com/$Repo/releases/download/v$Version"
+        }
+        if ($Runtime) { $Name = "axyvora_runtime-$Version-py3-none-any.whl"; $Dist = "axyvora-runtime"; $Other = "axyvora-ml" }
+        else { $Name = "axyvora_ml-$Version-py3-none-any.whl"; $Dist = "axyvora-ml"; $Other = "axyvora-runtime" }
+        Say "Downloading $Name and SHA256SUMS from $BaseUrl"
+        Get-ReleaseFile "SHA256SUMS" (Join-Path $Tmp "SHA256SUMS")
+        $Wheel = Join-Path $Tmp $Name
+        Get-ReleaseFile $Name $Wheel
+        Test-Checksum $Wheel $Name (Join-Path $Tmp "SHA256SUMS")
+        if ($VerifyAttestation) {
+            if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Fail "-VerifyAttestation needs the GitHub CLI (https://cli.github.com)" }
+            if (-not $Repo) { Fail "-VerifyAttestation needs the repository: set AXYVORA_REPO=owner/name" }
+            if (-not (Test-Native "gh" @("attestation", "verify", $Wheel, "--repo", $Repo))) { Fail "$Name has no valid build attestation from $Repo" }
+            Say "  verified the build attestation of $Name"
+        }
+        Say "Updating pip"
+        & $VPy @VArgs -m pip install --quiet --upgrade pip
+        if ($LASTEXITCODE -ne 0) { Write-Host "warning: could not update pip; continuing" }
+        if (Test-Installed $Other) {
+            Say "Removing ${Other}: it shares the axyvora folder with $Dist, so keep one"
+            $remove = @($Other)
+            if (Test-Installed $Dist) { $remove += $Dist; $Reinstall = $true }
+            Pip (@("uninstall", "--quiet", "-y") + $remove) "removing $Other"
+        }
+        $extra = @(); if ($Reinstall) { $extra = @("--force-reinstall") }
+        if ($Small) {
+            Say "Installing $Dist $Version without optional dependencies"
+            Pip (@("install", "--quiet") + $extra + @("--no-deps", $Wheel)) "installing $Dist"
+            Pip @("install", "--quiet", $Binary, "numpy>=1.23") "installing NumPy"
+        } else {
+            Say "Installing $Dist $Version"
+            & $VPy @VArgs -m pip install --quiet @extra $Binary $Wheel
+            if ($LASTEXITCODE -ne 0) { Fail "pip could not install $Dist (its error is above). The full install needs about 1 GB of free disk space; if a dependency has no wheel for this machine, try -Small, or -AllowBuild with a compiler" }
+        }
+        if ($Jupyter) { Pip @("install", "--quiet", $Binary, "ipykernel") "installing ipykernel" }
+    }
+
+    # -- checks -------------------------------------------------------------------------------- #
+    $old = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { $problems = @(& $VPy @VArgs -m pip check 2>&1 | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $old }
+    $noDepsBundle = $Offline -and ((Get-Content -LiteralPath (Join-Path $Offline "requirements.lock") -Raw) -match "(?m)^# no-deps")
+    if ($Small -or $noDepsBundle) { $problems = @($problems | Where-Object { $_ -notlike "axyvora-ml *" }) }  # left out on purpose
+    $problems = @($problems | Where-Object { $_ -and $_ -ne "No broken requirements found." })
+    if ($problems.Count) { $problems | ForEach-Object { Write-Host $_ }; Write-Host "warning: pip check found the problems above" }
+    $summary = (& $VPy @VArgs -c "import axyvora as ax; print(ax.__version__, ax.FLAVOR)")
+    if ($LASTEXITCODE -ne 0) { Fail "axyvora does not import in $VPy" }
+    $prefix = (& $VPy @VArgs -c "import sys; print(sys.prefix)")
+    Say "Installed Axyvora ML $summary in $prefix"
+    if ($Jupyter) {
+        Invoke-Native $VPy ($VArgs + @("-m", "ipykernel", "install", "--user", "--name", "axyvora", "--display-name", "Python (axyvora)")) "registering the Jupyter kernel"
+        Say 'Registered the Jupyter kernel "Python (axyvora)"'
+    }
+    if ($Check) {
+        if ($summary -like "* full") { Say "Running the use cases (about 30 seconds)"; Invoke-Native $VPy ($VArgs + @("-m", "axyvora.usecases", "--quick")) "the use cases" }
+        else { Invoke-Native $VPy ($VArgs + @("-m", "axyvora", "info")) "axyvora info" }
+    }
+    if (-not $NoVenv) { Say ""; Say "Activate it:   & `"$(Join-Path $Venv 'Scripts\Activate.ps1')`"" }
+    Say "Then try:      python -m axyvora info"
+} finally {
+    Remove-Item -LiteralPath $Tmp -Recurse -Force -ErrorAction SilentlyContinue
+}

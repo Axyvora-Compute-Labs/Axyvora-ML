@@ -80,6 +80,8 @@ Generated from the code by `python tools/gen_api_reference.py` — every public 
 * [`axyvora.accel`](#axyvoraaccel) — Compiler-accelerated execution: optimize() over every backend, graph-break reports, memory limits, benchmarks
 * [`axyvora.numeric`](#axyvoranumeric) — Numerical backends behind one interface: NumPy, Numba, Cython, Pythran, NumExpr, Bottleneck, CuPy, JAX and Dask, with device detection, explicit conversion and automatic selection
 * [`axyvora.usecases`](#axyvorausecases) — End-to-end use cases with quality gates: fraud detection, demand forecasting, predictive maintenance
+* [`axyvora.supplychain`](#axyvorasupplychain) — Verified installs: installers, offline (air-gapped) bundles with hash-pinned locks, checksums and SBOMs
+* [`axyvora.audit`](#axyvoraaudit) — Model audit: parameter statistics and health findings, version diffs, decompile .axm/.onnx to editable Python and compile it back, an HTML parameter explorer
 
 ## axyvora
 
@@ -1182,7 +1184,7 @@ Attributions and adversarial robustness.
 | Name | Signature | Summary |
 |---|---|---|
 | `attribution_heatmap` | `attribution_heatmap(attr: Any, image: Any = None, alpha: float = 0.6) -> np.ndarray` | RGB ``uint8`` heatmap ``(H, W, 3)`` of a 2-D attribution (optionally blended over a grey/RGB image). |
-| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy at 0x10a1e4ae0>, cli...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
+| `fgsm` | `fgsm(model: Model, x: Any, y: Any, eps: float, loss_fn: Callable = <function cross_entropy>, clip: Optional[tup...)` | ``x + eps * sign(grad_x loss)`` (``-`` for targeted attacks towards label ``y``), clipped to ``clip``. |
 | `input_x_gradient` | `input_x_gradient(model: Model, x: Any, target: Any = None) -> Tensor` |  |
 | `integrated_gradients` | `integrated_gradients(model: Model, x: Any, target: Any = None, baseline: Any = None, steps: int = 50, batch_size: int = 512, re...)` | Integrated gradients with the trapezoidal rule over ``steps`` intervals. |
 | `pgd` | `pgd(model: Model, x: Any, y: Any, eps: float, alpha: Optional[float] = None, steps: int = 10, norm: str = linf...)` | Projected gradient descent attack within an ``eps`` ball (``norm="linf"`` or ``"l2"``). |
@@ -1743,8 +1745,8 @@ Suites: curated toolkits per team, doctor checks and environment files.
 | Name | Signature | Summary |
 |---|---|---|
 | `Check` | `Check(/, *args, **kwargs)` | One line of a :func:`doctor` report. ``status`` is ``ok``, ``missing`` (optional) or ``error``. |
-| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec at 0x108c77920>, which: Callable =...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
-| `environment` | `environment(name: str, fmt: str = conda, package: str = axyvora-ml, python: str = 3.12) -> str` | An environment file for suite ``name``. |
+| `doctor` | `doctor(name: Optional[str] = None, find_module: Callable = <function find_spec>, which: Callable = <function whic...)` | Check that this environment can run suite ``name`` (every suite if ``None``). |
+| `environment` | `environment(name: str, fmt: str = conda, package: Optional[str] = None, python: str = 3.12) -> str` | An environment file for suite ``name``: Axyvora ML with the suite's extras. |
 | `get` | `get(name: str) -> Suite` | The suite called ``name``. |
 | `report` | `report(name: Optional[str] = None, rows: Optional[list] = None) -> str` | :func:`doctor` as text (ASCII only, so it prints on any console). |
 | `Suite` | `Suite(/, *args, **kwargs)` | One curated toolkit. |
@@ -1881,3 +1883,46 @@ End-to-end use cases with quality gates: fraud detection, demand forecasting, pr
 | `Report` | `Report(name: str, title: str, quick: bool) -> None` | Metrics, timings and pass/fail gates of one use-case run. |
 | `run` | `run(name: str, quick: bool = False, workdir: Optional[str] = None) -> Report` | Run the use case ``name`` in this process and return its :class:`Report`. |
 | `workdir_for` | `workdir_for(name: str, workdir: Optional[str]) -> str` |  |
+
+## axyvora.supplychain
+
+Verified installs: installers, offline (air-gapped) bundles with hash-pinned locks, checksums and SBOMs.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Bundle` | `Bundle(path: str) -> None` | A bundle on disk: ``path``, what it was made for (``info``, from ``bundle.json``) and its wheels. |
+| `BundleError` | `BundleError(/, *args, **kwargs)` | A bundle could not be made (a download, the resolution or a checksum failed). |
+| `create_bundle` | `create_bundle(outdir: str, *, python: Optional[str] = None, target: Optional[str] = None, runtime: bool = False, small: ...)` | Make an offline bundle in ``outdir`` for ``python`` (``"3.12"``; default: this one) on ``target`` (a :data:`TARGETS` name; default: this machine). |
+| `current_target` | `current_target() -> str` | This machine's entry in :data:`TARGETS` (``ValueError`` on another platform, such as Alpine). |
+| `installers` | `installers(outdir: str, repo: Optional[str] = None, version: Optional[str] = None, *, require_repo: bool = True) -> list` | Write ``install.sh`` and ``install.ps1`` for ``version`` (default: this one) of ``repo`` (default: the GitHub repository in this package's metadata) into ``outdir``; returns the paths. |
+| `read_sha256sums` | `read_sha256sums(path: str) -> dict` | ``{relative path: sha256}`` from a ``SHA256SUMS`` file (``sha256sum`` and ``shasum`` formats). |
+| `render_installer` | `render_installer(name: str, repo: Optional[str], version: str) -> str` | The text of ``install.sh`` or ``install.ps1`` for release ``version`` of GitHub repository ``repo`` (``None`` leaves it open: the script then asks git, or needs ``--base-url``). |
+| `sbom` | `sbom(bundle: Optional[str] = None) -> dict` | A CycloneDX 1.5 SBOM (a JSON-ready dict) of the wheels in ``bundle``, or of the packages installed in this environment. It has every component's name, version, purl, licence and author, SHA-256 hashes for bundled wheels, and who depends on whom: the NTIA minimum elements. |
+| `sha256_file` | `sha256_file(path: str) -> str` | Hex SHA-256 of a file, read in 1 MiB blocks. |
+| `TARGETS` | `TARGETS` |  |
+| `verify_bundle` | `verify_bundle(path: str) -> list` | Problems with the bundle at ``path`` (``[]`` when every file matches ``SHA256SUMS``, every wheel is listed there, and ``requirements.lock`` pins each wheel by the hash it has). |
+| `write_sha256sums` | `write_sha256sums(root: str, files: Iterable[str], name: str = SHA256SUMS) -> str` | Write ``<sha256>  <path>`` lines (paths relative to ``root``, with ``/``) in the ``sha256sum`` format. |
+
+## axyvora.audit
+
+Model audit: parameter statistics and health findings, version diffs, decompile .axm/.onnx to editable Python and compile it back, an HTML parameter explorer.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `check_decompiled` | `check_decompiled(path: str) -> str` | What ``python model.py`` prints: the file runs, and exports again to an equivalent program. |
+| `compile_model` | `compile_model(source: Any, out: str, *, example_inputs: Any = None, onnx: Optional[str] = None, **export_kwargs: Any) ->...)` | Export a model to ``out`` (``.axm``), and to ``onnx`` too if given. ``source`` is a Python file defining ``build() -> (model, example_inputs)`` (and optionally ``EXPORT``, keyword arguments for :func:`axyvora.export`), as :func:`decompile` writes, or a module with ``example_inputs``. Returns the :class:`~axyvora.deploy.ExportedProgram`. Compiling a file runs its code. |
+| `decompile` | `decompile(source: Any, outdir: str, *, example_inputs: Any = None, check: bool = True, title: Optional[str] = None) ...)` | Write ``outdir/model.py`` (an ``nn.Module`` whose ``forward`` is the exported graph, one operation per line with its shape) and ``outdir/weights.safetensors``. |
+| `Decompiled` | `Decompiled(path: str, weights: str, program: Any, example_inputs: list, dims: dict) -> None` | A decompiled model on disk: ``path`` (the Python file), ``weights`` (its safetensors file) and the ``source`` text. :meth:`check` compares it with the exported model. |
+| `diff` | `diff(a: Any, b: Any, *, atol: float = 0.0, rtol: float = 0.0) -> ParameterDiff` | Compare the parameters of two models (anything :func:`load_parameters` reads). A value counts as changed when ``\|b - a\| > atol + rtol * \|a\|``; ``rel_l2`` is ``\|\|b - a\|\| / \|\|a\|\|``. |
+| `Finding` | `Finding(severity: str, name: str, message: str) -> None` | One observation about the parameters: ``severity`` is ``critical``, ``warning`` or ``info``. |
+| `load_parameters` | `load_parameters(source: Any) -> dict` | ``{name: array}`` of a model's parameters, from an ``nn.Module`` (its state dict), an ``.axm`` or ``.onnx`` file, an :class:`~axyvora.deploy.ExportedProgram`, a ``.safetensors`` or ``.npz`` checkpoint (``axyvora.save``), or a dict of arrays or tensors (nested dicts are flattened with dots). |
+| `op` | `op(name: str, *inputs: Any, **attrs: Any) -> Any` | Apply the Axyvora operator ``name`` (as recorded in exported graphs) to tensors. It is the same function the ``.axm`` file runs, and it is differentiable, so decompiled models can be trained. |
+| `outputs` | `outputs(tree_json: Any, values: list) -> Any` | Arrange flat outputs in the structure the model returned when it was exported. |
+| `ParameterDiff` | `ParameterDiff(a: str, b: str, changes: list) -> None` | Tensor-by-tensor differences between two models (matched by name). |
+| `ParameterReport` | `ParameterReport(source: str, tensors: list) -> None` | Statistics of every tensor of a model, totals per module, and findings. |
+| `place` | `place(module: Any, dotted: str, array: np.ndarray, trainable: bool = True) -> None` | Register ``array`` on ``module`` under the dotted name ``dotted`` (``"encoder.0.weight"``), creating plain container modules on the way, so ``state_dict()`` keeps the exported names. |
+| `stats` | `stats(source: Any, *, bins: int = 48) -> ParameterReport` | Statistics, totals and findings for every parameter of ``source`` (see :func:`load_parameters`). |
+| `TensorChange` | `TensorChange(name: str, status: str, shape_a=None, shape_b=None, max_abs=None, rel_l2=None, cosine=None, changed_fracti...)` | How one tensor differs between two models. ``status``: ``same``, ``changed``, ``reshaped``, ``added`` (only in the second) or ``removed`` (only in the first). |
+| `tensors` | `tensors(module: Any) -> dict` | ``{dotted name: tensor}`` of a module's parameters and buffers (what the generated code reads). |
+| `TensorStats` | `TensorStats(name: str, arr: np.ndarray, bins: int = 48) -> None` | Statistics of one tensor. Moments are exact (float64, streamed); the histogram is of at most :data:`HIST_SAMPLE` values taken at a fixed stride (``sampled`` says so). |
+| `to_html` | `to_html(report: Any, path: Optional[str] = None, *, diff: Optional[ParameterDiff] = None) -> str` | A self-contained HTML page for a :class:`ParameterReport` (or anything :func:`stats` reads): summary tiles, findings, parameters per module, a sortable and filterable table of every tensor, and for the selected tensor its statistics, a histogram of its values and a heatmap of its weights. With ``diff`` (a :class:`ParameterDiff`) it also shows what changed. Written to ``path`` if given; returns the text. The page has no external assets (it works offline), and names from the model are only ever inserted as text. |

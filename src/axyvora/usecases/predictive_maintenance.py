@@ -250,16 +250,29 @@ def macro_f1(y: np.ndarray, pred: np.ndarray) -> float:
 # --------------------------------------------------------------------------- #
 def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
     rep = Report("predictive_maintenance", "Predictive maintenance: vibration diagnosis on a microcontroller", quick)
+    rep.describe(
+        intended_use="Diagnosing pump and motor faults from vibration features on a microcontroller and raising "
+                     "an alarm at about 1% false alarms per machine, so maintenance can be scheduled.",
+        users="Maintenance engineers and plant operators.",
+        out_of_scope="Automatic safety shutdowns without a person confirming; machine types, mountings or speeds "
+                     "not represented in training.",
+        data="Synthetic vibration windows from simulated machines (healthy and four fault types); the test "
+             "machines never appear in training, and each machine records a commissioning baseline.",
+        limitations="The data are synthetic. Performance on a new kind of machine must be validated before the "
+                    "alarm is trusted; the int8 firmware is checked against NumPy only where a C compiler exists.")
     work = workdir_for("pdm", workdir)
     n_train, n_val, n_test = (2000, 1200, 1500) if quick else (6000, 3000, 4000)
     with rep.timed("generate"):
         # three disjoint fleets: thresholds and model choice are calibrated on machines the model was
         # not trained on, and the test is on machines nothing has seen
-        fleet_train, fleet_val, fleet_test = machines(30, seed=1), machines(10, seed=3), machines(15, seed=2)
-        x_tr, y_tr, _, _ = dataset(fleet_train, n_train, seed=10)
-        x_va, y_va, rms_va, m_va = dataset(fleet_val, n_val, seed=11)
-        x_te, y_te, rms_te, m_te = dataset(fleet_test, n_test, seed=12)
-        comm_va, comm_te = commissioning(fleet_val, seed=21), commissioning(fleet_test, seed=22)
+        fleet_train = machines(30, seed=rep.seed("train_fleet", 1))
+        fleet_val = machines(10, seed=rep.seed("val_fleet", 3))
+        fleet_test = machines(15, seed=rep.seed("test_fleet", 2))
+        x_tr, y_tr, _, _ = dataset(fleet_train, n_train, seed=rep.seed("train_windows", 10))
+        x_va, y_va, rms_va, m_va = dataset(fleet_val, n_val, seed=rep.seed("val_windows", 11))
+        x_te, y_te, rms_te, m_te = dataset(fleet_test, n_test, seed=rep.seed("test_windows", 12))
+        comm_va = commissioning(fleet_val, seed=rep.seed("val_commissioning", 21))
+        comm_te = commissioning(fleet_test, seed=rep.seed("test_commissioning", 22))
     rep.metric("windows_train_val_test", f"{n_train}/{n_val}/{n_test}")
     rep.metric("features", len(FEATURES))
 
@@ -268,7 +281,8 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
         # the incumbent: an alarm when RMS rises above the machine's own commissioning level
         rms_alarm = detection(relative(np.log(rms_va), m_va, [np.log(r) for _, r in comm_va]), y_va,
                               relative(np.log(rms_te), m_te, [np.log(r) for _, r in comm_te]), y_te, m_te)
-        rf = ax.ml.RandomForestClassifier(n_estimators=60 if quick else 150, max_depth=12, random_state=0)
+        rf = ax.ml.RandomForestClassifier(n_estimators=60 if quick else 150, max_depth=12,
+                                          random_state=rep.seed("random_forest", 0))
         rf.fit(x_tr, y_tr)
         rf_f1 = macro_f1(y_te, rf.predict(x_te))
     rep.metric("rms_alarm_recall_at_1pct_far", rms_alarm["recall"])
@@ -280,12 +294,13 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
     candidates = {}
     with rep.timed("train"):
         for name, hidden in (("linear", ()), ("mlp", (64, 32))):
-            ax.manual_seed(0)
+            ax.manual_seed(rep.seed("training", 0))
             net = VibrationNet(mean, std, hidden)
             trainer = ax.Trainer(net, ax.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=1e-4),
                                  nn.CrossEntropyLoss(), verbose=0,
                                  callbacks=[ax.train.EarlyStopping(monitor="val_loss", patience=6, verbose=False)])
-            trainer.fit(ax.data.DataLoader(ax.data.TensorDataset(x_tr, y_tr), batch_size=128, shuffle=True, seed=0),
+            trainer.fit(ax.data.DataLoader(ax.data.TensorDataset(x_tr, y_tr), batch_size=128, shuffle=True,
+                                           seed=rep.seed("batches", 0)),
                         val_data=ax.data.DataLoader(ax.data.TensorDataset(x_va, y_va), batch_size=1024),
                         epochs=30 if quick else 60)
             net.eval()
@@ -358,6 +373,8 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
         rep.note("no C compiler on this machine: the generated C was not compiled (install cc, gcc or clang)")
     bundle = ax.firmware.bundle(fw, os.path.join(work, "vibration-1.0.0.axfw"), key=OTA_KEY, version="1.0.0")
     manifest = ax.firmware.verify_bundle(bundle, key=OTA_KEY)
+    rep.artifact(bundle, "signed firmware bundle (.axfw)")
+    rep.audit(dev)
     tampered = os.path.join(work, "tampered.axfw")
     with zipfile.ZipFile(bundle) as src, zipfile.ZipFile(tampered, "w") as dst:
         for item in src.infolist():

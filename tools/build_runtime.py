@@ -123,7 +123,7 @@ axyvora = "axyvora.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-axyvora = ["py.typed"]
+axyvora = ["py.typed", "supplychain/*.tmpl"]
 """
 
 README = """# axyvora-runtime

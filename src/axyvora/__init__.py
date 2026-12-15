@@ -95,6 +95,7 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
     from . import (
         accel,
         amp,
+        audit,
         compiler,
         data,
         distill,
@@ -134,6 +135,7 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         serving,
         sparse,
         suite,
+        supplychain,
         synthetic,
         timeseries,
         tracking,

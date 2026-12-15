@@ -27,6 +27,7 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Installation: installation.md
+  - Enterprise and government deployment: enterprise.md
   - Getting started: getting-started.md
   - Suites: suite.md
   - Project templates: project-templates.md
@@ -52,6 +53,8 @@ nav:
       - Numeric: numeric.md
       - Numeric benchmarks: numeric-benchmarks.md
       - Usecases: usecases.md
+      - Supply chain (verified and offline installs): supplychain.md
+      - Model audit (parameters, diffs, decompile): audit.md
   - Performance: performance.md
   - Compatibility: compatibility.md
   - Migrating to 0.2.0: migration.md

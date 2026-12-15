@@ -48,6 +48,22 @@ you installed both, remove both and install the one you want:
 `python -m pip uninstall -y axyvora-runtime axyvora-ml`. Uninstalling only one of them deletes files
 the other needs.
 
+Or let the release's installer do steps 1 and 2: it checks the wheel against the release's
+`SHA256SUMS`, installs wheels only, and removes the other Axyvora package if one is installed.
+
+```bash
+curl -fsSLO https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/latest/download/install.sh
+bash install.sh             # options: --runtime, --small, --venv DIR, --jupyter, --check (bash install.sh --help)
+```
+
+```powershell
+Invoke-WebRequest https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/latest/download/install.ps1 -OutFile install.ps1 -UseBasicParsing
+powershell -ExecutionPolicy Bypass -File install.ps1    # options: -Runtime, -Small, -Venv DIR, -Jupyter, -Check
+```
+
+[docs/supplychain.md](docs/supplychain.md) explains every option, and
+[docs/enterprise.md](docs/enterprise.md) the procedures for managed and air-gapped machines.
+
 ### What gets installed
 
 pip installs the full library with everything it can use on a CPU: SciPy, ONNX and ONNX Runtime,
@@ -133,7 +149,7 @@ a cell, then restart the kernel (**Kernel > Restart**):
 
 ## 5. Run the use cases
 
-Three end-to-end pipelines are part of the library. Each one generates its data, trains, compares
+Six end-to-end pipelines are part of the library. Each one generates its data, trains, compares
 against baselines, ships the model, and checks its own results with pass/fail gates. They need the
 full library from step 2.
 
@@ -141,14 +157,19 @@ full library from step 2.
 python -m axyvora.usecases --quick
 ```
 
-It prints a `PASS` line for each use case and `3 passed, 0 failed` (about 30 seconds on a laptop).
-Leave out `--quick` for the full-size runs, and add `--out results` to keep the reports.
+It prints a `PASS` line for each use case and `6 passed, 0 failed` (about 30 seconds on a laptop).
+Leave out `--quick` for the full-size runs, and add `--out results` to keep the reports: a JSON
+report and a model card (`<name>.card.md`: intended use, data, every gate with its evidence,
+limitations, the SHA-256 of each file shipped, versions and seeds) per use case, and `REPORT.md`.
 
 | Use case | What it does |
 |---|---|
 | `fraud_detection` | flags fraudulent card transactions and serves the model over HTTP |
 | `demand_forecasting` | forecasts 14 days of demand for 40 products and turns them into orders |
 | `predictive_maintenance` | diagnoses pump and motor faults and builds int8 C firmware for a microcontroller |
+| `benefits_triage` | routes benefit claims to human review, fairly across groups, with the reasons for each |
+| `network_intrusion` | detects known attacks and an attack it never saw in training, at a false-alarm budget |
+| `federated_agencies` | trains one model across agencies without moving their records, with secure aggregation |
 
 One use case: `python -m axyvora.usecases.demand_forecasting --quick`. In a notebook:
 
@@ -220,10 +241,33 @@ Use this route for a machine without internet access, or to check the file befor
      with the file's line in `SHA256SUMS` (letter case doesn't matter).
 4. Install it: `python -m pip install ./axyvora_ml-0.3.0-py3-none-any.whl`.
    On Windows, use `.\` in place of `./`.
-5. Without internet access: on a connected machine with the same operating system and Python
-   version, `python -m pip download -d wheels ./axyvora_ml-0.3.0-py3-none-any.whl` saves the wheel and
-   every dependency into `wheels/`. Copy that folder over, then install from it alone:
-   `python -m pip install --no-index --find-links wheels wheels/axyvora_ml-0.3.0-py3-none-any.whl`.
+5. Without internet access, use an offline bundle instead: see [Air-gapped machines](#air-gapped-machines).
+
+## Air-gapped machines
+
+A bundle holds the Axyvora wheel and every dependency as wheels, each pinned by its SHA-256. Make it on
+any machine with internet access and Axyvora ML installed, for the target's Python and platform
+(a target other than the machine itself needs `python -m pip install uv`):
+
+```bash
+axyvora bundle create axyvora-bundle --python 3.12 --platform linux-x86_64
+axyvora bundle verify axyvora-bundle
+```
+
+Platforms: `linux-x86_64`, `linux-aarch64`, `macos-arm64`, `macos-x86_64`, `windows-amd64`,
+`windows-arm64`. Copy the folder to the target machine, then install it without network access:
+
+```bash
+bash axyvora-bundle/install.sh --offline axyvora-bundle
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File axyvora-bundle\install.ps1 -Offline axyvora-bundle
+```
+
+The installer checks every file against the bundle's `SHA256SUMS` before installing anything, and
+pip accepts only the wheels pinned in `requirements.lock`. `axyvora sbom --bundle axyvora-bundle`
+lists what is inside (CycloneDX).
 
 ## Optional extras
 
@@ -262,6 +306,8 @@ installing with Homebrew and from a git tag.
 | `command not found: axyvora_ml-0.3.0-py3-none-any.whl` | the file name was typed on its own | put `python -m pip install ./` in front of it |
 | `Directory cannot be installed in editable mode` (`editable mode currently requires a setuptools-based build`) | pip is older than 21.3 | `python -m pip install --upgrade pip`, then run the command again |
 | `No space left on device` while installing | the full install takes 0.8 to 0.9 GB | free some space, or use the small install (`--no-deps`, step 2) |
+| `does not match SHA256SUMS` (installer) | the downloaded file differs from the one the release published | download it again; if it keeps failing, report it (do not install the file) |
+| `the bundle failed its checksums` | a file of the bundle changed or is missing after it was made | copy the bundle again, or make a new one; `axyvora bundle verify DIR` names the file |
 | `Failed building wheel for ...` (for example `grpcio` or `numba`) | a dependency has no ready-made wheel for this platform and Python, so pip tries to compile it | use the small install (`--no-deps`, step 2), or a Python version the package supports |
 | `requires a different Python` | Python is older than 3.9 | install a newer Python, then repeat from step 1 |
 | `No module named 'axyvora'` | the environment is not active, or the notebook uses another kernel | activate it (step 1), or pick the kernel from step 4 |

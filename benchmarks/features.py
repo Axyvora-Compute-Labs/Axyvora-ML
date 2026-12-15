@@ -758,12 +758,77 @@ def bench_jit(results):
          f"{ref / t:.2f}x faster than eager ({ref:.1f} ms); the first call traces in {trace_ms:.0f} ms")
 
 
+def bench_audit(results):
+    """``axyvora.audit`` on a 16.8M-parameter state dict (16 tensors of 1024x1024 float32), against the NumPy
+    lines a reviewer would write: float64 mean, std, min, max and zero count per tensor, and each tensor's
+    relative change. ``stats`` computes more (findings, histograms, int8 error, SHA-256) and streams each
+    tensor in chunks; the memory figures are tracemalloc peaks above the weights. Then a decompile round trip
+    of an exported 2-layer Transformer encoder: ``.axm`` to ``model.py``, checked to compute exactly what the
+    file does, and compiled back."""
+    from axyvora import audit
+
+    rng = np.random.default_rng(0)
+    a = {f"layers.{i}.weight": rng.standard_normal((1024, 1024)).astype(np.float32) for i in range(16)}
+    b = {k: v + (1e-3 * rng.standard_normal(v.shape)).astype(np.float32) for k, v in a.items()}
+
+    def numpy_stats():
+        return {k: (v.mean(dtype=np.float64), v.std(dtype=np.float64), v.min(), v.max(), int((v == 0).sum()))
+                for k, v in a.items()}
+
+    def numpy_diff():
+        return {k: float(np.linalg.norm(b[k] - v) / np.linalg.norm(v)) for k, v in a.items()}
+
+    def peak_mib(fn):
+        tracemalloc.start()
+        fn()
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return peak / 2**20
+
+    ref = numpy_stats()
+    rep = audit.stats(a)
+    err = max(max(abs(t.mean - ref[t.name][0]) / abs(ref[t.name][0]), abs(t.std - ref[t.name][1]) / ref[t.name][1])
+              for t in rep.tensors)
+    t_np, t_ax = _ms(numpy_stats), _ms(lambda: audit.stats(a))
+    m_np, m_ax = peak_mib(numpy_stats), peak_mib(lambda: audit.stats(a))
+    _row(results, "audit", "stats_16.8M_params_ms", t_ax, "ms",
+         f"NumPy per-tensor mean/std/min/max/zeros: {t_np:.0f} ms ({t_ax / t_np:.1f}x the time for findings, "
+         f"histograms, int8 error and hashes too); peak memory {m_ax:.0f} MiB vs {m_np:.0f} MiB; mean and std "
+         f"match NumPy float64 to {err:.0e} (relative)")
+    d_np, d_ax = _ms(numpy_diff), _ms(lambda: audit.diff(a, b))
+    _row(results, "audit", "diff_16.8M_params_ms", d_ax, "ms",
+         f"NumPy relative change per tensor: {d_np:.0f} ms ({d_ax / d_np:.1f}x; also max change, changed share "
+         f"and added/removed/reshaped tensors)")
+
+    ax.manual_seed(0)
+    model = nn.TransformerEncoder(nn.TransformerEncoderLayer(64, 4, 128, batch_first=True), 2).eval()
+    x = ax.tensor(rng.standard_normal((2, 16, 64)).astype(np.float32))
+    tmp = tempfile.mkdtemp(prefix="axyvora-bench-audit-")
+    try:
+        path = os.path.join(tmp, "enc.axm")
+        prog = ax.export(model, x, path, dynamic_batch=True)
+        t0 = time.perf_counter()
+        src = audit.decompile(path, os.path.join(tmp, "src"))
+        t_dec = (time.perf_counter() - t0) * 1e3
+        check = src.check()
+        t0 = time.perf_counter()
+        again = audit.compile_model(os.path.join(tmp, "src", "model.py"), os.path.join(tmp, "enc2.axm"))
+        t_comp = (time.perf_counter() - t0) * 1e3
+        same = ax.InferenceSession(again).run(x.numpy())
+        diff_rt = float(np.abs(same - ax.InferenceSession(prog).run(x.numpy())).max())
+        _row(results, "audit", "decompile_transformer2_ms", t_dec, "ms",
+             f"{len(prog.graph.nodes)} operations, checked: max |difference| {check['max_abs_diff']:.1e}; compiled "
+             f"back in {t_comp:.0f} ms, output difference after the round trip {diff_rt:.1e}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 SECTIONS = {"tape": bench_tape, "ragged": bench_ragged, "pipeline": bench_pipeline, "text": bench_text,
             "schedule": bench_schedule, "checkpoint": bench_checkpoint, "js": bench_js, "cpp": bench_cpp,
             "cpp_export": bench_cpp_export,
             "module": bench_module_call, "dashboard": bench_dashboard, "pipeline_parallel": bench_pipeline_parallel,
             "js_client": bench_js_client, "numeric": bench_numeric, "dropout": bench_dropout,
-            "jit": bench_jit}
+            "jit": bench_jit, "audit": bench_audit}
 
 
 def _fmt(v):

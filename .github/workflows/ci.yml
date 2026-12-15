@@ -33,6 +33,8 @@ jobs:
           python-version: "3.13"
       - run: pip install "ruff>=0.5"
       - run: ruff check src tests examples benchmarks tools usecases
+      - name: Lint the installer (shellcheck)
+        run: shellcheck -s bash src/axyvora/supplychain/install.sh.tmpl
       - name: Lint the GitHub Actions workflows (actionlint, with shellcheck)
         uses: docker://rhysd/actionlint:1.7.12
         with:
@@ -299,6 +301,69 @@ jobs:
       - uses: ./.github/actions/smoke-test
         with:
           dist: dist
+      # The installers, against a folder laid out like the release: a verified install, a tampered wheel
+      # (refused), and an offline bundle installed with no package index at all.
+      - name: Lay out the built wheels like a release, with the installers
+        shell: bash
+        run: |
+          rel="$RUNNER_TEMP/release"
+          mkdir -p "$rel"
+          cp dist/*.whl "$rel/"
+          python -m axyvora installers -o "$rel" --repo "$GITHUB_REPOSITORY"
+          python -c "import glob, os, sys; from axyvora import supplychain as s; d = sys.argv[1]; s.write_sha256sums(d, [os.path.basename(p) for p in glob.glob(os.path.join(d, '*.whl'))])" "$rel"
+          cat "$rel/SHA256SUMS"
+      - name: install.sh (runtime, tampered wheel, offline bundle)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rel="$RUNNER_TEMP/release"
+          bash "$rel/install.sh" --runtime --base-url "$rel" --venv "$RUNNER_TEMP/rt" --python python
+          "$RUNNER_TEMP/rt/bin/python" -c "import axyvora as ax; assert ax.FLAVOR == 'runtime'"
+          cp -R "$rel" "$RUNNER_TEMP/bad"
+          printf x >> "$RUNNER_TEMP"/bad/axyvora_runtime-*.whl
+          if bash "$rel/install.sh" --runtime --base-url "$RUNNER_TEMP/bad" --venv "$RUNNER_TEMP/bad-env" --python python; then
+            echo "::error::install.sh installed a tampered wheel"; exit 1
+          fi
+          python -m axyvora bundle create "$RUNNER_TEMP/bundle" --runtime --wheel "$rel"/axyvora_runtime-*.whl
+          python -m axyvora bundle verify "$RUNNER_TEMP/bundle"
+          PIP_INDEX_URL=http://127.0.0.1:9/simple bash "$RUNNER_TEMP/bundle/install.sh" \
+            --offline "$RUNNER_TEMP/bundle" --venv "$RUNNER_TEMP/off" --python python
+          "$RUNNER_TEMP/off/bin/python" -c "import axyvora as ax; assert ax.FLAVOR == 'runtime'"
+      - name: install.sh (the full library, then its use cases)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: bash "$RUNNER_TEMP/release/install.sh" --base-url "$RUNNER_TEMP/release" --venv "$RUNNER_TEMP/full" --python python --check
+      - name: install.ps1 (Windows PowerShell 5.1 and PowerShell 7; tampered wheel; offline bundle)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rel = Join-Path $env:RUNNER_TEMP "release"
+          $script = Join-Path $rel "install.ps1"
+          foreach ($ps in @("powershell", "pwsh")) {
+            $venv = Join-Path $env:RUNNER_TEMP "rt-$ps"
+            & $ps -NoProfile -ExecutionPolicy Bypass -File $script -Runtime -BaseUrl $rel -Venv $venv -Python python
+            if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed under $ps" }
+            & (Join-Path $venv "Scripts\python.exe") -c "import axyvora as ax; assert ax.FLAVOR == 'runtime'"
+            if ($LASTEXITCODE -ne 0) { throw "the runtime did not install under $ps" }
+          }
+          $bad = Join-Path $env:RUNNER_TEMP "bad"
+          Copy-Item -Recurse $rel $bad
+          Add-Content -LiteralPath (Get-ChildItem "$bad\axyvora_runtime-*.whl").FullName -Value "x"
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Runtime -BaseUrl $bad -Venv (Join-Path $env:RUNNER_TEMP "bad-env") -Python python
+          if ($LASTEXITCODE -eq 0) { throw "install.ps1 installed a tampered wheel" }
+          $bundle = Join-Path $env:RUNNER_TEMP "bundle"
+          python -m axyvora bundle create $bundle --runtime --wheel (Get-ChildItem "$rel\axyvora_runtime-*.whl").FullName
+          if ($LASTEXITCODE -ne 0) { throw "bundle create failed" }
+          python -m axyvora bundle verify $bundle
+          if ($LASTEXITCODE -ne 0) { throw "bundle verify failed" }
+          $env:PIP_INDEX_URL = "http://127.0.0.1:9/simple"
+          $off = Join-Path $env:RUNNER_TEMP "off"
+          & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $bundle "install.ps1") -Offline $bundle -Venv $off -Python python
+          if ($LASTEXITCODE -ne 0) { throw "the offline install failed" }
+          & (Join-Path $off "Scripts\python.exe") -c "import axyvora as ax; assert ax.FLAVOR == 'runtime'"
+          if ($LASTEXITCODE -ne 0) { throw "the offline install did not work" }
 
   # `pip install axyvora-ml` must not need a compiler wherever NumPy has a wheel: the full dependency tree,
   # resolved for every supported Python on Linux, macOS 14+ and Windows (x86-64 and ARM), with wheels only.

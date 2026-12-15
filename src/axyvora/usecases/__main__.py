@@ -1,7 +1,8 @@
 """Run every use case and collect their reports.
 
     python -m axyvora.usecases --quick                 # small data and fewer steps (about 30 s)
-    python -m axyvora.usecases --out results/usecases  # full runs; one JSON per use case + REPORT.md
+    python -m axyvora.usecases --out results/usecases  # full runs: per use case a JSON report and a model card,
+                                                       # and REPORT.md
     python -m axyvora.usecases --only fraud_detection,demand_forecasting
     python -m axyvora.usecases --list
 
@@ -37,7 +38,8 @@ def main(argv: Optional[list] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m axyvora.usecases", description=__doc__.split("\n")[0])
     parser.add_argument("--quick", action="store_true", help="smaller data and fewer steps (CI smoke run)")
     parser.add_argument("--only", help="comma-separated use-case names (default: all)")
-    parser.add_argument("--out", help="directory for <name>.json reports and REPORT.md (default: a temp dir)")
+    parser.add_argument("--out", help="directory for <name>.json reports, <name>.card.md model cards and REPORT.md "
+                                      "(default: a temp dir)")
     parser.add_argument("--timeout", type=int, default=1800, help="seconds per use case")
     parser.add_argument("--list", action="store_true", help="print the use-case names and exit")
     args = parser.parse_args(argv)
@@ -59,6 +61,7 @@ def main(argv: Optional[list] = None) -> int:
     for name in selected:
         report_path = os.path.join(out, f"{name}.json")
         cmd = [sys.executable, "-m", f"axyvora.usecases.{name}", "--json", report_path,
+               "--card", os.path.join(out, f"{name}.card.md"),
                "--workdir", os.path.join(out, name)] + (["--quick"] if args.quick else [])
         t0 = time.time()
         try:
@@ -75,21 +78,26 @@ def main(argv: Optional[list] = None) -> int:
         if os.path.isfile(report_path):
             with open(report_path, encoding="utf-8") as f:
                 sections.append(_markdown(json.load(f)))
-    with open(os.path.join(out, "REPORT.md"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out, "REPORT.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(f"# Use-case reports ({'quick' if args.quick else 'full'} runs)\n\n" + "\n\n".join(sections) + "\n")
     print(f"\n{len(selected) - len(failures)} passed, {len(failures)} failed; reports in {out}")
     return 1 if failures else 0
 
 
 def _markdown(rep: dict) -> str:
-    def fmt(v: object) -> str:
-        return f"{v:.4g}" if isinstance(v, float) else str(v)
+    def cell(v: object) -> str:  # a table cell: ``|`` escaped so it stays in its column
+        return (f"{v:.4g}" if isinstance(v, float) else str(v)).replace("|", "\\|")
 
     lines = [f"## {rep['title']}", "", "| Metric | Value |", "|---|---|"]
-    lines += [f"| {k} | {fmt(v)} |" for k, v in rep["metrics"].items()]
+    lines += [f"| {cell(k)} | {cell(v)} |" for k, v in rep["metrics"].items()]
     lines += ["", "| Gate | Result | Detail |", "|---|---|---|"]
-    lines += [f"| {g['gate']} | {'pass' if g['passed'] else '**FAIL**'} | {g['detail']} |" for g in rep["gates"]]
+    lines += [f"| {cell(g['gate'])} | {'pass' if g['passed'] else '**FAIL**'} | {cell(g['detail'])} |"
+              for g in rep["gates"]]
     lines += [""] + [f"* {n}" for n in rep.get("notes", [])]
+    if rep.get("artifacts"):
+        lines += ["", "| Artifact | SHA-256 |", "|---|---|"]
+        lines += [f"| {cell(a['file'])} | `{a['sha256']}` |" for a in rep["artifacts"]]
+    lines += ["", f"Model card: [{rep['name']}.card.md]({rep['name']}.card.md)"]
     return "\n".join(lines).rstrip()
 
 

@@ -183,10 +183,20 @@ def simulate(fn: Any, series: np.ndarray, start: int, end: int, safety: float) -
 
 def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
     rep = Report("demand_forecasting", "Retail demand forecasting for replenishment", quick)
+    rep.describe(
+        intended_use="Daily demand forecasts 14 days ahead per product, with 80% intervals, that drive "
+                     "replenishment orders.",
+        users="Supply-chain and inventory planners.",
+        out_of_scope="Products with less history than the model's input window, new launches and promotions "
+                     "unlike those in training; financial reporting.",
+        data="Synthetic daily sales from axyvora.usecases.demand_forecasting.generate (weekly and yearly "
+             "seasonality, trends, promotions, noise), split by time.",
+        limitations="The data are synthetic. The intervals are calibrated on validation residuals and widen only "
+                    "as much as those did; re-check coverage on your own data.")
     work = workdir_for("demand", workdir)
     n_skus, n_days = (24, 600) if quick else (40, 900)
     with rep.timed("generate"):
-        data = generate(n_skus, n_days, seed=3)
+        data = generate(n_skus, n_days, seed=rep.seed("sales", 3))
     sales = data["sales"]
     test_days = 70 if quick else 112
     val_days = 56
@@ -197,7 +207,8 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
     rep.metric("mean_units_per_day", sales.mean())
 
     with rep.timed("train"):  # early stopping on the validation weeks (also used for intervals below)
-        model, best_step = train_global(sales[:, :val_start], sales[:, val_start - INPUT:test_start], quick)
+        model, best_step = train_global(sales[:, :val_start], sales[:, val_start - INPUT:test_start], quick,
+                                        seed=rep.seed("training", 0))
     rep.metric("train_steps_kept", best_step)
     model_fn = forecast_fn(model)
 
@@ -248,6 +259,8 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
     session = ax.load_model(path)
     max_diff = parity(session, model, (batch,))
     rep.metric("export_parity_max_abs", max_diff)
+    rep.artifact(path, "model (.axm)")
+    rep.audit(path)
     lat = batch_latency(session, (batch,), repeats=50 if quick else 200)
     rep.metric("session_batch_p50_ms", lat["p50_ms"])
     with rep.timed("accel_auto"):

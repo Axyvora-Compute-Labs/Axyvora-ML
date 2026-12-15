@@ -309,6 +309,119 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_audit(args: argparse.Namespace) -> int:
+    from . import audit
+
+    try:
+        rep = audit.stats(args.model)
+        change = audit.diff(args.model, args.diff) if args.diff else None
+    except (OSError, ValueError, TypeError, KeyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(rep.summary(top=args.top))
+    if change is not None:
+        print()
+        print(change.summary(top=args.top))
+    if args.json:
+        doc = {"report": rep.to_dict(), **({"diff": change.to_dict()} if change is not None else {})}
+        with open(args.json, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(doc, f, indent=1, allow_nan=False, default=lambda v: None)
+        print(f"wrote {args.json}")
+    if args.html:
+        audit.to_html(rep, args.html, diff=change)
+        print(f"wrote {args.html}: open it in a browser")
+    levels = {"critical": ("critical",), "warning": ("critical", "warning")}.get(args.fail_on, ())
+    bad = [f for f in rep.findings if f.severity in levels]
+    if bad:
+        print(f"{len(bad)} findings at or above {args.fail_on!r}: failing (--fail-on)", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _cmd_decompile(args: argparse.Namespace) -> int:
+    from . import audit
+
+    try:
+        d = audit.decompile(args.model, args.output, check=not args.no_check)
+    except (OSError, ValueError, KeyError, RuntimeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    n = len(d.program.graph.nodes)
+    print(f"wrote {d.path} ({n} operations) and {d.weights}")
+    if not args.no_check:
+        print("checked: it computes exactly what the exported model computes on example inputs")
+    print(f"run it: python {d.path}   compile it again: axyvora compile {d.path} -o model.axm")
+    return 0
+
+
+def _cmd_compile(args: argparse.Namespace) -> int:
+    from . import audit
+
+    try:
+        prog = audit.compile_model(args.source, args.output, onnx=args.onnx)
+    except (OSError, ValueError, AttributeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"wrote {args.output} ({os.path.getsize(args.output) / 1e6:.2f} MB; inputs: "
+          f"{', '.join(repr(s) for s in prog.inputs)})" + (f" and {args.onnx}" if args.onnx else ""))
+    return 0
+
+
+def _cmd_installers(args: argparse.Namespace) -> int:
+    from . import supplychain
+
+    try:
+        paths = supplychain.installers(args.output, repo=args.repo, version=args.release)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    for path in paths:
+        print(f"wrote {path}")
+    return 0
+
+
+def _cmd_bundle(args: argparse.Namespace) -> int:
+    from . import supplychain
+
+    if args.action == "verify":
+        problems = supplychain.verify_bundle(args.dir)
+        for p in problems:
+            print(f"  {p}")
+        if problems:
+            print(f"{args.dir}: {len(problems)} problems: do not install this bundle", file=sys.stderr)
+            return 1
+        n = len(supplychain.read_sha256sums(os.path.join(args.dir, "SHA256SUMS")))
+        print(f"{args.dir}: ok ({n} files match SHA256SUMS; every wheel is pinned by its hash)")
+        return 0
+    try:
+        bundle = supplychain.create_bundle(
+            args.dir, python=args.python, target=args.platform, runtime=args.runtime, small=args.small,
+            extras=args.extra or (), jupyter=args.jupyter, wheel=args.wheel, version=args.release,
+            base_url=args.base_url, repo=args.repo, force=args.force)
+    except (supplychain.BundleError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(bundle)
+    print(f"check it:   axyvora bundle verify {args.dir}")
+    print(f"install it: bash {os.path.join(args.dir, 'install.sh')} --offline {args.dir}   "
+          f"(Windows: install.ps1 -Offline {args.dir})")
+    return 0
+
+
+def _cmd_sbom(args: argparse.Namespace) -> int:
+    from . import supplychain
+
+    doc = supplychain.sbom(bundle=args.bundle)
+    text = json.dumps(doc, indent=1)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text + "\n")
+        print(f"wrote {args.output}: {len(doc['components'])} components (CycloneDX {doc['specVersion']})")
+    else:
+        print(text)
+    return 0
+
+
 def _cmd_suite(args: argparse.Namespace) -> int:
     from . import suite
 
@@ -520,6 +633,31 @@ def build_parser() -> argparse.ArgumentParser:
         db.add_argument("--port", type=int, default=6006, help="port (default: 6006; 0 picks a free one)")
         db.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
 
+        au = sub.add_parser("audit", help="parameter statistics, findings and diffs of a model (text, JSON, HTML)",
+                            description="Statistics of every parameter tensor (exact moments, histograms, int8 "
+                                        "error), findings (NaN/Inf, dead units, extreme values, tied weights), "
+                                        "and with --diff what changed between two versions.")
+        au.add_argument("model", help=".axm, .onnx, .safetensors or .npz")
+        au.add_argument("--diff", metavar="OTHER", help="compare with another version of the model")
+        au.add_argument("--html", help="write an interactive report to this file")
+        au.add_argument("--json", help="write everything as JSON to this file")
+        au.add_argument("--top", type=int, default=20, help="tensors and findings to list (default: 20)")
+        au.add_argument("--fail-on", choices=["critical", "warning"],
+                        help="exit with status 1 when a finding is this severe (for CI and release gates)")
+        dc = sub.add_parser("decompile", help="turn an .axm or .onnx model into readable, trainable Python",
+                            description="Writes DIR/model.py (an nn.Module: one line per operation of the exported "
+                                        "graph, with its shape) and DIR/weights.safetensors, and checks that it "
+                                        "computes exactly what the exported model computes.")
+        dc.add_argument("model", help=".axm or .onnx file")
+        dc.add_argument("-o", "--output", required=True, help="folder for model.py and weights.safetensors")
+        dc.add_argument("--no-check", action="store_true", help="do not run the generated model against the original")
+        cp = sub.add_parser("compile", help="export a Python model file (build() -> model, inputs) to .axm (and .onnx)",
+                            description="Runs the file's build() and exports the model with its EXPORT settings, "
+                                        "as `axyvora decompile` writes them. Compiling a file runs its code.")
+        cp.add_argument("source", help="a .py file with build() returning (model, example_inputs)")
+        cp.add_argument("-o", "--output", required=True, help="the .axm file to write")
+        cp.add_argument("--onnx", help="also write this .onnx file")
+
         ac = sub.add_parser("accel", add_help=False,
                             help="optimize/benchmark models across backends: bench, explain, backends, models "
                                  "(`axyvora accel -h`)")
@@ -581,6 +719,35 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--warmup", type=int, default=10)
     b.add_argument("--int-high", type=int, default=2, help="exclusive upper bound for random integer inputs")
 
+    ins = sub.add_parser("installers", help="write install.sh and install.ps1 (verified installs of a release)")
+    ins.add_argument("-o", "--output", default=".", help="folder to write them to (default: here)")
+    ins.add_argument("--repo", help="GitHub repository OWNER/NAME (default: from this package's metadata)")
+    ins.add_argument("--release", help="release version (default: this one)")
+
+    bd = sub.add_parser("bundle", help="offline (air-gapped) bundles: create one, or verify one before installing",
+                        description="A bundle holds the Axyvora wheel and every dependency as wheels, pinned by "
+                                    "SHA-256 in requirements.lock, with SHA256SUMS, a CycloneDX SBOM and the "
+                                    "installers. Install it with install.sh --offline DIR (install.ps1 -Offline DIR).")
+    bd.add_argument("action", choices=["create", "verify"])
+    bd.add_argument("dir", help="the bundle folder")
+    bd.add_argument("--python", help="create: target Python, e.g. 3.12 (default: this one)")
+    bd.add_argument("--platform", help="create: target platform, one of " + ", ".join(
+        ["linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64", "windows-amd64", "windows-arm64"])
+        + " (default: this machine; another one needs uv)")
+    bd.add_argument("--runtime", action="store_true", help="create: the inference-only axyvora-runtime")
+    bd.add_argument("--small", action="store_true", help="create: without the optional dependencies")
+    bd.add_argument("--extra", action="append", help="create: also an extra, e.g. gpu (repeatable)")
+    bd.add_argument("--jupyter", action="store_true", help="create: also ipykernel")
+    bd.add_argument("--wheel", help="create: a local Axyvora wheel instead of the release's")
+    bd.add_argument("--release", help="create: release version (default: this one)")
+    bd.add_argument("--base-url", help="create: a mirror of the release files (URL or folder)")
+    bd.add_argument("--repo", help="create: GitHub repository OWNER/NAME (default: from this package's metadata)")
+    bd.add_argument("--force", action="store_true", help="create: write into a folder that is not empty")
+
+    sb = sub.add_parser("sbom", help="CycloneDX SBOM of this environment or of a bundle")
+    sb.add_argument("-o", "--output", help="write it here instead of printing it")
+    sb.add_argument("--bundle", help="the SBOM of this bundle's wheels instead of this environment")
+
     c = sub.add_parser("convert", help="convert between .axm and .onnx")
     c.add_argument("source", help="input model (.axm or .onnx)")
     c.add_argument("dest", help="output model (.onnx or .axm)")
@@ -605,7 +772,9 @@ def build_parser() -> argparse.ArgumentParser:
 _BUILTIN = {"info": _cmd_info, "init": _cmd_init, "serve": _cmd_serve, "js-client": _cmd_js_client,
             "inspect": _cmd_inspect, "view": _cmd_view,
             "predict": _cmd_predict, "benchmark": _cmd_benchmark, "convert": _cmd_convert, "suite": _cmd_suite,
-            "firmware": _cmd_firmware, "hft": _cmd_hft, "accel": _cmd_accel, "dashboard": _cmd_dashboard}
+            "firmware": _cmd_firmware, "hft": _cmd_hft, "accel": _cmd_accel, "dashboard": _cmd_dashboard,
+            "installers": _cmd_installers, "bundle": _cmd_bundle, "sbom": _cmd_sbom, "audit": _cmd_audit,
+            "decompile": _cmd_decompile, "compile": _cmd_compile}
 
 
 def _add_plugin_commands(sub: argparse._SubParsersAction) -> dict:

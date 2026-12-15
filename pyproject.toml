@@ -123,7 +123,7 @@ where = ["src"]
 exclude = ["axyvora._templates*"]  # project templates are data (below), not packages
 
 [tool.setuptools.package-data]
-axyvora = ["py.typed", "_templates/**/*.tmpl", "numeric/_kernels.pyx"]
+axyvora = ["py.typed", "_templates/**/*.tmpl", "numeric/_kernels.pyx", "supplychain/*.tmpl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -150,6 +150,7 @@ ignore = [
 "examples/*" = ["E402"]
 "src/axyvora/__init__.py" = ["F401", "F403", "E402"]
 "src/axyvora/ops/__init__.py" = ["A001", "E402"]
+"src/axyvora/audit/_page.py" = ["E501"]  # an HTML page with inline JavaScript, in one string
 
 [tool.coverage.run]
 source = ["axyvora"]

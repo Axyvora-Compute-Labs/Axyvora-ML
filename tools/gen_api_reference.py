@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -94,6 +95,13 @@ MODULES = [
     ("axyvora.usecases",
      "End-to-end use cases with quality gates: fraud detection, demand forecasting, predictive maintenance",
      None),
+    ("axyvora.supplychain",
+     "Verified installs: installers, offline (air-gapped) bundles with hash-pinned locks, checksums and SBOMs",
+     None),
+    ("axyvora.audit",
+     "Model audit: parameter statistics and health findings, version diffs, decompile .axm/.onnx to editable Python "
+     "and compile it back, an HTML parameter explorer",
+     None),
 ]
 
 
@@ -125,6 +133,7 @@ def signature(name: str, obj) -> str:
     if inspect.isclass(obj):
         sig = sig.replace("(self, ", "(").replace("(self)", "()")
     sig = sig.replace("'", "").replace("|", "\\|")
+    sig = re.sub(r" at 0x[0-9a-fA-F]+>", ">", sig)  # default values' memory addresses change on every run
     if len(sig) > 110:
         sig = sig[:107] + "...)"
     return f"{name}{sig}"

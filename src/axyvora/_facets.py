@@ -188,6 +188,13 @@ FACETS: tuple = (
     Facet("usecases", "platform",
           "end-to-end use cases with quality gates: fraud detection, demand forecasting, predictive maintenance",
           guide="usecases.md"),
+    Facet("supplychain", "deploy",
+          "verified installs: installers, offline (air-gapped) bundles with hash-pinned locks, checksums and SBOMs",
+          runtime=True, guide="supplychain.md"),
+    Facet("audit", "mlops",
+          "model audit: parameter statistics and health findings, version diffs, decompile .axm/.onnx to editable "
+          "Python and compile it back, an HTML parameter explorer",
+          guide="audit.md"),
     # -- tools/new_facet.py inserts new facets above this line ---------------------------------- #
 )
 
