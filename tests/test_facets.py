@@ -9,6 +9,7 @@ import importlib
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 
 import pytest
@@ -57,6 +58,34 @@ def test_package_lists_come_from_the_manifest():
     eager = [f.name for f in _facets.FACETS if not f.lazy]
     assert all(n in sys.modules[ax.__name__].__dict__ for n in eager), "eager facets are imported by axyvora"
     assert set(_facets.lazy_names()) <= set(dir(ax))
+
+
+_THIRD_PARTY_ON_IMPORT = r"""
+import os, sys, sysconfig
+before = set(sys.modules)
+import axyvora
+paths = sysconfig.get_paths()
+stdlib = tuple(os.path.normcase(os.path.realpath(paths[k])) for k in ("stdlib", "platstdlib"))
+found = set()
+for name in set(sys.modules) - before:
+    top = name.split(".")[0]
+    path = getattr(sys.modules[name], "__file__", None)
+    if top in ("axyvora", "numpy") or not path:  # no __file__: built into the interpreter
+        continue
+    path = os.path.normcase(os.path.realpath(path))
+    if "site-packages" in path or "dist-packages" in path or not path.startswith(stdlib):
+        found.add(top)
+print(" ".join(sorted(found)))
+"""
+
+
+def test_import_axyvora_loads_numpy_and_the_standard_library_only():
+    """Optional packages are imported where they are used, never by ``import axyvora``: SciPy's
+    ``special`` module alone takes 0.2 s, more than the rest of ``import axyvora`` (0.1 s)."""
+    run = subprocess.run([sys.executable, "-c", _THIRD_PARTY_ON_IMPORT], capture_output=True, text=True,
+                         timeout=120, env={**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")})
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.split() == [], f"import axyvora imported {run.stdout.split()}: import them on first use"
 
 
 def test_editors_see_every_lazy_facet():

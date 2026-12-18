@@ -48,6 +48,15 @@ All notable changes to this project are documented here. The format follows
   bundles record that time instead of the clock, so the same weights give a byte-identical file that
   can be checked against a recorded SHA-256. Unset, nothing changes.
 
+### Changed
+
+- **`import axyvora` is 2.5 times faster** (374 to 147 ms with the default install, Apple M2 in Low Power
+  Mode; Python alone takes 33 ms). SciPy's `erf` is loaded the first time a float64 `erf` or exact GELU
+  needs it instead of with the package: importing `scipy.special` took 0.2 s, more than the rest of
+  `import axyvora`. Results are unchanged. A test now fails when `import axyvora` loads any package
+  other than NumPy and the standard library, so optional dependencies stay off the start-up path of
+  scripts, notebooks, the command line and model servers.
+
 ### Fixed
 
 - `tools/check_dist.py` checks that both wheels ship every data file of the package (templates,
