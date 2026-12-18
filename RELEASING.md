@@ -138,14 +138,16 @@ brew install axyvora-ml && brew test axyvora-ml
 2. `python tools/release.py bump X.Y.Z` on a branch, pull request, merge.
 3. `git tag -a vX.Y.Z -m "Axyvora ML X.Y.Z" && git push origin vX.Y.Z`.
 4. Without `HOMEBREW_TAP_TOKEN`: copy `axyvora-ml.rb` from the release into the tap's `Formula/`.
-5. Add the release's reference models, so later releases are tested against them
-   (`tests/test_compat_models.py`): install the published wheel into an empty environment and run
-   `tools/make_compat_fixtures.py` with it, then commit `tests/data/compat/X.Y.Z/` in a pull request.
+5. Record the release, so later releases are tested against it: its reference models
+   (`tests/test_compat_models.py`) and its public API (`tests/test_api_compat.py`). Install the
+   published wheel into an empty environment, run both tools with it, and commit
+   `tests/data/compat/X.Y.Z/` and `tests/data/api/X.Y.Z.json` in a pull request.
 
    ```bash
-   uv venv /tmp/axrel && uv pip install --python /tmp/axrel --no-deps numpy \
+   uv venv /tmp/axrel && uv pip install --python /tmp/axrel \
        "https://github.com/OWNER/REPO/releases/download/vX.Y.Z/axyvora_ml-X.Y.Z-py3-none-any.whl"
    /tmp/axrel/bin/python tools/make_compat_fixtures.py
+   /tmp/axrel/bin/python tools/api_snapshot.py
    ```
 
 ### Choosing the version

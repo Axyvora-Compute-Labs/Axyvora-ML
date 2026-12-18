@@ -48,6 +48,16 @@ as it is and with the graph optimizer, runs it, saves it again and loads that, a
 release's outputs (float32, `rtol=1e-4`). It runs in every CI job, so on Linux, macOS and Windows.
 Each release adds its models (step 5 of *Every later release* in `RELEASING.md`).
 
+## The public API of earlier releases
+
+Code written against a release keeps working with later ones. `tests/data/api/<version>.json` lists
+every public name of a release (the `__all__` of each module in `API_REFERENCE.md`, 1,084 names for
+0.3.0) with the shape of its signature, and `tests/test_api_compat.py` requires that each name is
+still public in the same module and of the same kind, that positional parameters keep their
+position and keyword parameters their name, that optional parameters stay optional, and that new
+parameters are optional. Removing something on purpose means deprecating it first and listing it
+in the test's `REMOVED`, with the release that announced it.
+
 ## Published metadata
 
 From `python tools/compat_matrix.py`: for each requirement of the numeric extras and each Python
