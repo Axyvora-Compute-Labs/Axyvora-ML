@@ -28,12 +28,11 @@ from typing import Any, Optional
 
 from ._compiled import (
     KernelBackend,
-    atomic_directory,
     build_in_subprocess,
+    building,
     built_file,
     cache_dir,
     load_extension,
-    publish,
     source_key,
 )
 
@@ -75,13 +74,12 @@ def _build(source: str, name: str, what: str, version: str) -> Any:
     final = cache_dir("pythran", source_key(source, version, name))
     path = built_file(final, name)
     if path is None:
-        tmp = atomic_directory(final)
-        src = os.path.join(tmp, name + ".py")
-        with open(src, "w", encoding="utf-8") as f:
-            f.write(source)
-        build_in_subprocess(_BUILD, [src, tmp, name], what)
-        os.remove(src)
-        publish(tmp, final)
+        with building(final) as tmp:
+            src = os.path.join(tmp, name + ".py")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(source)
+            build_in_subprocess(_BUILD, [src, tmp, name], what)
+            os.remove(src)
         path = built_file(final, name)
     return load_extension(name, path)
 
