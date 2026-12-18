@@ -24,14 +24,14 @@ def _cmd_info(args: argparse.Namespace) -> int:
     import axyvora as ax
 
     from .backend import is_cuda_available
-    from .ops.elementwise import _scipy_erf
+    from .ops.elementwise import _get_scipy_erf
 
     info = {
         "axyvora": ax.__version__,
         "python": platform.python_version(),
         "numpy": np.__version__,
         "platform": platform.platform(),
-        "scipy_erf": _scipy_erf is not None,
+        "scipy_erf": _get_scipy_erf() is not None,
         "cuda_backend": is_cuda_available(),
         "default_dtype": str(ax.get_default_dtype()),
         "flavor": ax.FLAVOR,

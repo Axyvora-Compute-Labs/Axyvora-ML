@@ -158,3 +158,25 @@ with different sizes, and serialises everything into `.axm`.
   dimensions symbolically — `load_session` is literally `InferenceSession(ax.export(OnnxModel(...)))`.
 * **Serialisation** (`onnx/_proto.py`) is a schema-driven protobuf wire-format codec covering the ONNX
   messages Axyvora reads and writes, so neither direction needs the `onnx` or `protobuf` packages.
+
+## Rules the tests hold the code to
+
+These keep the framework fast to start and safe to upgrade; each is checked on every change.
+
+* **Start-up loads only NumPy.** `import axyvora` imports NumPy and the standard library, nothing else
+  (0.15 s with the default install on an Apple M2 in Low Power Mode, 0.03 s of it Python itself), and
+  importing any of the 64 facets adds no optional package. SciPy, Numba, JAX, Dask, pandas, ONNX
+  Runtime and the others are imported by the code that needs them, the first time it runs: inside the
+  function, or through a cached loader such as `ops/elementwise.py`'s `_get_scipy_erf` (PEP 562
+  `__getattr__` keeps a module attribute like `axyvora.sparse._sp` working). Facets themselves load on
+  first attribute access (`_facets.py`). Test: `tests/test_facets.py`.
+* **Models exported by earlier releases keep working.** Each release's reference models load and give
+  that release's outputs, plain and optimized, and after being saved again. Test:
+  `tests/test_compat_models.py`; data from `tools/make_compat_fixtures.py`.
+* **Code written against earlier releases keeps working.** Every public name of each release stays
+  public, with compatible parameters; removals go through a deprecation and the test's `REMOVED`.
+  Test: `tests/test_api_compat.py`; data from `tools/api_snapshot.py`.
+* **Fast backward passes stay exact.** A primitive may keep arrays from its forward pass for a quicker
+  backward (`Gelu`, `MaxPool2d`): only while `ctx.requires_grad` is set during the forward, used only
+  when `first_order_backward()` is true and the kept values are still the ones the forward produced,
+  and otherwise falling back to the differentiable path. Tests compare both paths bit for bit.

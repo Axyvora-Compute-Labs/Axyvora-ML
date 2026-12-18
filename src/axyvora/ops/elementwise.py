@@ -17,10 +17,22 @@ _INV_SQRT_2PI = 1.0 / math.sqrt(2.0 * math.pi)
 _TWO_OVER_SQRT_PI = 2.0 / math.sqrt(math.pi)
 _SQRT_2_OVER_PI = math.sqrt(2.0 / math.pi)
 
-try:  # SciPy gives an exact, vectorised erf when available.
-    from scipy.special import erf as _scipy_erf  # type: ignore
-except Exception:  # pragma: no cover - depends on environment
-    _scipy_erf = None
+# SciPy gives an exact, vectorised float64 erf when it is installed. It is imported on first use, not
+# with axyvora: ``scipy.special`` takes about 0.2 s to import, more than the rest of ``import axyvora``.
+_NOT_LOADED: Any = object()
+_scipy_erf: Any = _NOT_LOADED  # the function, None without SciPy (or set to None to force the fallback)
+
+
+def _get_scipy_erf() -> Any:
+    """SciPy's ``erf`` ufunc, or ``None`` when SciPy is not installed (imported once, on first use)."""
+    global _scipy_erf
+    if _scipy_erf is _NOT_LOADED:
+        try:
+            from scipy.special import erf  # type: ignore
+        except Exception:  # pragma: no cover - depends on the environment
+            erf = None
+        _scipy_erf = erf
+    return _scipy_erf
 
 
 # Abramowitz & Stegun 7.1.26: erfc(z) ~ t * P(t) * exp(-z^2), t = 1 / (1 + p z), |error| < 1.5e-7.
@@ -51,7 +63,7 @@ def erf_array(x: Any) -> Any:
     if x.dtype.kind != "f":
         x = x.astype(np.float64)
     if x.dtype == np.float64:
-        if _scipy_erf is not None and type(x) is np.ndarray:
+        if type(x) is np.ndarray and _get_scipy_erf() is not None:
             return _scipy_erf(x)
         z = xp.abs(x)
         t = 1.0 / (1.0 + 0.5 * z)

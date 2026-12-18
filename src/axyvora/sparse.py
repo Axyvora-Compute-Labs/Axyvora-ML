@@ -29,14 +29,32 @@ from ._tensor import Function, Tensor, _make
 __all__ = ["SparseTensor", "coo_tensor", "csr_tensor", "from_dense", "eye", "mm", "sum", "is_sparse",
            "spmm_available_backend"]
 
-try:  # optional fast path
-    import scipy.sparse as _sp
-except ImportError:  # pragma: no cover - SciPy is optional
-    _sp = None
+
+
+def _scipy_sparse() -> Any:
+    """``scipy.sparse`` (the optional fast path), or None without SciPy.
+
+    Imported on first use, not with this module: it takes 0.1-0.2 s. Setting the module attribute
+    ``_sp`` (for example to None, to force the NumPy path) takes precedence.
+    """
+    g = globals()
+    if "_sp" not in g:
+        try:
+            import scipy.sparse as sp
+        except ImportError:  # pragma: no cover - SciPy is optional
+            sp = None
+        g["_sp"] = sp
+    return g["_sp"]
+
+
+def __getattr__(name: str) -> Any:  # PEP 562: ``axyvora.sparse._sp`` loads SciPy when it is first read
+    if name == "_sp":
+        return _scipy_sparse()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def spmm_available_backend() -> str:
-    return "scipy" if _sp is not None else "numpy"
+    return "scipy" if _scipy_sparse() is not None else "numpy"
 
 
 def _spmm_array(rows: np.ndarray, cols: np.ndarray, vals: np.ndarray, dense: np.ndarray, n_rows: int) -> np.ndarray:
@@ -46,8 +64,8 @@ def _spmm_array(rows: np.ndarray, cols: np.ndarray, vals: np.ndarray, dense: np.
     dtype = np.result_type(vals.dtype, d2.dtype)
     if rows.size == 0:
         out = np.zeros((n_rows, d2.shape[1]), dtype=dtype)
-    elif _sp is not None and d2.ndim == 2:
-        a = _sp.csr_matrix((vals.astype(dtype, copy=False), (rows, cols)), shape=(n_rows, d2.shape[0]))
+    elif d2.ndim == 2 and _scipy_sparse() is not None:
+        a = _scipy_sparse().csr_matrix((vals.astype(dtype, copy=False), (rows, cols)), shape=(n_rows, d2.shape[0]))
         out = np.asarray(a @ d2.astype(dtype, copy=False))
     else:
         prod = vals.astype(dtype, copy=False)[:, None] * d2[cols]
@@ -64,7 +82,7 @@ class SpMM(Function):
 
     @staticmethod
     def forward(ctx, rows, cols, values, dense, n_rows):
-        if _sp is None and rows.size > 1 and np.any(rows[1:] < rows[:-1]):  # reduceat needs sorted rows
+        if rows.size > 1 and _scipy_sparse() is None and np.any(rows[1:] < rows[:-1]):  # reduceat: sorted rows
             order = np.argsort(rows, kind="stable")
             rows, cols, values = rows[order], cols[order], values[order]
         return _spmm_array(rows, cols, values, dense, int(n_rows))
@@ -182,9 +200,10 @@ class SparseTensor:
         return SparseTensor(self.indices, self.values, self.shape, "coo", self.is_coalesced)
 
     def to_scipy(self) -> Any:
-        if _sp is None:  # pragma: no cover - SciPy is optional
+        sp = _scipy_sparse()
+        if sp is None:  # pragma: no cover - SciPy is optional
             raise ImportError("to_scipy needs SciPy (pip install scipy)")
-        m = _sp.coo_matrix((self.values.numpy(), (self.rows, self.cols)), shape=self.shape)
+        m = sp.coo_matrix((self.values.numpy(), (self.rows, self.cols)), shape=self.shape)
         return m.tocsr() if self.layout == "csr" else m
 
     # -- algebra ---------------------------------------------------------- #
