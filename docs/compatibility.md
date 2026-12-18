@@ -2,7 +2,7 @@
 
 What Axyvora ML installs and runs with, checked two ways: the published metadata of every optional
 dependency (which releases install where), and test runs in real environments (which ones work).
-Checked on 2026-12-09.
+Checked on 2026-12-09; installs from GitHub on 2026-12-18.
 
 The core needs only Python 3.9 to 3.15 and NumPy 1.23 or newer, on Linux, macOS and Windows. All
 GPU, JAX, Dask and compiler support is optional ([installation.md](installation.md)).
@@ -36,6 +36,26 @@ Bugs these runs found, all fixed:
   `[ml]` now requires jaxlib too.
 - setuptools older than 77 cannot read this project's `pyproject.toml`, and Cython and Pythran
   builds ran in the current directory, where they found it. Builds now run in an empty directory.
+
+### Installed from GitHub with pip
+
+Each row is a fresh environment where `pip install` (pip, not uv) fetched the wheel from the GitHub
+release, or this repository's newer wheel, with `--only-binary :all:`: anything that would have needed
+compiling fails instead. The Linux images had no C compiler unless the row says so.
+
+| Machine | Python and pip | Installed | Result |
+|---|---|---|---|
+| macOS 26.3, Apple M2 | 3.9.6, the system Python, with its pip 21.2.4 | v0.3.0 wheel from its release URL | 55 packages in 173 s, `pip check` clean, a use case passes |
+| macOS 26.3, Apple M2 | 3.10.20, 3.11.15, 3.12.13, 3.13.5, 3.14.6, 3.15.2; pip 26.3.1 | the same | each: 45 to 54 packages in 94 to 188 s, `pip check` clean, a use case passes |
+| macOS 26.3, Apple M2 | 3.12.13, pip 26.3.1 | `git+https://github.com/OWNER/REPO@v0.3.0`, built from source | 59 s, `pip check` clean, the project templates included |
+| macOS on x86-64 under Rosetta 2 | 3.9.6, the system Python, pip 21.2.4 | v0.3.0 wheel from its release URL | 203 s, `pip check` clean, a use case passes; JAX cannot start (Rosetta 2 lacks the AVX instructions jaxlib needs, which every Intel Mac has), so the JAX backend reports itself unavailable and NumPy runs instead |
+| Linux on ARM (aarch64, Docker on the M2): `python:3.13-slim`, glibc 2.41 | 3.13.18 | this repository's wheel with `[dev]` | the whole test suite: 1,499 passed, 288 skipped (reference libraries, GPUs, the network, C++ compilers) |
+| the same, with g++ 14.2 | 3.13.18 | the same | the numeric tests with every backend required, Cython and Pythran built on aarch64: 218 passed |
+| Rocky Linux 9.9 (RHEL 9) on aarch64, glibc 2.34 | 3.9.25, the system Python | v0.3.0 wheel from its release URL | 55 packages (NumPy 2.0.2, Numba 0.60.0, JAX 0.4.30, ONNX Runtime 1.19.2: the last releases for Python 3.9) in 215 s, `pip check` clean, its 3 use cases pass |
+| the same | the same | this repository's wheel | the 6 use cases pass |
+
+Windows on x86-64 and on ARM, Intel Macs and Linux on x86-64 and ARM run the test suite and the
+installers in CI (`ci.yml`).
 
 ## Models from earlier releases
 

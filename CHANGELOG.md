@@ -61,13 +61,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- **`import axyvora` is 2.5 times faster** (374 to 147 ms with the default install, Apple M2 in Low Power
-  Mode; Python alone takes 33 ms). SciPy's `erf` is loaded the first time a float64 `erf` or exact GELU
+- **`import axyvora` is 2.8 times faster:** 303 to 109 ms with the default install (Apple M2 in Low
+  Power Mode, Python itself 35 ms more; median of 8 interleaved rounds of `benchmarks/compare.py --ab`,
+  every round faster). SciPy's `erf` is loaded the first time a float64 `erf` or exact GELU
   needs it instead of with the package: importing `scipy.special` took 0.2 s, more than the rest of
   `import axyvora`. Results are unchanged.
-- **Subpackages load their optional libraries on first use.** `import axyvora.numeric` took 218 ms
-  because the Numba backend's kernels imported Numba (with llvmlite and PyYAML) even when another
-  backend runs: 11 ms now. `axyvora.sparse` and `axyvora.gnn` import SciPy when a sparse product
+- **Subpackages load their optional libraries on first use.** `import axyvora.numeric` took 460 ms
+  from a fresh interpreter, because the Numba backend's kernels imported Numba (with llvmlite and
+  PyYAML) even when another backend runs: 123 ms now (3.7x, same measurement as above).
+  `axyvora.sparse` and `axyvora.gnn` import SciPy when a sparse product
   first needs it. Tests fail when `import axyvora`, or importing any of the 64 subpackages, loads a
   package other than NumPy and the standard library, so optional dependencies stay off the start-up
   path of scripts, notebooks, the command line and model servers.

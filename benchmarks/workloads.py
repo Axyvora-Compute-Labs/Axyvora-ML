@@ -628,26 +628,25 @@ def serve_grpc(quick: bool) -> dict:
 # --------------------------------------------------------------------------- #
 # data loading
 # --------------------------------------------------------------------------- #
-@measured("startup/import", "fresh interpreter: `import axyvora`, then `import axyvora.numeric` (median of 9)",
+@measured("startup/import", "fresh interpreters: `import axyvora`, and `import axyvora.numeric` (median of 9)",
           tags=("core",))
 def startup_import(quick: bool) -> dict:
-    """Wall time of new processes, minus a bare interpreter's: what scripts, CLI commands and model
-    servers pay before doing anything. The subprocesses import the same ``axyvora`` as this one."""
+    """Wall time of new processes minus a bare interpreter's: what a script, a CLI command or a model
+    server pays before doing anything. Each import starts from scratch, so a library loaded earlier
+    or later inside it is charged to it either way. The subprocesses import this ``axyvora``."""
     import statistics
     import subprocess
     import sys
 
     env = dict(os.environ, PYTHONPATH=os.path.dirname(os.path.dirname(os.path.abspath(ax.__file__))))
-    code = {"python": "pass", "axyvora": "import axyvora",
-            "numeric": "import axyvora, time; t = time.perf_counter(); import axyvora.numeric; "
-                       "print(time.perf_counter() - t)"}
+    code = {"python": "pass", "axyvora": "import axyvora", "numeric": "import axyvora.numeric"}
 
     def wall(src: str) -> float:
         t0 = time.perf_counter()
-        out = subprocess.run([sys.executable, "-c", src], env=env, check=True, capture_output=True, text=True)
-        return float(out.stdout) if out.stdout.strip() else time.perf_counter() - t0
+        subprocess.run([sys.executable, "-c", src], env=env, check=True, capture_output=True)
+        return time.perf_counter() - t0
 
-    runs = {k: [] for k in code}
+    runs: dict = {k: [] for k in code}
     for _ in range(1 if quick else 2):  # warm the file cache
         for src in code.values():
             wall(src)
@@ -656,7 +655,7 @@ def startup_import(quick: bool) -> dict:
             runs[k].append(wall(src))
     med = {k: statistics.median(v) * 1e3 for k, v in runs.items()}
     return {"python_ms": med["python"], "import_axyvora_ms": med["axyvora"] - med["python"],
-            "import_numeric_ms": med["numeric"]}
+            "import_axyvora_numeric_ms": med["numeric"] - med["python"]}
 
 
 @measured("data/loader", "DataLoader epoch over a GIL-bound Python dataset (batch 64): workers and threads",
