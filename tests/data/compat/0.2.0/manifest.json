@@ -1,0 +1,13 @@
+{
+ "axyvora": "0.2.0",
+ "numpy": "2.5.5",
+ "python": "3.13.5",
+ "machine": "darwin arm64",
+ "models": [
+  "mlp",
+  "cnn",
+  "transformer",
+  "lstm",
+  "bag_of_words"
+ ]
+}

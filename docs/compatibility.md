@@ -37,6 +37,17 @@ Bugs these runs found, all fixed:
 - setuptools older than 77 cannot read this project's `pyproject.toml`, and Cython and Pythran
   builds ran in the current directory, where they found it. Builds now run in an empty directory.
 
+## Models from earlier releases
+
+A model exported to `.axm` by one release loads, and computes the same outputs, in every later
+release. `tests/data/compat/<version>/` keeps five small models exported by each release since 0.2.0
+(an MLP with LayerNorm and GELU, a CNN with batch norm and pooling, a Transformer encoder layer, an
+LSTM, and token embeddings), with an input of another batch size than the export's example and the
+output that release computed. `tests/test_compat_models.py` loads each one with the current code,
+as it is and with the graph optimizer, runs it, saves it again and loads that, and requires the
+release's outputs (float32, `rtol=1e-4`). It runs in every CI job, so on Linux, macOS and Windows.
+Each release adds its models (step 5 of *Every later release* in `RELEASING.md`).
+
 ## Published metadata
 
 From `python tools/compat_matrix.py`: for each requirement of the numeric extras and each Python

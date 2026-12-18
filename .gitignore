@@ -25,6 +25,7 @@ site/
 
 # Generated artifacts
 *.axm
+!tests/data/compat/**/*.axm
 *.axw
 *.safetensors
 benchmarks/results*.json
