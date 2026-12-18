@@ -47,6 +47,8 @@ def signature(obj: Any) -> Optional[list]:
 
 
 def describe(obj: Any) -> dict:
+    if not inspect.isclass(obj) and type(obj).__module__ in ("typing", "types") and not inspect.isroutine(obj):
+        return {"kind": "alias"}  # Union[...] and friends: what they are changed in Python 3.14
     if inspect.isclass(obj):
         return {"kind": "class", "signature": signature(obj)}
     if callable(obj):

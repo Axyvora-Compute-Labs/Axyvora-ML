@@ -311,9 +311,40 @@ def find_cxx() -> Optional[str]:
     if env and shutil.which(env.split()[0]):
         return env
     for cxx in ("c++", "clang++", "g++"):
-        if shutil.which(cxx):
+        if shutil.which(cxx) and _targets_this_machine(cxx):
             return cxx
     return None
+
+
+def _arch(name: str) -> str:
+    name = name.lower()
+    if name in ("amd64", "x86_64", "x64", "i686", "i386", "x86"):
+        return "x86_64" if "64" in name else "x86"
+    if name in ("arm64", "aarch64"):
+        return "aarch64"
+    return name
+
+
+_TARGET_CACHE: dict = {}
+
+
+def _targets_this_machine(cxx: str) -> bool:
+    """Whether ``cxx`` builds for this interpreter's processor (``-dumpmachine``). A compiler for another
+    one (x86-64 MinGW on Windows on ARM) builds libraries this Python cannot load; unknown counts as yes."""
+    import platform
+    import struct
+    import subprocess
+
+    if cxx not in _TARGET_CACHE:
+        try:
+            target = subprocess.run([cxx, "-dumpmachine"], capture_output=True, text=True, timeout=30).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            target = ""
+        machine = _arch(platform.machine())
+        if machine == "x86_64" and struct.calcsize("P") == 4:
+            machine = "x86"
+        _TARGET_CACHE[cxx] = not target or _arch(target.split("-")[0]) == machine
+    return _TARGET_CACHE[cxx]
 
 
 def _cpp_source(user: str, kind: str, n_in: int, attrs: tuple, dtypes: tuple, with_backward: bool) -> str:

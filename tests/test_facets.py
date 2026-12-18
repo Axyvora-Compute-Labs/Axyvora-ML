@@ -72,7 +72,8 @@ def third_party(names):
     for name in names:
         top = name.split(".")[0]
         path = getattr(sys.modules[name], "__file__", None)
-        if top in ("axyvora", "numpy") or not path:  # no __file__: built into the interpreter
+        # no __file__: built in; sys.stdlib_module_names: Windows keeps standard extension modules in DLLs
+        if top in ("axyvora", "numpy") or not path or top in getattr(sys, "stdlib_module_names", ()):
             continue
         path = os.path.normcase(os.path.realpath(path))
         if "site-packages" in path or "dist-packages" in path or not path.startswith(stdlib):
