@@ -7,6 +7,7 @@ the manifest entry, the editor-visible import, the API reference, tests, or a gu
 import ast
 import importlib
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -61,31 +62,57 @@ def test_package_lists_come_from_the_manifest():
 
 
 _THIRD_PARTY_ON_IMPORT = r"""
-import os, sys, sysconfig
-before = set(sys.modules)
-import axyvora
+import importlib, json, os, sys, sysconfig
 paths = sysconfig.get_paths()
 stdlib = tuple(os.path.normcase(os.path.realpath(paths[k])) for k in ("stdlib", "platstdlib"))
-found = set()
-for name in set(sys.modules) - before:
-    top = name.split(".")[0]
-    path = getattr(sys.modules[name], "__file__", None)
-    if top in ("axyvora", "numpy") or not path:  # no __file__: built into the interpreter
-        continue
-    path = os.path.normcase(os.path.realpath(path))
-    if "site-packages" in path or "dist-packages" in path or not path.startswith(stdlib):
-        found.add(top)
-print(" ".join(sorted(found)))
+
+
+def third_party(names):
+    found = set()
+    for name in names:
+        top = name.split(".")[0]
+        path = getattr(sys.modules[name], "__file__", None)
+        if top in ("axyvora", "numpy") or not path:  # no __file__: built into the interpreter
+            continue
+        path = os.path.normcase(os.path.realpath(path))
+        if "site-packages" in path or "dist-packages" in path or not path.startswith(stdlib):
+            found.add(top)
+    return sorted(found)
+
+
+report = {}
+before = set(sys.modules)
+import axyvora
+report["axyvora"] = third_party(set(sys.modules) - before)
+for facet in sys.argv[1:]:  # each facet is charged with what it imports beyond the ones before it
+    before = set(sys.modules)
+    importlib.import_module("axyvora." + facet)
+    report["axyvora." + facet] = third_party(set(sys.modules) - before)
+print(json.dumps(report))
 """
 
 
-def test_import_axyvora_loads_numpy_and_the_standard_library_only():
+@pytest.fixture(scope="module")
+def third_party_on_import():
+    """What ``import axyvora`` and then each facet import loads beyond NumPy and the standard library,
+    in a fresh interpreter (so with every optional package that happens to be installed)."""
+    run = subprocess.run([sys.executable, "-c", _THIRD_PARTY_ON_IMPORT, *NAMES], capture_output=True, text=True,
+                         timeout=300, env={**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")})
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+def test_import_axyvora_loads_numpy_and_the_standard_library_only(third_party_on_import):
     """Optional packages are imported where they are used, never by ``import axyvora``: SciPy's
     ``special`` module alone takes 0.2 s, more than the rest of ``import axyvora`` (0.1 s)."""
-    run = subprocess.run([sys.executable, "-c", _THIRD_PARTY_ON_IMPORT], capture_output=True, text=True,
-                         timeout=120, env={**os.environ, "PYTHONPATH": os.path.join(ROOT, "src")})
-    assert run.returncode == 0, run.stderr
-    assert run.stdout.split() == [], f"import axyvora imported {run.stdout.split()}: import them on first use"
+    assert third_party_on_import["axyvora"] == [], "import them on first use"
+
+
+def test_importing_a_facet_loads_no_optional_package(third_party_on_import):
+    """Importing a facet is cheap too: Numba (0.3 s), SciPy and the other optional libraries load when
+    a backend or function that needs them first runs (``axyvora.numeric`` took 0.22 s, now 0.01 s)."""
+    loaded = {k: v for k, v in third_party_on_import.items() if k != "axyvora" and v}
+    assert not loaded, f"import these on first use: {loaded}"
 
 
 def test_editors_see_every_lazy_facet():

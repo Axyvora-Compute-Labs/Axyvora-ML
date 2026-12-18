@@ -53,9 +53,18 @@ All notable changes to this project are documented here. The format follows
 - **`import axyvora` is 2.5 times faster** (374 to 147 ms with the default install, Apple M2 in Low Power
   Mode; Python alone takes 33 ms). SciPy's `erf` is loaded the first time a float64 `erf` or exact GELU
   needs it instead of with the package: importing `scipy.special` took 0.2 s, more than the rest of
-  `import axyvora`. Results are unchanged. A test now fails when `import axyvora` loads any package
-  other than NumPy and the standard library, so optional dependencies stay off the start-up path of
-  scripts, notebooks, the command line and model servers.
+  `import axyvora`. Results are unchanged.
+- **Subpackages load their optional libraries on first use.** `import axyvora.numeric` took 218 ms
+  because the Numba backend's kernels imported Numba (with llvmlite and PyYAML) even when another
+  backend runs: 11 ms now. `axyvora.sparse` and `axyvora.gnn` import SciPy when a sparse product
+  first needs it. Tests fail when `import axyvora`, or importing any of the 64 subpackages, loads a
+  package other than NumPy and the standard library, so optional dependencies stay off the start-up
+  path of scripts, notebooks, the command line and model servers.
+- **Max pooling is 1.2 times faster to train through** (2x2 pooling, forward and backward, of
+  32x32x28x28 and 32x64x14x14 float32 activations after ReLU: 3.84 to 3.15 ms and 2.38 to 1.89 ms,
+  median of 8 interleaved rounds that all agreed). A first-order backward now routes the gradient
+  with the forward output it kept instead of pooling again, and builds its masks in place. Gradients
+  are bitwise the same, ties and NaN included; double backward and traced graphs pool again as before.
 
 ### Fixed
 
