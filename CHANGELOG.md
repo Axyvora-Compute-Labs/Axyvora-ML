@@ -79,6 +79,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `axyvora.accel`: with PyTorch 2.16, which no longer has `torch.jit.trace`, the `torchscript`
+  backend reported itself available and `optimize(..., "torchscript")` failed with an
+  `AttributeError`. It now reports itself unavailable, with the reason and the backends to use
+  instead (`torch-compile`, `torch-onnxrt`, both working with PyTorch 2.16).
 - `axyvora.numeric`: a Cython or Pythran build that failed (no compiler, a compile error) left its
   temporary `.build-*` directory, with the generated source, in `~/.cache/axyvora/numeric`; it is now
   removed. Directories left by earlier versions can be deleted:

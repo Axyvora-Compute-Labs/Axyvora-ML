@@ -445,6 +445,12 @@ def test_torch_twins_match_and_torch_backends_run():
     tm = ax.accel.get_model("mlp").torch_twin(ax.accel.get_model("mlp").build())
     x = x_of(4, 256)
     for backend in ("torch-eager", "torchscript"):
+        reason = ax.accel.get_backend(backend).availability("cpu")
+        if reason is not None:  # TorchScript: gone from recent PyTorch, which must be reported, not crash
+            assert backend == "torchscript" and not hasattr(torch.jit, "trace") and "torch.jit.trace" in reason
+            with pytest.raises(ax.accel.BackendUnavailable, match="torch-compile"):
+                ax.accel.optimize(tm, backend, example_inputs=x)
+            continue
         om = ax.accel.optimize(tm, backend, example_inputs=x)
         assert om.accuracy["ok"] and isinstance(om(torch.from_numpy(x)), torch.Tensor)
     om = ax.accel.optimize(tm, "torch-eager", precision="bf16", example_inputs=x)

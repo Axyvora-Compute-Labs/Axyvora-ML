@@ -88,7 +88,7 @@ ax.accel.register_backend(MyBackend)
 | `onnxruntime` | Axyvora | default, basic | fp32, fp16 | `ax.onnx.export` → ONNX Runtime (CPU; CUDA with `onnxruntime-gpu`) |
 | `torch-eager` | PyTorch | default | fp32, fp16, bf16 | `inference_mode` baseline for the torch backends |
 | `torch-compile` | PyTorch | default, reduce-overhead, max-autotune, max-autotune-no-cudagraphs | fp32, fp16, bf16 | TorchDynamo + TorchInductor (C++ on CPUs, Triton on GPUs) |
-| `torchscript` | PyTorch | default | fp32, fp16, bf16 | `torch.jit.trace` + `freeze` + `optimize_for_inference` |
+| `torchscript` | PyTorch | default | fp32, fp16, bf16 | `torch.jit.trace` + `freeze` + `optimize_for_inference`; unavailable with PyTorch releases that no longer have `torch.jit.trace` (2.16) |
 | `torch-onnxrt` | PyTorch | default | fp32 | `torch.onnx.export` (TorchScript exporter) + ONNX Runtime |
 | `tensorrt` | PyTorch | default | fp32, fp16 | Torch-TensorRT, NVIDIA GPUs only |
 | `tf-eager`, `tf-xla` | Keras | default | fp32 | eager, and `tf.function(jit_compile=True)` |
