@@ -48,6 +48,17 @@ All notable changes to this project are documented here. The format follows
   bundles record that time instead of the clock, so the same weights give a byte-identical file that
   can be checked against a recorded SHA-256. Unset, nothing changes.
 
+- **Upgrades are tested against earlier releases.** Models exported by 0.2.0 and 0.3.0
+  (`tests/data/compat/`: an MLP, a CNN with batch norm, a Transformer encoder layer, an LSTM and
+  token embeddings) must load and give the outputs those releases computed, plain, optimized and
+  after being saved again; and every public name of 0.3.0 (1,084 in 74 modules) must stay public
+  with compatible parameters (`tests/test_api_compat.py`). `tools/make_compat_fixtures.py` and
+  `tools/api_snapshot.py` record each new release (`RELEASING.md`, step 5).
+- **CI runs on more processors:** the test suite and the wheel installers on Linux on ARM (AWS
+  Graviton, Ampere, and Docker on Apple-silicon Macs), Intel Macs and Windows on ARM, and every
+  `axyvora.numeric` backend on Linux on ARM.
+- `benchmarks/run_benchmarks.py --only startup/import` measures start-up time.
+
 ### Changed
 
 - **`import axyvora` is 2.5 times faster** (374 to 147 ms with the default install, Apple M2 in Low Power
@@ -68,6 +79,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `axyvora.numeric`: a Cython or Pythran build that failed (no compiler, a compile error) left its
+  temporary `.build-*` directory, with the generated source, in `~/.cache/axyvora/numeric`; it is now
+  removed. Directories left by earlier versions can be deleted:
+  `rm -rf ~/.cache/axyvora/numeric/*/.build-*`.
 - `tools/check_dist.py` checks that both wheels ship every data file of the package (templates,
   `py.typed`), so a file missing from `package-data` fails the build instead of the installed package.
 - Use-case reports: a `|` in a gate's detail (`max |exported - eager|`) split its row of the Markdown
