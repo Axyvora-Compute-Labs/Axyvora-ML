@@ -353,6 +353,39 @@ def test_a_failing_build_makes_the_backend_unavailable_not_broken(tmp_path):
     assert "RAN numpy True" in out.stdout, out.stdout + out.stderr
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["built", "failed"])
+def test_a_failed_build_leaves_nothing_in_the_cache(tmp_path, fails):
+    from axyvora.numeric import _compiled
+
+    final = str(tmp_path / "pythran" / "key")
+    try:
+        with _compiled.building(final) as tmp:
+            open(os.path.join(tmp, "kernels.so"), "w").close()
+            if fails:
+                raise nx.BackendUnavailable("no C compiler")
+    except nx.BackendUnavailable:
+        assert fails
+    assert os.listdir(tmp_path / "pythran") == ([] if fails else ["key"])  # no .build-* directory left
+
+
+def test_pythran_build_without_a_compiler_leaves_nothing(tmp_path, monkeypatch):
+    """Before, every failed build left a ``.build-*`` directory in ``~/.cache/axyvora/numeric``."""
+    from axyvora.numeric import _compiled, pythran_backend
+
+    monkeypatch.setenv("AXYVORA_CACHE_DIR", str(tmp_path))
+
+    def no_compiler(script, args, what, timeout=600):
+        raise nx.BackendUnavailable(f"building the {what} failed (a C/C++ compiler is required)")
+
+    monkeypatch.setattr(pythran_backend, "build_in_subprocess", no_compiler)
+    with pytest.raises(nx.BackendUnavailable, match="compiler"):
+        pythran_backend._build("def f(x):\n    return x\n", "axyvora_pythran_test", "Pythran kernels", "0")
+    left = sorted(p.relative_to(tmp_path).as_posix() for p in (tmp_path / "numeric" / "pythran").rglob("*"))
+    assert not [p for p in left if ".build-" in p], left  # the build directory and its source are gone
+    assert all((tmp_path / p).is_dir() and not any((tmp_path / p).iterdir()) for p in left)  # an empty slot only
+    assert _compiled.cache_dir("pythran") == str(tmp_path / "numeric" / "pythran")
+
+
 def test_pythran_compiles_user_code():
     require("pythran")
     source = """

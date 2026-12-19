@@ -16,12 +16,27 @@ def _required(name: str) -> bool:
     return name in wanted or "all" in wanted
 
 
+# Backends that compile their kernels with an external C or C++ compiler on first use: installed is
+# not enough (a slim container has Cython and Pythran from the default install, and no compiler).
+_NEED_A_COMPILER = ("cython", "pythran")
+
+
 def require(*backends: str) -> None:
-    """Skip the test unless every named backend is available (fail if it is required)."""
+    """Skip the test unless every named backend is available (fail if it is required).
+
+    For the compiled backends, available means that their kernels build here (or are already built
+    and cached); without a compiler the backend itself reports unavailable and falls back to NumPy."""
     import axyvora.numeric as nx
+    from axyvora.numeric import BackendUnavailable
 
     for name in backends:
-        reason = nx.get_backend(name).unavailable_reason()
+        backend = nx.get_backend(name)
+        reason = backend.unavailable_reason()
+        if reason is None and name in _NEED_A_COMPILER:
+            try:
+                backend.kernels()  # built once per process and cached on disk
+            except BackendUnavailable as e:
+                reason = str(e)
         if reason is not None:
             if _required(name):
                 pytest.fail(f"{name} is required in this environment: {reason}")

@@ -16,8 +16,8 @@ from typing import Any
 
 import numpy as np
 
-from .._tensor import Function
-from ._helpers import matmul, xp_of
+from .._tensor import Function, _make
+from ._helpers import first_order_backward, matmul, xp_of
 
 
 # --------------------------------------------------------------------------- #
@@ -341,32 +341,36 @@ def _scatter_windows(xp, g, sel, x_shape, kernel, stride, padding):
     return gx[:, :, pt:pt + h, pl:pl + w]
 
 
-def _maxpool_scatter(g, x, kernel, stride, padding):
-    """Route ``g`` to the first arg-max of every window (ties go to the earliest position)."""
+def _maxpool_scatter(g, x, kernel, stride, padding, out=None):
+    """Route ``g`` to the first arg-max of every window (ties go to the earliest position).
+
+    ``out`` is the forward output when the caller kept it; otherwise it is recomputed from ``x``.
+    The masks live in two reused buffers, and the products are written straight into the gradient.
+    """
     xp = xp_of(g)
     n, c, h, w = x.shape
     kh, kw = kernel
     sh, sw = stride
     pt, pb, pl, pr = padding
     ho, wo, tiled = _pool_geometry(x, kernel, stride, padding)
-    out = _maxpool_forward(x, kernel, stride, padding)
-    taken = None
+    if out is None:
+        out = _maxpool_forward(x, kernel, stride, padding)
+    hit = xp.empty(out.shape, dtype=bool)
+    taken = xp.zeros(out.shape, dtype=bool)
     if tiled:
         tiles = xp.empty((n, c, ho, kh, wo, kw), dtype=g.dtype)
     else:
         gx = xp.zeros((n, c, h + pt + pb, w + pl + pr), dtype=g.dtype)
+        contrib = xp.empty(out.shape, dtype=g.dtype)
     for k, view in _window_views(x, kernel, stride, padding, -np.inf):
-        hit = view == out
-        if taken is None:
-            taken = hit
-        else:
-            hit &= ~taken
-            taken |= hit
-        contrib = g * hit
+        xp.equal(view, out, out=hit)
+        xp.greater(hit, taken, out=hit)  # a maximum not taken by an earlier position of the window
+        xp.logical_or(taken, hit, out=taken)
         i, j = divmod(k, kw)
         if tiled:
-            tiles[:, :, :, i, :, j] = contrib
+            xp.multiply(g, hit, out=tiles[:, :, :, i, :, j])
         else:
+            xp.multiply(g, hit, out=contrib)
             gx[:, :, i:i + sh * (ho - 1) + 1:sh, j:j + sw * (wo - 1) + 1:sw] += contrib
     if tiled:
         tile = tiles.reshape(n, c, ho * kh, wo * kw)
@@ -379,13 +383,28 @@ def _maxpool_scatter(g, x, kernel, stride, padding):
 
 
 class MaxPool2d(Function):
+    """Max pooling. When a gradient can follow, the forward output is kept, and a first-order
+    backward routes the gradient with it instead of computing the pooling again."""
+
     @staticmethod
     def forward(ctx, x, kernel_size, stride, padding):
-        return _maxpool_forward(x, kernel_size, stride, padding)
+        out = _maxpool_forward(x, kernel_size, stride, padding)
+        if getattr(ctx, "requires_grad", False):
+            ctx.save_for_backward(out)
+        return out
 
     @staticmethod
     def backward(ctx, g):
         (x,) = ctx.parents
+        saved = ctx.__dict__.get("saved")
+        if saved and first_order_backward():
+            ref = ctx.__dict__.get("_out")
+            res = ref() if ref is not None else None
+            # only while the output tensor still holds that array, unmodified (no in-place op since)
+            if res is not None and res._version == 0 and res.data is saved[0]:
+                a = ctx.attrs
+                return (_make(_maxpool_scatter(g.data, x.data, a["kernel_size"], a["stride"], a["padding"],
+                                               out=saved[0])),)
         return (MaxPool2dBackward.apply(g, x, **ctx.attrs),)
 
 

@@ -16,12 +16,11 @@ from typing import Any
 
 from ._compiled import (
     KernelBackend,
-    atomic_directory,
     build_in_subprocess,
+    building,
     built_file,
     cache_dir,
     load_extension,
-    publish,
     source_key,
 )
 
@@ -73,9 +72,8 @@ class CythonBackend(KernelBackend):
                     final = cache_dir("cython", source_key(text, mods["Cython"].__version__))
                     path = built_file(final, MODULE)
                     if path is None:
-                        tmp = atomic_directory(final)
-                        build_in_subprocess(_BUILD, [SOURCE, tmp, MODULE], "Cython kernels")
-                        publish(tmp, final)
+                        with building(final) as tmp:
+                            build_in_subprocess(_BUILD, [SOURCE, tmp, MODULE], "Cython kernels")
                         path = built_file(final, MODULE)
                     self._module = load_extension(MODULE, path)
         return self._module

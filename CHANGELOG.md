@@ -48,8 +48,47 @@ All notable changes to this project are documented here. The format follows
   bundles record that time instead of the clock, so the same weights give a byte-identical file that
   can be checked against a recorded SHA-256. Unset, nothing changes.
 
+- **Upgrades are tested against earlier releases.** Models exported by 0.2.0 and 0.3.0
+  (`tests/data/compat/`: an MLP, a CNN with batch norm, a Transformer encoder layer, an LSTM and
+  token embeddings) must load and give the outputs those releases computed, plain, optimized and
+  after being saved again; and every public name of 0.3.0 (1,084 in 74 modules) must stay public
+  with compatible parameters (`tests/test_api_compat.py`). `tools/make_compat_fixtures.py` and
+  `tools/api_snapshot.py` record each new release (`RELEASING.md`, step 5).
+- **CI runs on more processors:** the test suite and the wheel installers on Linux on ARM (AWS
+  Graviton, Ampere, and Docker on Apple-silicon Macs), Intel Macs and Windows on ARM, and every
+  `axyvora.numeric` backend on Linux on ARM.
+- `benchmarks/run_benchmarks.py --only startup/import` measures start-up time.
+
+### Changed
+
+- **`import axyvora` is 2.8 times faster:** 303 to 109 ms with the default install (Apple M2 in Low
+  Power Mode, Python itself 35 ms more; median of 8 interleaved rounds of `benchmarks/compare.py --ab`,
+  every round faster). SciPy's `erf` is loaded the first time a float64 `erf` or exact GELU
+  needs it instead of with the package: importing `scipy.special` took 0.2 s, more than the rest of
+  `import axyvora`. Results are unchanged.
+- **Subpackages load their optional libraries on first use.** `import axyvora.numeric` took 460 ms
+  from a fresh interpreter, because the Numba backend's kernels imported Numba (with llvmlite and
+  PyYAML) even when another backend runs: 123 ms now (3.7x, same measurement as above).
+  `axyvora.sparse` and `axyvora.gnn` import SciPy when a sparse product
+  first needs it. Tests fail when `import axyvora`, or importing any of the 64 subpackages, loads a
+  package other than NumPy and the standard library, so optional dependencies stay off the start-up
+  path of scripts, notebooks, the command line and model servers.
+- **Max pooling is 1.2 times faster to train through** (2x2 pooling, forward and backward, of
+  32x32x28x28 and 32x64x14x14 float32 activations after ReLU: 3.84 to 3.15 ms and 2.38 to 1.89 ms,
+  median of 8 interleaved rounds that all agreed). A first-order backward now routes the gradient
+  with the forward output it kept instead of pooling again, and builds its masks in place. Gradients
+  are bitwise the same, ties and NaN included; double backward and traced graphs pool again as before.
+
 ### Fixed
 
+- `axyvora.accel`: with PyTorch 2.16, which no longer has `torch.jit.trace`, the `torchscript`
+  backend reported itself available and `optimize(..., "torchscript")` failed with an
+  `AttributeError`. It now reports itself unavailable, with the reason and the backends to use
+  instead (`torch-compile`, `torch-onnxrt`, both working with PyTorch 2.16).
+- `axyvora.numeric`: a Cython or Pythran build that failed (no compiler, a compile error) left its
+  temporary `.build-*` directory, with the generated source, in `~/.cache/axyvora/numeric`; it is now
+  removed. Directories left by earlier versions can be deleted:
+  `rm -rf ~/.cache/axyvora/numeric/*/.build-*`.
 - `tools/check_dist.py` checks that both wheels ship every data file of the package (templates,
   `py.typed`), so a file missing from `package-data` fails the build instead of the installed package.
 - Use-case reports: a `|` in a gate's detail (`max |exported - eager|`) split its row of the Markdown

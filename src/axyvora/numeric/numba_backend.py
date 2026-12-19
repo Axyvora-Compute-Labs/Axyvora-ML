@@ -22,7 +22,6 @@ from typing import Any, Optional
 
 import numpy as np
 
-from . import _kernels
 from ._compiled import KernelBackend
 from ._expr import Expr, float32_numbers
 
@@ -52,6 +51,8 @@ class NumbaBackend(KernelBackend):
     def kernels(self) -> Any:
         if self._kernels is None:
             numba = self.load()["numba"]
+            from . import _kernels  # it imports numba (0.3 s): only when this backend runs, not with axyvora.numeric
+
             with self._lock:
                 if self._kernels is None:
                     compiled = _Compiled()

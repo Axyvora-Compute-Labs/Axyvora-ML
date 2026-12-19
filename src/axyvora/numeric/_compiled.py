@@ -8,14 +8,16 @@ Built extension modules are cached in ``$AXYVORA_CACHE_DIR/numeric`` (default ``
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 import numpy as np
 
@@ -103,9 +105,20 @@ def publish(tmp: str, final: str) -> None:
     try:
         os.replace(tmp, final)
     except OSError:
-        import shutil
-
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+@contextlib.contextmanager
+def building(final: str) -> Iterator[str]:
+    """A fresh build directory next to ``final``: published there when the block succeeds, and removed
+    when it raises, so a failed build (no compiler, a compile error) leaves nothing in the cache."""
+    tmp = atomic_directory(final)
+    try:
+        yield tmp
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    publish(tmp, final)
 
 
 class KernelBackend(Backend):

@@ -173,6 +173,14 @@ class TorchScriptBackend(_TorchBackend):
     captures_graph = True
     description = "torch.jit.trace + freeze + optimize_for_inference"
 
+    def availability(self, device: str = "cpu") -> Optional[str]:
+        reason = super().availability(device)
+        if reason is None and not all(hasattr(_torch().jit, f) for f in ("trace", "freeze")):
+            # TorchScript was deprecated, and recent releases (2.16) no longer have torch.jit.trace
+            reason = (f"PyTorch {_torch().__version__} has no torch.jit.trace (TorchScript); "
+                      "use torch-compile or torch-onnxrt")
+        return reason
+
     def build(self, model: Any, example: Optional[tuple], *, mode: str, dynamic: bool, precision: str,
               device: str) -> Runner:
         torch = _torch()

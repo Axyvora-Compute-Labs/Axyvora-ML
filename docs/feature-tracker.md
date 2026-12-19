@@ -5,12 +5,12 @@ such as TensorFlow. Each row points at the module that implements the feature an
 check it. **Done** means implemented and tested on this repository's CI. **Partial** means
 implemented, with the gap named. **Pending** means not implemented yet.
 
-Last updated: 2026-12-15. Measured results for the features added in this round are at the end,
+Last updated: 2026-12-18. Measured results for the features added in this round are at the end,
 from `benchmarks/features.py`.
 
 | Status | Count |
 |---|---|
-| Done | 88 |
+| Done | 91 |
 | Partial | 10 |
 | Pending | 1 |
 
@@ -138,8 +138,11 @@ from `benchmarks/features.py`.
 | Model serialisation | Done | `serialization`, `.axm` | |
 | Model registry | Done | `tracking.ModelRegistry` | |
 | Reproducible model files | Done | `SOURCE_DATE_EPOCH` in `.axm` export and `.axfw` bundles (`serialization.source_date_epoch`), `tests/test_jit_export.py`, `tests/test_firmware.py` | the same weights give byte-identical files; the six use cases reproduced every artifact's SHA-256 run to run (macOS, quick mode) |
-| Verified and offline installation | Done | `supplychain` (`install.sh`, `install.ps1`, `axyvora bundle`, `axyvora sbom`), `tests/test_supplychain.py` | SHA-256 and attestation checks, wheel-only installs, hash-pinned offline bundles for any platform, CycloneDX 1.5 SBOMs (schema-checked); `install.ps1` is exercised only by the Windows CI job |
+| Verified and offline installation | Done | `supplychain` (`install.sh`, `install.ps1`, `axyvora bundle`, `axyvora sbom`), `tests/test_supplychain.py` | SHA-256 and attestation checks, wheel-only installs, hash-pinned offline bundles for any platform, CycloneDX 1.5 SBOMs (schema-checked); `install.ps1` runs only in CI, under Windows PowerShell 5.1 and PowerShell 7 |
 | Model cards | Done | `usecases.Report.model_card` (`--card`), `tests/test_usecases.py` | intended use, out-of-scope uses, data, every gate with its evidence, limitations, artifacts with SHA-256, versions and seeds |
+| Fast start-up | Done | `import axyvora` loads only NumPy; optional libraries load on first use (`tests/test_facets.py`); `benchmarks/workloads.py` (`startup/import`) | `import axyvora` 109 ms and `import axyvora.numeric` 123 ms with the default install (Apple M2, Low Power Mode) |
+| Upgrades that keep models and code working | Done | `tests/test_compat_models.py`, `tests/test_api_compat.py`; `tools/make_compat_fixtures.py`, `tools/api_snapshot.py` | models exported by 0.2.0 and 0.3.0 give those releases' outputs; the 1,084 public names of 0.3.0 keep compatible signatures |
+| Linux, macOS and Windows, on x86-64 and ARM | Done | `ci.yml` (test suite and installers on each), `docs/compatibility.md` | checked by hand too: Linux on ARM in Docker, Rocky Linux 9, macOS with Python 3.9 to 3.15 and x86-64 under Rosetta; Windows only in CI |
 
 ## 9. Developer ecosystem
 
@@ -216,6 +219,25 @@ Four results changed the code during this round:
 * `audit.stats` first measured 1,054 ms on 16.8M parameters, three quarters of it in `np.histogram`
   sorting the values because the bins were given as edges; given as a count and a range, NumPy bins
   by arithmetic with identical counts, and `stats` takes 399 ms.
+
+### Round of 2026-12-18: start-up, pooling, platforms
+
+From `python benchmarks/compare.py --ab origin/main` (interleaved rounds against the previous code,
+the default install, the same Apple M2 in Low Power Mode) and, for pooling, the same kind of
+interleaved script; every round agreed on the direction.
+
+| Feature | Baseline | Result |
+|---|---|---|
+| `import axyvora`, fresh interpreter (`startup/import`) | 303 ms | 109 ms (2.8x) |
+| `import axyvora.numeric`, fresh interpreter | 460 ms | 123 ms (3.7x) |
+| Max pooling 2x2, forward + backward, 32x32x28x28 / 32x64x14x14 after ReLU | 3.84 / 2.38 ms | 3.15 / 1.89 ms (1.22x / 1.26x), bitwise the same gradients |
+
+Three results changed the code: `scipy.special` was 194 ms of the 279 ms `import axyvora` cost
+(imported for one float64 function); `numeric/_kernels.py` imported Numba for every user of
+`axyvora.numeric`; and the max-pooling backward computed the pooling again. Three ideas were measured
+and dropped: a NumExpr GELU (4.2 to 6.4 ms against 3.56 ms for the NumPy kernel, and it returned
+float64), an arg-max pooling backward (3 times slower), and other ReLU-backward formulations (faster at
+one shape, slower at the other).
 
 Measurements also changed `axyvora.numeric` while it was built ([numeric-benchmarks.md](numeric-benchmarks.md)
 has the final numbers):

@@ -59,6 +59,12 @@ jobs:
           - {os: ubuntu-latest, python: "3.12", numpy: "1.26.4"}  # the last NumPy 1.x
           - {os: macos-latest, python: "3.13", numpy: "latest"}
           - {os: windows-latest, python: "3.13", numpy: "latest"}
+          # the other processors users run on: Linux on ARM (AWS Graviton, Ampere, and the containers of
+          # Docker on Apple-silicon Macs), Intel Macs (older Numba and JAX: see the markers in pyproject.toml)
+          # and Windows on ARM (no JAX or gRPC wheels there)
+          - {os: ubuntu-24.04-arm, python: "3.13", numpy: "latest"}
+          - {os: macos-15-intel, python: "3.13", numpy: "latest"}
+          - {os: windows-11-arm, python: "3.13", numpy: "latest"}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -153,6 +159,12 @@ jobs:
           # the newest Python
           - os: ubuntu-latest
             python: "3.14"
+            resolution: highest
+            extras: "dev,cpu,compile,ml,distributed,symbolic"
+            require: "numexpr,bottleneck,scipy,numba,cython,pythran,jax,dask,sympy,xarray,distributed"
+          # Linux on ARM: every backend, compiled ones included, on aarch64
+          - os: ubuntu-24.04-arm
+            python: "3.13"
             resolution: highest
             extras: "dev,cpu,compile,ml,distributed,symbolic"
             require: "numexpr,bottleneck,scipy,numba,cython,pythran,jax,dask,sympy,xarray,distributed"
@@ -289,6 +301,9 @@ jobs:
           - {os: ubuntu-latest, python: "3.14"}
           - {os: macos-latest, python: "3.13"}
           - {os: windows-latest, python: "3.13"}
+          - {os: ubuntu-24.04-arm, python: "3.13"}
+          - {os: macos-15-intel, python: "3.13"}
+          - {os: windows-11-arm, python: "3.13"}
     steps:
       - uses: actions/checkout@v7  # only for the local smoke-test action; the wheel is what gets tested
       - uses: actions/setup-python@v7

@@ -277,6 +277,41 @@ def test_pooling(kernel, stride, padding):
     gradcheck(lambda t: F.max_pool1d(t[:, :, 0], kernel, stride, padding), [x])
 
 
+@pytest.mark.parametrize("kernel,stride,padding", [(2, 2, 0), (3, 1, 1), (3, 2, 1), (2, 2, 1)])
+@pytest.mark.parametrize("data", ["ties", "nan"])
+def test_max_pool_fast_backward_is_bitwise_the_general_one(kernel, stride, padding, data):
+    """A first-order backward routes the gradient with the forward output it kept; ``create_graph``
+    takes the general path (MaxPool2dBackward, which pools again). Both send every window's gradient
+    to its first maximum, so ties (after ReLU) and NaNs give identical bits."""
+    x = rng.standard_normal((2, 3, 9, 9)).astype(np.float32)
+    x = np.maximum(x, 0) if data == "ties" else np.where(rng.random(x.shape) < 0.05, np.nan, x)
+    g = rng.standard_normal(F.max_pool2d(ax.tensor(x), kernel, stride, padding).shape).astype(np.float32)
+    grads = []
+    for create_graph in (False, True):
+        t = ax.tensor(x, requires_grad=True)
+        y = F.max_pool2d(t, kernel, stride, padding)
+        (y * ax.tensor(g)).sum().backward(create_graph=create_graph)
+        grads.append(t.grad.numpy())
+    assert grads[0].view(np.uint32).tobytes() == grads[1].view(np.uint32).tobytes()
+
+
+def test_max_pool_backward_after_an_in_place_change_of_its_output():
+    """The kept output is used only while the output tensor is unmodified. Under ``no_grad`` an
+    in-place op may still change it: then the backward pools again, so the gradient goes to the
+    maxima of the input, as before the change."""
+    x = rng.standard_normal((2, 3, 8, 8))
+    t = ax.tensor(x, requires_grad=True)
+    F.max_pool2d(t, 2).sum().backward()
+    expected = t.grad.numpy()
+    t = ax.tensor(x, requires_grad=True)
+    y = F.max_pool2d(t, 2)
+    with ax.no_grad():
+        y.mul_(0.0)  # every pooled value becomes 0: comparing the windows with it would pick wrong inputs
+    assert y._version > 0
+    y.sum().backward()
+    np.testing.assert_array_equal(t.grad.numpy(), expected)
+
+
 def test_conv_matches_reference_loop():
     x = rng.standard_normal((1, 2, 5, 5))
     w = rng.standard_normal((3, 2, 3, 3))

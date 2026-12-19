@@ -6,6 +6,15 @@ Each primitive runs as one or a few NumPy calls. Total time is roughly *Σ(kerne
 overhead* (a few microseconds per op). Large matrix multiplies are executed by NumPy's BLAS and are close to
 optimal; element-wise chains allocate temporaries; convolutions use an im2col + GEMM formulation.
 
+## Start-up time
+
+`import axyvora` loads NumPy and the standard library, and nothing else: about 0.15 s with the default
+install (Apple M2 in Low Power Mode; Python alone takes 0.03 s of it). SciPy, Numba, JAX, Dask,
+pandas, ONNX Runtime and the other optional libraries are imported the first time the code that needs
+them runs, and subpackages when they are first used, so a script, a CLI command or a model server
+pays only for what it calls. `python benchmarks/run_benchmarks.py --only startup/import` measures it;
+`tests/test_facets.py` fails if an import starts loading an optional library.
+
 ## Benchmarks
 
 `python benchmarks/run_benchmarks.py` (results below: 4-vCPU x86-64 VM, Python 3.13, NumPy 2.5 with OpenBLAS,
@@ -54,6 +63,8 @@ share of time and output bytes, plus the Python overhead outside ops.
 * Gradients are summed in place into engine-owned buffers.
 * Gradients of slices (`x[t]`, `chunk`, …) are scattered directly into one buffer instead of materialising a
   zero tensor per slice — O(T) instead of O(T²) memory traffic for RNN-style code.
+* Max pooling keeps its output when a gradient can follow; the backward routes the gradient with it
+  instead of pooling again (forward + backward 1.2x faster), with bitwise the same gradients.
 * Fused primitives: `Linear` (one GEMM for any batch rank), `ReluBackward`, `GeluBackward`, `LogSoftmax`,
   `Softmax`, `LogSumExp`.
 * Convolutions build NHWC column buffers from contiguous shifted views and run a single GEMM (batched GEMM for
