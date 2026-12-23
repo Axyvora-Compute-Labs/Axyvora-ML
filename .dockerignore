@@ -14,3 +14,4 @@ benchmarks
 docs
 *.axm
 *.axw
+**/*.egg-info

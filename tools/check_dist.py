@@ -120,7 +120,7 @@ def check(dist: str, version: Optional[str] = None) -> tuple:
             names = tar.getnames()
         top = os.path.basename(sdist)[: -len(".tar.gz")]
         for need in ("pyproject.toml", "README.md", "LICENSE", "NOTICE", "src/axyvora/__init__.py",
-                     "src/axyvora/_version.py"):
+                     "src/axyvora/_version.py") + (("tools/axyvora_build.py",) if sdist == main_sdist else ()):
             if f"{top}/{need}" not in names:
                 problems.append(f"{os.path.basename(sdist)}: {need} is missing")
         summary.append(f"{os.path.basename(sdist)}: {len(names)} entries, {os.path.getsize(sdist) / 1e3:.0f} kB")
