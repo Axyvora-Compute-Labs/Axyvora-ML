@@ -182,7 +182,7 @@ flowchart LR
 | `serving/`, `viewer/`, `cli.py` | HTTP + gRPC servers, model repository, auth, KServe v2; graph viewer; the `axyvora` command | deploy (onnx, grpcio lazily) |
 | `plugins.py`, `scaffold.py` | entry-point plugins (ops, CLI commands, extensions); `axyvora init` project templates | standard library |
 | `suite.py` | curated suites (research, production, enterprise, hft, edge, genai), doctor checks, environment files | `_facets`, standard library |
-| `usecases/` | end-to-end use cases (fraud detection, demand forecasting, predictive maintenance) with quality gates; `python -m axyvora.usecases` runs them all | nn, optim, data, train, tracking, firmware |
+| `usecases/` | end-to-end use cases (fraud, demand, maintenance, network intrusion, benefits triage, federated agencies) with quality gates; `python -m axyvora.usecases` runs them all | nn, optim, data, train, tracking, firmware |
 | `_chain.py`, `firmware.py`, `hft.py` | MLP lowering shared by both; C99 firmware generation, verification and bundles; order books, features, backtests, fast inference, risk | deploy (export, `.axm`), NumPy |
 | `backend.py`, `dtypes.py` | device / array-module selection, dtypes and promotion | NumPy (CuPy optional) |
 

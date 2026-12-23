@@ -417,3 +417,16 @@ def test_commands_exist(page):
                   if re.match(r"(examples|benchmarks|tools|scripts|usecases)/[\w/.-]+\.\w+$", w)
                   and not os.path.exists(os.path.join(ROOT, w))]
     assert not wrong
+
+
+def test_index_and_navigation_name_every_guide():
+    guides = {p[len("docs/"):] for p in PAGES if p.startswith("docs/")} - {"index.md"}
+    index = {link.partition("#")[0] for link in re.findall(r"\]\(([\w-]+\.md[^)]*)\)", read("docs/index.md"))}
+    assert guides - index == set()
+    assert guides == set(re.findall(r"[\w-]+\.md", read("mkdocs.yml").partition("\nnav:")[2])) - {"index.md"}
+
+
+def test_guides_state_the_right_number_of_facets():
+    from axyvora._facets import FACETS
+    stated = {(p, n) for p in PAGES if p.startswith("docs/") for n in re.findall(r"\b(\d+) facets", read(p))}
+    assert stated and {n for _, n in stated} == {str(len(FACETS))}, stated

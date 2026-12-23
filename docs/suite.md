@@ -65,7 +65,7 @@ tracking with a model registry. Start with the [research tools guide](research.m
 ### Production
 
 One `.axm` file from training to serving: dynamic shapes, ONNX both ways, graph fusion, an
-HTTP/gRPC server with micro-batching, versions, canary splits and API keys, and the 258 kB
+HTTP/gRPC server with micro-batching, versions, canary splits and API keys, and the 362 kB
 `axyvora-runtime` wheel for inference-only hosts. See [Deployment](deployment.md).
 
 ### Enterprise
