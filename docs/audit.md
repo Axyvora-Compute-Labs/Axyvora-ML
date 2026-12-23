@@ -49,7 +49,7 @@ fixed stride (`sampled` says when).
 
 ```python
 d = audit.diff("v1.axm", "v2.axm")      # or audit.diff(model_before, model_after)
-print(d.summary())                       # 2 changed, 6 the same, 0 reshaped, 0 added, 0 removed
+print(d.summary())                       # v1.axm -> v2.axm: 6 same, 2 changed, 0 reshaped, ...
 d["fc1.weight"].rel_l2                   # ||b - a|| / ||a||; also max_abs, cosine, changed_fraction
 audit.diff(a, b, atol=1e-6).identical    # equal within a tolerance
 ```

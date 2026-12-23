@@ -1,6 +1,6 @@
 # Suites: a curated toolkit for every team
 
-Axyvora ML is one package with 58 facets. A *suite* curates that package for one kind of team,
+Axyvora ML is one package with 64 facets. A *suite* curates that package for one kind of team,
 the way a scientific Python distribution does: which facets the team uses, which optional
 packages unlock more of them, which `axyvora init` templates start a project, and which checks
 show that a machine is ready. A suite is a map and a checklist. It installs nothing extra and
