@@ -58,11 +58,14 @@ def speculative_generate(target: CausalLM, draft: CausalLM, input_ids: Any, max_
     """Generate with speculative decoding. Returns ``(prompt + new tokens, stats)``.
 
     Keyword arguments override :class:`GenerationConfig` fields (``do_sample``, ``temperature``,
-    ``top_k``, ``top_p``, ``eos_token_id``, ``seed``). ``repetition_penalty`` is not supported.
+    ``top_k``, ``top_p``, ``eos_token_id``, ``seed``). ``repetition_penalty`` and
+    ``logits_processors`` are not supported.
     """
     cfg = _config(config, {"max_new_tokens": max_new_tokens, **kwargs})
     if cfg.repetition_penalty != 1.0:
         raise ValueError("speculative_generate does not support repetition_penalty")
+    if cfg.logits_processors:
+        raise ValueError("speculative_generate does not support logits_processors")
     if target.config.vocab_size != draft.config.vocab_size:
         raise ValueError("draft and target models must share the vocabulary")
     if cfg.eos_token_id is None and "eos_token_id" not in kwargs:

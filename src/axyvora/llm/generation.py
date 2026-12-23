@@ -160,12 +160,12 @@ def stream_generate(model: CausalLM, input_ids: Any, config: Optional[Generation
     finished = np.zeros(b, dtype=bool)
     seqs = ids
     logits = model(ids, cache=cache, attention_mask=mask, last_only=True).numpy()[:, -1]
-    for _ in range(cfg.max_new_tokens):
+    for step in range(cfg.max_new_tokens):
         nxt = sample_next(logits, seqs, cfg, rng)  # (like transformers, padding counts for the penalty)
         nxt = np.where(finished, cfg.pad_token_id, nxt).astype(np.int64)
         yield nxt
         finished |= np.isin(nxt, list(eos)) if eos else False
-        if finished.all():
+        if finished.all() or step + 1 == cfg.max_new_tokens:  # the last token need not be fed back
             return
         seqs = np.concatenate([seqs, nxt[:, None]], axis=1)
         if mask is not None:
@@ -205,3 +205,6 @@ def stream_text(model: CausalLM, tokenizer: Any, prompt: str, config: Optional[G
         if len(text) > len(emitted):
             yield text[len(emitted):]
             emitted = text
+    text = tokenizer.decode(generated)
+    if len(text) > len(emitted):  # the output ended inside a character
+        yield text[len(emitted):]
