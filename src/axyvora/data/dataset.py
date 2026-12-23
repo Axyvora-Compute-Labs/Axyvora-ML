@@ -328,7 +328,8 @@ class DataLoader:
         timeout: seconds to wait for a batch from process workers before raising.
         persistent_workers: keep process workers alive between epochs (starting a process
             costs ~0.5 s, which dominates short epochs); call :meth:`close` (or rely on
-            garbage collection) to stop them.
+            garbage collection) to stop them. Map-style datasets only: the workers of an
+            iterable dataset start anew every epoch.
 
     Process workers get distinct seeds (``seed`` or the global RNG, plus the worker id)
     and :func:`axyvora.data.get_worker_info`; iterable datasets use it to read

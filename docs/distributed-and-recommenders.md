@@ -83,7 +83,8 @@ def train():                                           # runs in every rank
         loss = pipe.train_step(x, y, optimizer=opt)    # the batch loss, on every rank
     out = pipe.predict(x_test)                         # the outputs on the last rank, None elsewhere
 
-dist.launch(train, nprocs=4)
+if __name__ == "__main__":
+    dist.launch(train, nprocs=4)
 ```
 
 * **Schedules:** `schedule="1f1b"` (the default) alternates forward and backward passes after a

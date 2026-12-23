@@ -28,7 +28,8 @@ Loading PyTorch weights: save the PyTorch `state_dict` with safetensors and call
   `lax.stop_gradient`, `random.PRNGKey` / `split` / `fold_in` map to `ax.grad` … `ax.random.key` / `split` /
   `fold_in` with the same calling conventions.
 * Arrays are mutable tensors with an eager autograd tape, so you can also write PyTorch-style code.
-* `jit` traces Python like JAX (no data-dependent control flow on traced values). Non-tensor arguments are
-  static automatically (they are part of the cache key).
+* `jit` traces Python like JAX, but a branch on a traced value is allowed: each outcome gets its own guarded
+  graph ([Function transforms](function-transforms.md#jit)). Non-tensor arguments are static automatically
+  (they are part of the cache key).
 * Optax-style optimizers live in `axyvora.optim.functional`.
 * PRNG streams differ from JAX's threefry generator (keys are split with NumPy's `SeedSequence`).
