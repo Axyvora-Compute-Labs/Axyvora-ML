@@ -26,11 +26,13 @@ prog = ax.export(
     "model.axm",                 # optional: write the file
     input_names=["image"], output_names=["probs"],
     dynamic_batch=True,          # axis 0 of every input becomes the dynamic dimension "batch"
-    dynamic_axes={"tokens": {1: "seq"}},   # more dynamic dimensions
-    metadata={"labels": [...], "version": "2026-12-01"},
+    metadata={"labels": ["cat", "dog", "bird"], "version": "2026-12-01"},
 )
 print(prog.summary())
 ```
+
+`dynamic_axes` names further dynamic dimensions by input and axis: `dynamic_axes={"tokens": {1: "seq"}}`
+for an input called `tokens`.
 
 What happens:
 

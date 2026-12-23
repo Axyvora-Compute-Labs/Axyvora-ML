@@ -276,6 +276,29 @@ def test_session_named_inputs_and_multiple_outputs():
     assert set(d) == set(sess.output_names)
 
 
+def test_export_keeps_every_output_and_names_wrong_names():
+    """Fewer ``output_names`` than outputs used to drop the unnamed ones from ``outputs``, ``run_dict`` and ONNX
+    files; a ``dynamic_axes`` axis the input does not have was wrapped onto another axis."""
+    def f(x):
+        return x * 2, x + 1
+
+    x = np.arange(6, dtype=np.float32).reshape(2, 3)
+    prog = ax.export(f, x, output_names=["double"])
+    assert [s.name for s in prog.outputs] == ["double", "output_1"]
+    out = prog.session().run_dict({"input": x})
+    np.testing.assert_array_equal(out["double"], x * 2)
+    np.testing.assert_array_equal(out["output_1"], x + 1)
+    with pytest.raises(ValueError, match=r"3 names, but the model has 2 output"):
+        ax.export(f, x, output_names=["a", "b", "c"])
+    with pytest.raises(ValueError, match=r"no input 'tokens'; the inputs are \['image'\]"):
+        ax.export(f, x, input_names=["image"], dynamic_axes={"tokens": {1: "seq"}})
+    with pytest.raises(ValueError, match="no input 1"):
+        ax.export(f, x, dynamic_axes={1: {0: "batch"}})
+    with pytest.raises(ValueError, match=r"shape \(2, 3\), no axis 2"):
+        ax.export(f, x, dynamic_axes={"input": {2: "seq"}})
+    assert ax.export(f, x, dynamic_axes={"input": {-1: "seq"}}).inputs[0].shape == (2, "seq")
+
+
 def test_jit_cache_is_lru_bounded():
     f = ax.jit(lambda x: x * 2, max_cache_size=3)
     for n in range(1, 7):

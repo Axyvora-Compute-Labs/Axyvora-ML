@@ -428,6 +428,8 @@ def export(model: Any, example_inputs: Any, path: Optional[str] = None, *,
         model: ``nn.Module`` (exported in eval mode) or a function of tensors.
         example_inputs: a tensor/array or tuple of them.
         path: if given, the ``.axm`` file is written there.
+        input_names: one per example input (default ``input``, or ``input_0``, ``input_1``, ...).
+        output_names: names of the outputs, in order; outputs without one are called ``output_<i>``.
         dynamic_batch: make axis 0 of every input a dynamic ``"batch"`` dimension.
         dynamic_axes: ``{input_name_or_index: {axis: "dim_name"}}`` for finer control.
         metadata: JSON-serialisable dict stored in the file (labels, version, ...).
@@ -451,8 +453,14 @@ def export(model: Any, example_inputs: Any, path: Optional[str] = None, *,
             if a.ndim:
                 dyn[i] = {0: "batch"}
     for key, axes in (dynamic_axes or {}).items():
+        if key not in (input_names if isinstance(key, str) else range(len(arrays))):
+            raise ValueError(f"dynamic_axes: there is no input {key!r}; the inputs are {input_names} (see input_names)")
         idx = input_names.index(key) if isinstance(key, str) else int(key)
-        dyn.setdefault(idx, {}).update({int(ax) % max(arrays[idx].ndim, 1): str(n) for ax, n in axes.items()})
+        ndim = arrays[idx].ndim
+        for ax, name in axes.items():
+            if not -ndim <= int(ax) < ndim:
+                raise ValueError(f"dynamic_axes: {input_names[idx]!r} has shape {arrays[idx].shape}, no axis {ax}")
+            dyn.setdefault(idx, {})[int(ax) % ndim] = str(name)
     base_sizes: dict[str, int] = {}
     for i, axes in dyn.items():
         for ax, name in axes.items():
@@ -516,9 +524,12 @@ def export(model: Any, example_inputs: Any, path: Optional[str] = None, *,
     for i, (a, nm) in enumerate(zip(arrays, input_names)):
         shape = [dyn.get(i, {}).get(ax, s) for ax, s in enumerate(a.shape)]
         in_specs.append(TensorSpec(nm, a.dtype, shape))
+    n_out = len(base.out_tensors)
     if output_names is None:
-        n_out = len(base.out_tensors)
-        output_names = ["output"] if n_out == 1 else [f"output_{i}" for i in range(n_out)]
+        output_names = ["output"] if n_out == 1 else []
+    if len(output_names) > n_out:
+        raise ValueError(f"output_names has {len(output_names)} names, but the model has {n_out} output(s)")
+    output_names = [*output_names, *(f"output_{i}" for i in range(len(output_names), n_out))]
     out_specs = []
     for nm, t, obs in zip(output_names, base.out_tensors, out_shapes_obs):
         shape: list[Union[int, str]] = []
