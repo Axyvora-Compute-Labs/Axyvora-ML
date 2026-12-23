@@ -13,6 +13,7 @@ from ..nn import functional as F
 from ..nn import init
 from ..nn.modules.layers import Embedding, LayerNorm, Linear, RMSNorm
 from ..nn.modules.module import Module, ModuleList
+from ..nn.modules.moe import _tracing
 from .config import LLMConfig
 
 __all__ = ["CausalLM", "KVCache", "DecoderBlock", "SelfAttention"]
@@ -88,20 +89,25 @@ class KVCache:
 class _Rope:
     def __init__(self, config: LLMConfig) -> None:
         self.inv_freq = config.rope_inv_freq()
-        self._cos = self._sin = np.zeros((0, config.head_dim))
+        self._table = (np.zeros((0, config.head_dim)),) * 2
 
     def tables(self, positions: np.ndarray, dtype: Any) -> tuple[Tensor, Tensor]:
         """cos/sin of shape (B, 1, T, D) for integer ``positions`` of shape (B, T)."""
         need = int(positions.max()) + 1 if positions.size else 1
-        if need > self._cos.shape[0]:
-            n = max(need, 2 * self._cos.shape[0], 64)
+        table = self._table  # one tuple, read once: another thread may replace it with a larger or smaller one
+        if need > table[0].shape[0]:
+            n = max(need, 2 * table[0].shape[0], 64)
             freqs = np.outer(np.arange(n, dtype=np.float64), self.inv_freq)
             emb = np.concatenate([freqs, freqs], axis=-1)
-            self._cos, self._sin = np.cos(emb), np.sin(emb)
+            table = self._table = (np.cos(emb), np.sin(emb))
         pos = np.clip(positions, 0, None)
-        cos = self._cos[pos][:, None].astype(dtype)
-        sin = self._sin[pos][:, None].astype(dtype)
-        return _make(cos), _make(sin)
+        return _make(table[0][pos][:, None].astype(dtype)), _make(table[1][pos][:, None].astype(dtype))
+
+    def traced(self, positions: Tensor, dtype: Any) -> tuple[Tensor, Tensor]:
+        """The same values as tensor ops, so a captured graph holds for any length and any mask."""
+        angle = positions.astype(np.float64)[:, None, :, None] * _make(self.inv_freq)
+        emb = _ops.concatenate([angle, angle], axis=-1)
+        return _ops.cos(emb).astype(dtype), _ops.sin(emb).astype(dtype)
 
 
 def _rotate_half(x: Tensor) -> Tensor:
@@ -247,29 +253,15 @@ class CausalLM(Module):
         if past + t > self.config.max_position_embeddings and self.config.arch == "gpt2":
             raise ValueError(f"sequence length {past + t} exceeds max_position_embeddings "
                              f"({self.config.max_position_embeddings})")
-        mask_arr = None if attention_mask is None else np.asarray(
-            attention_mask.numpy() if isinstance(attention_mask, Tensor) else attention_mask)
-        if position_ids is None:
-            if mask_arr is not None:
-                pos = np.cumsum(mask_arr, axis=-1) - 1
-                position_ids = np.clip(pos[:, past:past + t], 0, None)
-            else:
-                position_ids = np.broadcast_to(np.arange(past, past + t), (b, t))
-        position_ids = np.asarray(position_ids.numpy() if isinstance(position_ids, Tensor) else position_ids)
-
+        if attention_mask is not None and np.shape(attention_mask) != (b, past + t):
+            raise ValueError(f"attention_mask must have shape {(b, past + t)}, got {np.shape(attention_mask)}")
         x = self.embed_tokens(ids)
+        mask, pos = (self._traced_inputs if _tracing() else self._inputs)(attention_mask, position_ids, past, t)
         rope = None
         if self.config.arch == "gpt2":
-            x = x + self.pos_embed(_make(position_ids.astype(np.int64)))
+            x = x + self.pos_embed(pos)
         else:
-            rope = self._rope.tables(position_ids, x.dtype)
-        mask = None
-        if mask_arr is not None:
-            if mask_arr.shape != (b, past + t):
-                raise ValueError(f"attention_mask must have shape {(b, past + t)}, got {mask_arr.shape}")
-            if not mask_arr.all():
-                neg = float(np.finfo(x.dtype).min)
-                mask = _make(np.where(mask_arr[:, None, None, :] > 0, 0.0, neg).astype(x.dtype))
+            rope = self._rope.traced(pos, x.dtype) if _tracing() else self._rope.tables(pos.data, x.dtype)
         ckpt = cache is None and self._checkpointing()
         for i, layer in enumerate(self.layers):
             if ckpt:
@@ -283,6 +275,34 @@ class CausalLM(Module):
         if last_only:
             x = x[:, -1:]
         return F.linear(self.norm(x), self.lm_weight)
+
+    @staticmethod
+    def _inputs(attention_mask: Any, position_ids: Any, past: int, t: int) -> tuple[Optional[Tensor], Tensor]:
+        """Boolean key mask (``None`` if nothing is masked) and int64 positions, ``(batch or 1, t)``."""
+        keep = None if attention_mask is None else np.asarray(
+            attention_mask.numpy() if isinstance(attention_mask, Tensor) else attention_mask) > 0
+        if position_ids is not None:
+            pos = np.asarray(position_ids.numpy() if isinstance(position_ids, Tensor) else position_ids)
+            pos = np.atleast_2d(pos)
+        elif keep is not None:
+            pos = np.maximum(np.cumsum(keep, axis=-1) - 1, 0)[:, past:past + t]
+        else:
+            pos = np.arange(past, past + t)[None]
+        mask = None if keep is None or keep.all() else _make(keep[:, None, None, :])
+        return mask, _make(pos.astype(np.int64))
+
+    @staticmethod
+    def _traced_inputs(attention_mask: Any, position_ids: Any, past: int, t: int) -> tuple[Optional[Tensor], Tensor]:
+        """:meth:`_inputs` as tensor ops, for export and jit: the mask may be a model input."""
+        keep = None if attention_mask is None else _ops.as_tensor(attention_mask) > 0
+        if position_ids is not None:
+            pos = _ops.as_tensor(position_ids).astype(np.int64)
+            pos = pos[None] if pos.ndim == 1 else pos
+        elif keep is not None:
+            pos = _ops.maximum(_ops.cumsum(keep.astype(np.int64), axis=1) - 1, 0)[:, past:past + t]
+        else:
+            pos = _ops.arange(past, past + t)[None]
+        return None if keep is None else keep[:, None, None, :], pos
 
     def num_parameters(self) -> int:
         return int(sum(p.data.size for p in self.parameters()))

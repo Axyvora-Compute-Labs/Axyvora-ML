@@ -46,6 +46,8 @@ __all__ = ["make_windows", "naive_forecast", "seasonal_naive_forecast", "seasona
 
 def make_windows(series: Any, input_len: int, horizon: int, stride: int = 1) -> tuple[np.ndarray, np.ndarray]:
     """Sliding ``(inputs, targets)`` pairs from a ``(T,)`` or ``(T, C)`` series."""
+    if min(input_len, horizon, stride) < 1:
+        raise ValueError("input_len, horizon and stride must be at least 1")
     s = np.asarray(series, dtype=np.float32)
     n = (len(s) - input_len - horizon) // stride + 1
     if n <= 0:
@@ -66,6 +68,8 @@ def naive_forecast(history: np.ndarray, horizon: int) -> np.ndarray:
 
 def seasonal_naive_forecast(history: np.ndarray, horizon: int, season: int) -> np.ndarray:
     h = np.asarray(history)
+    if not 1 <= season <= h.shape[-1]:
+        raise ValueError(f"need at least one season ({season}) of history; got {h.shape[-1]}")
     last = h[..., -season:]
     reps = -(-horizon // season)
     return np.concatenate([last] * reps, axis=-1)[..., :horizon]
@@ -145,6 +149,8 @@ class HoltWinters:
 
     def fit(self, y: Any) -> "HoltWinters":
         y = np.asarray(y, dtype=np.float64)
+        if not np.isfinite(y).all():
+            raise ValueError("the series contains NaN or infinite values; fill or drop them first")
         vals = np.linspace(0.05, 0.95, self.grid)
         betas = vals[: max(2, self.grid // 2)] if self.trend else np.zeros(1)
         gammas = vals if self.season else np.zeros(1)
@@ -206,7 +212,7 @@ class DLinear(Module):
         return trend, x - trend
 
     def forward(self, x: Tensor) -> Tensor:
-        xb, c = _to_bc(x)
+        xb, c = _to_bc(_ops.as_tensor(x))
         trend, seasonal = self.decompose(xb)
         return _from_bc(self.trend(trend) + self.seasonal(seasonal), c)
 
@@ -234,7 +240,7 @@ class NBeats(Module):
         self.normalize = normalize
 
     def forward(self, x: Tensor) -> Tensor:
-        xb, c = _to_bc(x)
+        xb, c = _to_bc(_ops.as_tensor(x))
         if self.normalize:  # per-window level/scale, restored on the output
             mu = xb.mean(axis=1, keepdims=True)
             sd = ((xb - mu) ** 2).mean(axis=1, keepdims=True).sqrt() + 1e-5
@@ -256,21 +262,30 @@ def _np(a: Any) -> np.ndarray:
     return np.asarray(a.numpy() if isinstance(a, Tensor) else a, dtype=np.float64)
 
 
+def _pair(y: Any, p: Any) -> tuple[np.ndarray, np.ndarray]:
+    y, p = _np(y), _np(p)
+    if y.shape != p.shape:  # (n,) against (n, 1) would broadcast to every pair and give a wrong score
+        raise ValueError(f"truth and prediction differ in shape: {y.shape} and {p.shape}")
+    return y, p
+
+
 def mae(y: Any, p: Any) -> float:
-    return float(np.mean(np.abs(_np(y) - _np(p))))
+    y, p = _pair(y, p)
+    return float(np.mean(np.abs(y - p)))
 
 
 def rmse(y: Any, p: Any) -> float:
-    return float(np.sqrt(np.mean((_np(y) - _np(p)) ** 2)))
+    y, p = _pair(y, p)
+    return float(np.sqrt(np.mean((y - p) ** 2)))
 
 
 def mape(y: Any, p: Any, eps: float = 1e-8) -> float:
-    y, p = _np(y), _np(p)
+    y, p = _pair(y, p)
     return float(np.mean(np.abs((y - p) / np.maximum(np.abs(y), eps))) * 100)
 
 
 def smape(y: Any, p: Any) -> float:
-    y, p = _np(y), _np(p)
+    y, p = _pair(y, p)
     denom = np.abs(y) + np.abs(p)
     return float(np.mean(np.where(denom == 0, 0.0, 2 * np.abs(y - p) / np.where(denom == 0, 1, denom))) * 100)
 
@@ -278,6 +293,8 @@ def smape(y: Any, p: Any) -> float:
 def mase(y: Any, p: Any, y_train: Any, season: int = 1) -> float:
     """MAE scaled by the in-sample MAE of the seasonal naive forecast (< 1 beats it)."""
     tr = _np(y_train)
+    if not 1 <= season < len(tr):
+        raise ValueError(f"MASE with season={season} needs more than {season} training values; got {len(tr)}")
     scale = np.mean(np.abs(tr[season:] - tr[:-season]))
     return mae(y, p) / max(scale, 1e-12)
 
