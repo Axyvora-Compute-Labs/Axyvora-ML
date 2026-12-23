@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Optional
 
 import numpy as np
 
 __all__ = ["ModelClient", "ServerError"]
+
+
+def _seg(name: Any) -> str:
+    """A model or version name as one URL path segment."""
+    return urllib.parse.quote(str(name), safe="")
 
 
 class ServerError(RuntimeError):
@@ -53,7 +59,8 @@ class ModelClient:
         return self._request("GET", "/v1/models")["models"]
 
     def metadata(self, model: str) -> dict:
-        return self._request("GET", f"/v1/models/{model}")
+        """Signature of a model (``"name"``) or of one version (``"name/versions/2"``)."""
+        return self._request("GET", "/v1/models/" + urllib.parse.quote(model))
 
     def predict(self, model: str, inputs: Any, version: Optional[str] = None,
                 routing_key: Optional[str] = None) -> dict[str, np.ndarray]:
@@ -65,7 +72,7 @@ class ModelClient:
             payload = {k: np.asarray(v).tolist() for k, v in inputs.items()}
         else:
             payload = np.asarray(inputs).tolist()
-        path = f"/v1/models/{model}" + (f"/versions/{version}" if version else "") + ":predict"
+        path = f"/v1/models/{_seg(model)}" + (f"/versions/{_seg(version)}" if version else "") + ":predict"
         res = self._request("POST", path, {"inputs": payload},
                             {"X-Routing-Key": routing_key} if routing_key else None)
         self.last_model_version = res.get("model_version")
@@ -73,13 +80,13 @@ class ModelClient:
 
     def set_traffic(self, model: str, weights: dict) -> dict:
         """Admin: split traffic between versions, e.g. ``{"1": 0.9, "2": 0.1}``."""
-        return self._request("PUT", f"/v1/models/{model}/traffic", {str(k): v for k, v in weights.items()})
+        return self._request("PUT", f"/v1/models/{_seg(model)}/traffic", {str(k): v for k, v in weights.items()})
 
     def set_default_version(self, model: str, version: str) -> dict:
-        return self._request("PUT", f"/v1/models/{model}/default", {"version": str(version)})
+        return self._request("PUT", f"/v1/models/{_seg(model)}/default", {"version": str(version)})
 
     def unload_version(self, model: str, version: str) -> dict:
-        return self._request("DELETE", f"/v1/models/{model}/versions/{version}")
+        return self._request("DELETE", f"/v1/models/{_seg(model)}/versions/{_seg(version)}")
 
     def reload(self) -> dict:
         """Admin: re-scan the server's model repository."""

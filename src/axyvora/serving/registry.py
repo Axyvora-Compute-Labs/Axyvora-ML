@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import random
 import threading
@@ -33,15 +34,30 @@ from typing import Any, Callable, Optional, Union
 
 import numpy as np
 
-__all__ = ["ModelEndpoint", "ModelRepository", "VersionInfo"]
+__all__ = ["ModelEndpoint", "ModelRepository", "VersionInfo", "NotFound", "Unavailable"]
 
 logger = logging.getLogger("axyvora.serving")
 
 MODEL_FILES = ("model.axm", "model.onnx")
 
 
+class NotFound(KeyError):
+    """The model has no such version (HTTP 404)."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
+
+
+class Unavailable(LookupError):
+    """The model cannot answer now: overloaded, unloading or without versions (HTTP 503)."""
+
+
+class RequestTimeout(Exception):
+    """The model did not answer within ``request_timeout_s`` (HTTP 504)."""
+
+
 def _version_key(v: str) -> tuple:
-    return (0, int(v), v) if v.isdigit() else (1, 0, v)
+    return (0, int(v), v) if v.isdecimal() else (1, 0, v)
 
 
 class VersionInfo:
@@ -96,7 +112,7 @@ class ModelEndpoint:
         with self._lock:
             info = self.versions.pop(version, None)
             if info is None:
-                raise KeyError(f"model {self.name!r} has no version {version!r}")
+                raise NotFound(f"model {self.name!r} has no version {version!r}")
             self.traffic.pop(version, None)
             if self.default_version == version:
                 self._pinned_default = False
@@ -115,14 +131,16 @@ class ModelEndpoint:
         version = str(version)
         with self._lock:
             if version not in self.versions:
-                raise KeyError(f"model {self.name!r} has no version {version!r}")
+                raise NotFound(f"model {self.name!r} has no version {version!r}")
             self.default_version, self._pinned_default = version, True
 
     def set_traffic(self, weights: Optional[dict]) -> None:
         """Split un-pinned requests between versions, e.g. ``{"1": 0.9, "2": 0.1}`` (``None``/``{}`` = default)."""
+        if weights is not None and not isinstance(weights, dict):
+            raise ValueError(f'traffic must map versions to weights, e.g. {{"1": 0.9, "2": 0.1}}; got {weights!r}')
         weights = {str(k): float(v) for k, v in (weights or {}).items()}
-        if any(v < 0 for v in weights.values()):
-            raise ValueError("traffic weights must be >= 0")
+        if any(not 0 <= v < math.inf for v in weights.values()):
+            raise ValueError("traffic weights must be finite and >= 0")
         if weights and sum(weights.values()) <= 0:
             raise ValueError("traffic weights must not all be zero")
         with self._lock:
@@ -135,11 +153,11 @@ class ModelEndpoint:
     def choose(self, version: Optional[str] = None, routing_key: Optional[str] = None) -> VersionInfo:
         with self._lock:
             if not self.versions:
-                raise LookupError(f"model {self.name!r} has no loaded versions")
+                raise Unavailable(f"model {self.name!r} has no loaded versions")
             if version is not None:
                 info = self.versions.get(str(version))
                 if info is None:
-                    raise KeyError(f"model {self.name!r} has no version {version!r}")
+                    raise NotFound(f"model {self.name!r} has no version {version!r}")
                 return info
             if self.traffic:
                 items = sorted(self.traffic.items(), key=lambda kv: _version_key(kv[0]))
@@ -159,9 +177,10 @@ class ModelEndpoint:
 
     def predict(self, feed: dict[str, np.ndarray], version: Optional[str] = None,
                 routing_key: Optional[str] = None) -> tuple[dict[str, np.ndarray], str]:
-        info = self.choose(version, routing_key)
-        with info.lock:
-            info.inflight += 1
+        with self._lock:  # counted before it can be unloaded: unloading waits for requests in flight
+            info = self.choose(version, routing_key)
+            with info.lock:
+                info.inflight += 1
         try:
             return info.worker.predict(feed), info.version
         finally:
@@ -170,7 +189,8 @@ class ModelEndpoint:
 
     # -- compatibility with the single-version API ------------------------ #
     def _default_worker(self) -> Any:
-        return self.choose().worker
+        with self._lock:
+            return self.choose(self.default_version).worker
 
     @property
     def input_names(self) -> list[str]:
@@ -211,6 +231,8 @@ class ModelRepository:
         self.reloads = 0
         self.failures: dict[str, str] = {}
         self._traffic_applied: dict[str, float] = {}
+        self._traffic_errors: dict[str, str] = {}
+        self._failed_stat: dict[str, tuple] = {}  # files that did not load, retried when they change
         self._lock = threading.Lock()
 
     def scan(self) -> dict[str, dict[str, tuple[str, float]]]:
@@ -250,11 +272,17 @@ class ModelRepository:
         try:
             ep.set_traffic(self.traffic_for(name))
             self._traffic_applied[name] = mtime
-        except (KeyError, ValueError) as e:
-            logger.error("model %s: invalid traffic.json ignored: %s", name, e)
+            self._traffic_errors.pop(name, None)
+        except (KeyError, ValueError, TypeError, OSError, RecursionError) as e:  # may name a version still to come
+            if self._traffic_errors.get(name) != str(e):  # polled again and again: log it once
+                self._traffic_errors[name] = str(e)
+                logger.error("model %s: invalid traffic.json ignored: %s", name, e)
 
-    def poll(self, endpoints: dict[str, ModelEndpoint], make_endpoint: Callable[[str], ModelEndpoint]) -> dict:
-        """Synchronise ``endpoints`` with the directory; returns ``{"loaded": [...], "unloaded": [...], ...}``."""
+    def poll(self, endpoints: dict[str, ModelEndpoint], make_endpoint: Callable[[str], ModelEndpoint],
+             retry_failed: bool = True) -> dict:
+        """Synchronise ``endpoints`` with the directory; returns ``{"loaded": [...], "unloaded": [...], ...}``.
+
+        ``retry_failed=False`` skips files that did not load before and have not changed since."""
         report: dict[str, list] = {"loaded": [], "reloaded": [], "unloaded": [], "failed": []}
         with self._lock:
             disk = self.scan()
@@ -264,17 +292,24 @@ class ModelRepository:
                     current = ep.versions.get(ver) if ep is not None else None
                     if current is not None and current.mtime == mtime and current.source == path:
                         continue
+                    key = f"{name}/{ver}"
                     try:
+                        st = os.stat(path)
+                        stat = (st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+                        if not retry_failed and key in self.failures and self._failed_stat.get(key) == stat:
+                            report["failed"].append(key)
+                            continue
+                        self._failed_stat[key] = stat
                         model = self.loader(path)  # loaded off the request path; the old version keeps serving
                     except Exception as e:  # noqa: BLE001 - a broken file must not take the endpoint down
                         self.failures[f"{name}/{ver}"] = str(e)
                         report["failed"].append(f"{name}/{ver}")
                         logger.error("model %s version %s failed to load from %s: %s", name, ver, path, e)
                         continue
-                    if ep is None:
-                        ep = make_endpoint(name)
-                        endpoints[name] = ep
-                    ep.add_version(ver, model, source=path, mtime=mtime)
+                    fresh = make_endpoint(name) if ep is None else ep
+                    fresh.add_version(ver, model, source=path, mtime=mtime)
+                    if ep is None:  # visible to requests only once it can answer them
+                        ep = endpoints[name] = fresh
                     self.failures.pop(f"{name}/{ver}", None)
                     report["reloaded" if current is not None else "loaded"].append(f"{name}/{ver}")
                     if current is not None:

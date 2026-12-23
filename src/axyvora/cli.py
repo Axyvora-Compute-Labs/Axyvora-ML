@@ -146,7 +146,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
                          max_batch_size=args.max_batch_size, batch_timeout_ms=args.batch_timeout_ms,
                          max_body_bytes=args.max_body_mb * 1024 * 1024, repository=args.repository,
                          poll_interval=args.poll_interval if args.repository else None, auth=auth,
-                         grpc_port=args.grpc_port, access_log=not args.no_access_log, cors_origins=args.cors_origin)
+                         grpc_port=args.grpc_port, access_log=not args.no_access_log, cors_origins=args.cors_origin,
+                         max_queue=args.max_queue, max_connections=args.max_connections)
 
     def stop(signum: int, frame: object) -> None:
         logging.getLogger("axyvora.serving").info("received signal %s, shutting down", signum)
@@ -682,6 +683,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--max-batch-size", type=int, default=32)
     s.add_argument("--batch-timeout-ms", type=float, default=2.0)
     s.add_argument("--max-body-mb", type=int, default=16)
+    s.add_argument("--max-queue", type=int, default=1024,
+                   help="requests that may wait per model version; more get HTTP 503 (default: 1024)")
+    s.add_argument("--max-connections", type=int, default=2048, help="open HTTP connections (default: 2048)")
     s.add_argument("--log-level", default="info")
 
     j = sub.add_parser("js-client", help="write the JavaScript client for `axyvora serve` (browsers, Node, Deno, Bun)")

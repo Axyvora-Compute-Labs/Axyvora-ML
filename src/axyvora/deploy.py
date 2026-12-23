@@ -661,6 +661,12 @@ class InferenceSession:
                 if spec.dtype.kind in "iu" and arr.dtype.kind == "f" and not np.all(np.mod(arr, 1) == 0):
                     raise TypeError(
                         f"input {spec.name!r}: expected integers ({spec.dtype.name}), got fractional values")
+                if spec.dtype.kind in "iu" and arr.dtype.kind != "b" and arr.size \
+                        and not np.can_cast(arr.dtype, spec.dtype):  # astype would wrap around silently
+                    lo, hi, info = arr.min().item(), arr.max().item(), np.iinfo(spec.dtype)
+                    if lo < info.min or hi > info.max:
+                        raise ValueError(f"input {spec.name!r}: values from {lo:g} to {hi:g} do not fit "
+                                         f"{spec.dtype.name}")
                 arr = arr.astype(spec.dtype)
             if arr.ndim != len(spec.shape):
                 raise ValueError(f"input {spec.name!r}: expected rank {len(spec.shape)} {list(spec.shape)}, "
@@ -674,6 +680,12 @@ class InferenceSession:
             arrays.append(np.asarray(arr, order="C"))
         return arrays, dims
 
+    def _by_name(self, feed: dict[str, Any]) -> list[Any]:
+        missing = [n for n in self.input_names if n not in feed]
+        if missing:
+            raise ValueError(f"missing inputs {missing}; the model takes {self.input_names}")
+        return [feed[n] for n in self.input_names]
+
     def run_flat(self, values: Sequence[Any]) -> list[np.ndarray]:
         """Run with positional inputs; returns the flat list of output arrays."""
         arrays, dims = self._prepare(values)
@@ -684,9 +696,9 @@ class InferenceSession:
         if kwargs:
             if args:
                 raise TypeError("pass inputs either positionally or by name, not both")
-            values = [kwargs[n] for n in self.input_names]
+            values = self._by_name(kwargs)
         elif len(args) == 1 and isinstance(args[0], dict):
-            values = [args[0][n] for n in self.input_names]
+            values = self._by_name(args[0])
         else:
             values = list(args)
         return tree_unflatten(self.out_tree, self.run_flat(values))
@@ -707,12 +719,57 @@ class InferenceSession:
 
     def run_dict(self, feed: dict[str, Any]) -> dict[str, np.ndarray]:
         """``{input_name: array} -> {output_name: array}`` (used by the model server)."""
-        outs = self.run_flat([feed[n] for n in self.input_names])
+        outs = self.run_flat(self._by_name(feed))
         return dict(zip(self.output_names, outs))
 
     @property
     def dynamic_batch(self) -> bool:
         return all(s.shape and s.shape[0] == "batch" for s in self.inputs)
+
+    def rows_independent(self) -> bool:
+        """True if rows of different callers can share a batch: every input and output has the batch as
+        its first axis (and only there), and running the model shows that a row's result does not depend
+        on the other rows, as it does for in-batch similarities or statistics over the batch."""
+        for s in self.inputs + self.outputs:
+            if not s.shape or s.shape[0] != "batch" or any("batch" in d for d in s.shape[1:] if isinstance(d, str)):
+                return False
+        if not self.inputs:
+            return False
+        from .random import get_rng_state, set_rng_state
+
+        example = self.manifest.get("example_dims") or {}
+        rng = np.random.default_rng(0)
+
+        def rows(spec: TensorSpec) -> np.ndarray:
+            shape = [3] + [example.get(d, 2) if isinstance(d, str) else d for d in spec.shape[1:]]
+            if spec.dtype.kind in "biu":  # 0 and 1 are valid as token ids, masks and class indices
+                return rng.integers(0, 2, size=shape).astype(spec.dtype)
+            return rng.uniform(-1, 1, size=shape).astype(spec.dtype)
+
+        def same(a: list, b: list, tol: float) -> bool:
+            return all(np.allclose(np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64), rtol=tol,
+                                   atol=tol * max(1e-6, float(np.nanmax(np.abs(y), initial=0))), equal_nan=True)
+                       for x, y in zip(a, b))
+
+        rng_state = get_rng_state()  # random ops in the graph must not advance the global generator
+        try:
+            with np.errstate(all="ignore"):
+                for _ in range(2):
+                    x, other = [rows(s) for s in self.inputs], [rows(s) for s in self.inputs]
+                    full = self.run_flat(x)
+                    mixed = self.run_flat([np.concatenate([a[:1], b[1:]]) for a, b in zip(x, other)])
+                    if any(np.ndim(v) == 0 or v.shape[0] != 3 for v in full):
+                        return False
+                    if not same([v[:1] for v in mixed], [v[:1] for v in full], 1e-4):  # other rows changed row 0
+                        return False
+                    # position or batch size; loose, because BLAS rounds differently for other sizes
+                    if not same(self.run_flat([a[2:] for a in x]), [v[2:] for v in full], 1e-2):
+                        return False
+        except Exception:  # noqa: BLE001 - cannot be shown for these inputs, so requests run one at a time
+            return False
+        finally:
+            set_rng_state(rng_state)
+        return True
 
     def __repr__(self) -> str:
         ins = ", ".join(repr(s) for s in self.inputs)
