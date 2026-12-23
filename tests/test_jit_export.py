@@ -1,5 +1,8 @@
 """JIT tracing, graph export, inference runtime and quantization."""
 
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -345,3 +348,69 @@ def test_export_with_source_date_epoch_is_byte_identical(tmp_path, monkeypatch):
         monkeypatch.setenv("SOURCE_DATE_EPOCH", bad)
         with pytest.raises(ValueError, match="SOURCE_DATE_EPOCH"):
             ax.export(model, x, path)
+
+
+def _models_with_ops_of_lazy_facets():
+    """``name -> (function, example input, op the saved graph must contain)``."""
+    rng = np.random.default_rng(0)
+    adj = ax.sparse.coo_tensor(np.array([[0, 1, 2, 2], [1, 2, 0, 1]]), rng.normal(size=4).astype(np.float32), (3, 3))
+    lin = nn.Linear(4, 4)
+    ragged = lambda x: ax.ragged.RaggedTensor.from_row_lengths(x, [2, 0, 1])  # noqa: E731
+    return {
+        "sparse": (lambda x: adj @ lin(x), rng.normal(size=(3, 4)).astype(np.float32), "SpMM"),
+        "ragged_max": (lambda x: ragged(x).max(axis=1), rng.normal(size=(3, 4)).astype(np.float32),
+                       "RaggedRowReduce"),
+        "ragged_dense": (lambda x: ragged(x).to_tensor(), rng.normal(size=(3, 4)).astype(np.float32),
+                         "RaggedToDense"),
+        "layer_norm": (nn.Sequential(nn.Linear(4, 4), nn.LayerNorm(4)), rng.normal(size=(3, 4)).astype(np.float32),
+                       "FusedLayerNorm"),
+        "rms_norm": (nn.Sequential(nn.Linear(4, 4), nn.RMSNorm(4)), rng.normal(size=(3, 4)).astype(np.float32),
+                     "FusedRMSNorm"),
+        "elementwise": (lambda x: ax.exp(ax.sin(x) * 2.0 + 1.0) - x, rng.normal(size=(3, 4)).astype(np.float32),
+                        "FusedElementwise"),
+    }
+
+
+def test_saved_models_load_where_their_facet_was_never_imported(tmp_path):
+    """A model with a sparse product (any GNN) saved fine and then failed in the process that serves it:
+    ``import axyvora`` loads facets on first use, so ``SpMM`` was not registered there."""
+    from axyvora.compiler import optimize_program
+
+    files = []
+    for name, (fn, x, op) in _models_with_ops_of_lazy_facets().items():
+        prog = ax.export(fn, x)
+        if op.startswith("Fused"):
+            optimize_program(prog)
+        assert op in [n.op for n in prog.graph.nodes], name
+        path = str(tmp_path / name)
+        prog.save(path + ".axm")
+        np.savez(path + ".npz", x=x, y=ax.InferenceSession(prog).run(x))
+        files.append(path)
+    code = ("import sys, numpy as np, axyvora as ax\n"
+            "for p in sys.argv[1:]:\n"
+            "    d = np.load(p + '.npz')\n"
+            "    np.testing.assert_array_equal(ax.load_model(p + '.axm').run(d['x']), d['y'], err_msg=p)\n"
+            "print('all loaded')")
+    run = subprocess.run([sys.executable, "-c", code, *files], capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0 and "all loaded" in run.stdout, run.stderr
+
+
+def test_every_op_of_a_lazy_facet_can_be_found_by_name():
+    """A new op in a facet needs a dotted name (its module is then imported) or an entry in FACET_OPS."""
+    import importlib
+
+    from axyvora import _facets
+    from axyvora._tensor import OP_REGISTRY
+    from axyvora.jit.graph import FACET_OPS
+
+    for name in _facets.lazy_names() + ("distributed.tensor_parallel", "compiler.fused_ops"):
+        importlib.import_module(f"axyvora.{name}")
+    never_saved = {  # their attributes are live Python objects (a process group, a module, a function)
+        "TPCopy", "TPReduce", "TPGather", "_SparseLookup", "_OdeAdjoint"}
+    lazy = {n.split(".")[0] for n in _facets.lazy_names()}
+    missing = [op for op, fn in OP_REGISTRY.items()
+               if fn.__module__.startswith("axyvora.") and fn.__module__.split(".")[1] in lazy
+               and "." not in op and "::" not in op and op not in FACET_OPS and op not in never_saved]
+    assert not missing, f"add them to FACET_OPS in src/axyvora/jit/graph.py: {missing}"
+    for op, module in FACET_OPS.items():
+        assert OP_REGISTRY[op].__module__ == f"axyvora.{module}", op

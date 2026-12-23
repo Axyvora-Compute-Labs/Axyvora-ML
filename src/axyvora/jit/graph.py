@@ -156,8 +156,23 @@ def decode_tree(obj: Any) -> TreeDef:
     raise ValueError(f"unknown tree node {t!r}")
 
 
+#: ops of facets that ``import axyvora`` does not load, and the module (relative to ``axyvora``) that
+#: registers each. A saved model may use them, and the process that loads it has not imported that facet.
+FACET_OPS = {
+    "SpMM": "sparse",
+    "RaggedRowReduce": "ragged", "RaggedToDense": "ragged",
+    "FusedLayerNorm": "compiler.fused_ops", "FusedRMSNorm": "compiler.fused_ops",
+    "FusedElementwise": "compiler.fused_ops",
+}
+
+
 def resolve_function(op: str) -> type[Function]:
     fn = OP_REGISTRY.get(op)
+    if fn is None and op in FACET_OPS:
+        import importlib
+
+        importlib.import_module("axyvora." + FACET_OPS[op])
+        fn = OP_REGISTRY.get(op)
     if fn is None and "." in op:  # user-defined op: import its module
         import importlib
 
