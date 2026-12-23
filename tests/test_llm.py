@@ -9,6 +9,7 @@ import pytest
 import axyvora as ax
 import axyvora.nn.functional as F
 from axyvora import llm
+from axyvora.llm.tokenizer import ByteLevelBPETokenizer, bytes_to_unicode
 
 try:
     import torch
@@ -365,3 +366,95 @@ def test_static_onnx_export_of_llm(checkpoints):
     data = ax.onnx.export(model, IDS)
     sess = ort.InferenceSession(data, providers=["CPUExecutionProvider"])
     np.testing.assert_allclose(sess.run(None, {"input": IDS})[0], model(IDS).numpy(), rtol=1e-4, atol=1e-5)
+
+
+# --------------------------------------------------------------------------- #
+# checkpoint options and tokenizer settings that change the result
+# --------------------------------------------------------------------------- #
+_LLAMA_KW = {"vocab_size": 64, "hidden_size": 32, "num_hidden_layers": 2, "num_attention_heads": 4,
+             "num_key_value_heads": 2, "intermediate_size": 48, "max_position_embeddings": 128}
+_GPT2_KW = {"vocab_size": 64, "n_embd": 32, "n_layer": 2, "n_head": 4, "n_positions": 128}
+
+
+@pytest.mark.parametrize("kind, kw", [
+    ("MistralConfig", {**_LLAMA_KW, "sliding_window": 8}), ("MistralConfig", {**_LLAMA_KW, "sliding_window": None}),
+    ("Qwen2Config", {**_LLAMA_KW, "use_sliding_window": True, "sliding_window": 8, "max_window_layers": 1}),
+    ("GPT2Config", {**_GPT2_KW, "tie_word_embeddings": False}), ("GPT2Config", {**_GPT2_KW, "scale_attn_weights": False}),
+    ("GPT2Config", {**_GPT2_KW, "scale_attn_by_inverse_layer_idx": True})])
+def test_checkpoint_options_match_transformers_and_survive_saving(tmp_path, kind, kw):
+    torch = pytest.importorskip("torch")
+    tf = pytest.importorskip("transformers")
+    from axyvora.llm import LLMEngine, SamplingParams
+
+    cfg = getattr(tf, kind)(**kw)
+    cfg.bos_token_id = cfg.eos_token_id = None
+    torch.manual_seed(0)
+    hf = tf.AutoModelForCausalLM.from_config(cfg, attn_implementation="eager").eval()
+    with torch.no_grad():
+        for p in hf.parameters():
+            if p.ndim > 1:
+                p.mul_(8)
+    ids = np.random.default_rng(0).integers(0, 64, (2, 30))
+    hf.save_pretrained(tmp_path / "a")
+    model = llm.from_pretrained(tmp_path / "a")
+    llm.save_pretrained(model, tmp_path / "b")
+    back = tf.AutoModelForCausalLM.from_pretrained(tmp_path / "b", attn_implementation="eager").eval()
+    with torch.no_grad():
+        want = hf(torch.tensor(ids)).logits.numpy()
+        np.testing.assert_allclose(back(torch.tensor(ids)).logits.numpy(), want, atol=1e-6)
+    np.testing.assert_allclose(model(ids).numpy(), want, atol=2e-5)
+    new = hf.generate(torch.tensor(ids), max_new_tokens=15, do_sample=False).numpy()
+    np.testing.assert_array_equal(llm.generate(model, ids, max_new_tokens=15), new)
+    done = LLMEngine(model, block_size=4).generate(list(ids), SamplingParams(max_new_tokens=15))
+    assert [c.output_ids for c in done] == new[:, 30:].tolist()
+
+
+_SPLIT = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+
+
+@pytest.mark.parametrize("prefix, split, normalizer", [(False, False, None), (True, False, None), (False, True, "NFC"),
+                                                       (False, True, None), (False, False, "NFKC+Lowercase")])
+def test_tokenizer_settings_match_the_tokenizers_library(tmp_path, prefix, split, normalizer):
+    tk = pytest.importorskip("tokenizers")
+    pytest.importorskip("regex")
+    level = tk.pre_tokenizers.ByteLevel
+    tok = tk.Tokenizer(tk.models.BPE())
+    tok.decoder = tk.decoders.ByteLevel()
+    tok.pre_tokenizer = level(add_prefix_space=prefix) if not split else tk.pre_tokenizers.Sequence(
+        [tk.pre_tokenizers.Split(tk.Regex(_SPLIT), "isolated"), level(add_prefix_space=False, use_regex=False)])
+    if normalizer:
+        tok.normalizer = tk.normalizers.Sequence([getattr(tk.normalizers, n)() for n in normalizer.split("+")])
+    corpus = ["The café's naïve größe, isn't it? 12345 numbers and 你好 世界 again and again 😀"] * 20
+    tok.train_from_iterator(corpus, tk.trainers.BpeTrainer(
+        vocab_size=400, initial_alphabet=level.alphabet(), special_tokens=["<|endoftext|>"], show_progress=False))
+    tok.add_tokens([tk.AddedToken("<tool>", special=False, normalized=False)])
+    tok.save(str(tmp_path / "tokenizer.json"))
+    ours = ByteLevelBPETokenizer.from_pretrained(tmp_path)
+    ours.save(tmp_path / "again")
+    again = ByteLevelBPETokenizer.from_pretrained(tmp_path / "again")
+    hf_again = tk.Tokenizer.from_file(str(tmp_path / "again" / "tokenizer.json"))
+    r = np.random.default_rng(0)
+    pool = list("abc THE's 12½²Ⅷ é\u0301 \t\n\r\x00 _-.你好😀ﬁ\u00a0İ\u200d") + ["<tool>", "<|endoftext|>", "again"]
+    for text in ["", "a" * 700 + "gain" * 200, *("".join(r.choice(pool, r.integers(1, 30))) for _ in range(300))]:
+        want = tok.encode(text).ids
+        assert ours.encode(text) == want == again.encode(text) == hf_again.encode(text).ids, ascii(text)
+        assert ours.decode(want) == tok.decode(want, skip_special_tokens=False)
+        assert ours.decode(want, skip_special_tokens=True) == tok.decode(want)  # "<tool>" is not special: it stays
+
+
+def test_unsupported_tokenizer_settings_are_refused(tmp_path):
+    import json
+
+    tok = ByteLevelBPETokenizer({c: i for i, c in enumerate(bytes_to_unicode().values())}, [], {"<x>": 256})
+    tok.save(tmp_path)
+    data = json.loads((tmp_path / "tokenizer.json").read_text(encoding="utf-8"))
+    for change in ({"normalizer": {"type": "Precompiled"}}, {"pre_tokenizer": {"type": "ByteLevel", "use_regex": False}}):
+        (tmp_path / "tokenizer.json").write_text(json.dumps({**data, **change}), encoding="utf-8")
+        with pytest.raises(ValueError, match="support"):
+            ByteLevelBPETokenizer.from_pretrained(tmp_path)
+    data["added_tokens"][0]["lstrip"] = True
+    (tmp_path / "tokenizer.json").write_text(json.dumps(data), encoding="utf-8")
+    loaded = ByteLevelBPETokenizer.from_pretrained(tmp_path)
+    assert loaded.encode("ab") == tok.encode("ab")
+    with pytest.raises(ValueError, match="lstrip"):
+        loaded.encode("a <x>")

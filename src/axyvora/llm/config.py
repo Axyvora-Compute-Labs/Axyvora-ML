@@ -46,6 +46,9 @@ class LLMConfig:
     eos_token_id: Optional[Union[int, list]] = None
     pad_token_id: Optional[int] = None
     model_type: str = ""
+    #: rarer options: ``sliding_window`` (tokens a position may attend to, itself included) and
+    #: ``sliding_layers`` (the layers it applies to; default all); for gpt2 ``scale_attn_weights`` and
+    #: ``scale_attn_by_inverse_layer_idx``
     extra: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -57,6 +60,8 @@ class LLMConfig:
             if self.hidden_size % self.num_heads:
                 raise ValueError("hidden_size must be divisible by num_heads (or set head_dim)")
             self.head_dim = self.hidden_size // self.num_heads
+        if self.arch == "llama" and self.head_dim % 2:
+            raise ValueError(f"rotary positions need an even head_dim, got {self.head_dim}")
         if self.num_heads % self.num_kv_heads:
             raise ValueError("num_heads must be a multiple of num_kv_heads")
         if self.intermediate_size is None:
@@ -88,7 +93,8 @@ class LLMConfig:
                 activation=act, tie_word_embeddings=c.get("tie_word_embeddings", True),
                 bos_token_id=c.get("bos_token_id"), eos_token_id=c.get("eos_token_id"),
                 pad_token_id=c.get("pad_token_id"), model_type=model_type,
-                extra={"scale_attn_by_inverse_layer_idx": c.get("scale_attn_by_inverse_layer_idx", False)},
+                extra={"scale_attn_by_inverse_layer_idx": c.get("scale_attn_by_inverse_layer_idx", False),
+                       "scale_attn_weights": c.get("scale_attn_weights", True)},
             )
         if c.get("scale_attn_by_inverse_layer_idx"):
             raise ValueError("scale_attn_by_inverse_layer_idx is not supported")
@@ -113,7 +119,28 @@ class LLMConfig:
             tie_word_embeddings=c.get("tie_word_embeddings", False), attention_bias=c.get("attention_bias", False),
             qkv_bias=model_type == "qwen2", mlp_bias=c.get("mlp_bias", False), bos_token_id=c.get("bos_token_id"),
             eos_token_id=c.get("eos_token_id"), pad_token_id=c.get("pad_token_id"), model_type=model_type,
+            extra=cls._hf_window(c, model_type),
         )
+
+    @staticmethod
+    def _hf_window(c: dict, model_type: str) -> dict:
+        """``extra`` entries for the sliding-window attention of Mistral and Qwen2 checkpoints."""
+        n = c["num_hidden_layers"]
+        if model_type == "mistral":
+            window, layers = c.get("sliding_window", 4096), list(range(n))  # (4096: the default of transformers)
+        elif model_type == "qwen2" and c.get("use_sliding_window"):
+            window = c.get("sliding_window", 4096)
+            types = c.get("layer_types")
+            layers = [i for i in range(n) if (types[i] == "sliding_attention" if types
+                                              else i >= c.get("max_window_layers", 28))]
+        else:
+            return {}
+        return {"sliding_window": int(window), "sliding_layers": layers} if window and layers else {}
+
+    def sliding_window(self, layer: int) -> Optional[int]:
+        """How many positions ``layer`` may attend to (itself included), or ``None`` for all of them."""
+        layers = self.extra.get("sliding_layers")
+        return self.extra.get("sliding_window") if layers is None or layer in layers else None
 
     def to_hf(self) -> dict:
         """A Hugging Face ``config.json`` dict describing this model."""
@@ -124,7 +151,9 @@ class LLMConfig:
                 "n_inner": self.intermediate_size, "n_positions": self.max_position_embeddings,
                 "layer_norm_epsilon": self.norm_eps, "activation_function": self.activation,
                 "tie_word_embeddings": self.tie_word_embeddings, "bos_token_id": self.bos_token_id,
-                "eos_token_id": self.eos_token_id,
+                "eos_token_id": self.eos_token_id, "pad_token_id": self.pad_token_id,
+                "scale_attn_weights": self.extra.get("scale_attn_weights", True),
+                "scale_attn_by_inverse_layer_idx": self.extra.get("scale_attn_by_inverse_layer_idx", False),
             }
         model_type = self.model_type if self.model_type in ("llama", "mistral", "qwen2") else "llama"
         arch = {"llama": "LlamaForCausalLM", "mistral": "MistralForCausalLM", "qwen2": "Qwen2ForCausalLM"}[model_type]
@@ -137,7 +166,15 @@ class LLMConfig:
             "hidden_act": self.activation, "rope_theta": self.rope_theta, "rope_scaling": self.rope_scaling,
             "tie_word_embeddings": self.tie_word_embeddings, "attention_bias": self.attention_bias,
             "mlp_bias": self.mlp_bias, "bos_token_id": self.bos_token_id, "eos_token_id": self.eos_token_id,
+            "pad_token_id": self.pad_token_id,
         }
+        windows = [self.sliding_window(i) for i in range(self.num_layers)]
+        window = next((w for w in windows if w), None)
+        if model_type == "mistral":
+            out["sliding_window"] = window  # always written: without it transformers assumes 4096
+        elif model_type == "qwen2" and window:
+            out.update(use_sliding_window=True, sliding_window=window, max_window_layers=windows.index(window),
+                       layer_types=["sliding_attention" if w else "full_attention" for w in windows])
         return out
 
     def to_dict(self) -> dict:

@@ -437,7 +437,7 @@ class LLMEngine:
         decode_idx = [i for i, n in enumerate(lens) if n == 1]
         prefill_idx = [i for i, n in enumerate(lens) if n > 1]
         for li, layer in enumerate(m.layers):
-            attn = layer.attn
+            attn, window = layer.attn, c.sliding_window(li)
             h = layer.norm1(x)
             q, k, v = attn.q_proj(h).data, attn.k_proj(h).data, attn.v_proj(h).data
             q, k, v = q.reshape(-1, nh, hd), k.reshape(-1, nkv, hd), v.reshape(-1, nkv, hd)
@@ -452,7 +452,9 @@ class LLMEngine:
                 a, b = offsets[i], offsets[i + 1]
                 ctx = start + lens[i]
                 kk, vv = self.cache.gather(li, np.asarray([seq.blocks[:-(-ctx // self.block_size)]]))
-                o = attention_forward(q[a:b].transpose(1, 0, 2)[None], kk[:, :, :ctx], vv[:, :, :ctx], None,
+                near = None if window is None or window >= ctx else \
+                    np.arange(ctx)[None] > np.arange(start, ctx)[:, None] - window
+                o = attention_forward(q[a:b].transpose(1, 0, 2)[None], kk[:, :, :ctx], vv[:, :, :ctx], near,
                                       attn.scale, True)
                 out[a:b] = o[0].transpose(1, 0, 2)
             if decode_idx:  # one query per sequence: batch them with padded block tables and a mask
@@ -464,6 +466,8 @@ class LLMEngine:
                     tables[r, :len(blocks)] = blocks
                 kk, vv = self.cache.gather(li, tables)
                 valid = np.arange(nb * self.block_size)[None, :] < ctxs[:, None]
+                if window is not None:
+                    valid &= np.arange(nb * self.block_size)[None, :] >= ctxs[:, None] - window
                 mask = valid[:, None, None, :]
                 qd = q[offsets[decode_idx]][:, :, None, :]  # (B, nh, 1, D)
                 o = attention_forward(qd, kk, vv, mask, attn.scale, False)

@@ -223,6 +223,11 @@ class CausalLM(Module):
         self.layers = ModuleList([DecoderBlock(c) for _ in range(c.num_layers)])
         if not c.tie_word_embeddings:
             self.lm_head = Linear(c.hidden_size, c.vocab_size, bias=False)
+        for i, layer in enumerate(self.layers):
+            if not c.extra.get("scale_attn_weights", True):
+                layer.attn.scale = 1.0
+            if c.extra.get("scale_attn_by_inverse_layer_idx"):
+                layer.attn.scale /= i + 1
         self._rope = _Rope(c) if c.arch == "llama" else None
         self.reset_parameters()
 
@@ -262,14 +267,16 @@ class CausalLM(Module):
             x = x + self.pos_embed(pos)
         else:
             rope = self._rope.traced(pos, x.dtype) if _tracing() else self._rope.tables(pos.data, x.dtype)
+        masks = [mask if w is None or not (_tracing() or w < past + t) else self._window_mask(mask, w, past, t)
+                 for w in map(self.config.sliding_window, range(len(self.layers)))]
         ckpt = cache is None and self._checkpointing()
         for i, layer in enumerate(self.layers):
             if ckpt:
                 from ..func import checkpoint
 
-                x = checkpoint(lambda h, layer=layer, i=i: layer(h, rope, mask, None, i), x)
+                x = checkpoint(lambda h, layer=layer, i=i: layer(h, rope, masks[i], None, i), x)
             else:
-                x = layer(x, rope, mask, cache, i)
+                x = layer(x, rope, masks[i], cache, i)
         if cache is not None:
             cache.advance(t)
         if last_only:
@@ -303,6 +310,12 @@ class CausalLM(Module):
         else:
             pos = _ops.arange(past, past + t)[None]
         return None if keep is None else keep[:, None, None, :], pos
+
+    @staticmethod
+    def _window_mask(mask: Optional[Tensor], window: int, past: int, t: int) -> Tensor:
+        """``mask`` and: the last ``window`` positions only (the causal part is applied by the attention)."""
+        band = _ops.arange(past + t)[None] > _ops.arange(past, past + t)[:, None] - window
+        return band[None, None] if mask is None else mask & band[None, None]
 
     def num_parameters(self) -> int:
         return int(sum(p.data.size for p in self.parameters()))
