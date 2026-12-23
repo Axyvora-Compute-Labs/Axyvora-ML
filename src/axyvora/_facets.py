@@ -127,6 +127,8 @@ FACETS: tuple = (
           guide="distributed-and-recommenders.md"),
     Facet("multimodal", "paradigms", "Vision Transformer, text encoder and CLIP", guide="advanced.md"),
     Facet("synthetic", "paradigms", "synthetic tabular data with fidelity and privacy checks", guide="advanced.md"),
+    Facet("quantum", "paradigms", "quantum machine learning: differentiable circuits on an exact CPU simulator, hybrid "
+          "layers, VQE, QAOA, quantum kernels, noise models, OpenQASM", runtime=True, guide="quantum.md"),
     # -- LLMs and retrieval -------------------------------------------------------------------- #
     Facet("llm", "llm", "decoder LMs, KV cache, sampling, Hugging Face checkpoints, serving engine, "
           "speculative decoding", guide="llm.md"),
@@ -205,7 +207,7 @@ INTERNAL = {
 }
 
 #: modules inside runtime facets that the runtime wheel still leaves out
-RUNTIME_EXCLUDED_MODULES = ("onnx.importer",)
+RUNTIME_EXCLUDED_MODULES = ("onnx.importer", "quantum.layers", "quantum.algorithms")
 
 _BY_NAME = {f.name: f for f in FACETS}
 

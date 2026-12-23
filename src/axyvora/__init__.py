@@ -127,6 +127,7 @@ if TYPE_CHECKING:  # editors and type checkers: make the lazily imported names v
         privacy,
         prune,
         quantization,
+        quantum,
         rag,
         ragged,
         recommender,

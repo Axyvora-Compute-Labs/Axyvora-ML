@@ -5,12 +5,12 @@ such as TensorFlow. Each row points at the module that implements the feature an
 check it. **Done** means implemented and tested on this repository's CI. **Partial** means
 implemented, with the gap named. **Pending** means not implemented yet.
 
-Last updated: 2026-12-18. Measured results for the features added in this round are at the end,
+Last updated: 2026-12-23. Measured results for the features added in this round are at the end,
 from `benchmarks/features.py`.
 
 | Status | Count |
 |---|---|
-| Done | 91 |
+| Done | 95 |
 | Partial | 10 |
 | Pending | 1 |
 
@@ -160,6 +160,17 @@ from `benchmarks/features.py`.
 | Profiling utilities | Done | `utils.Profiler`, `utils.Timer`, `accel` | |
 | Symbolic mathematics | Done | `numeric.symbolic` (SymPy), `tests/test_numeric_symbolic.py` | expressions for `numeric.evaluate`, functions for NumPy, NumExpr, JAX, CuPy and Dask, and symbolic gradients that cross-check autodiff |
 
+## 10. Quantum machine learning
+
+Not part of TensorFlow itself (TensorFlow Quantum is a separate package).
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Differentiable circuits | Done | `ax.quantum` (`Circuit`, `Param`), `tests/test_quantum.py` | exact CPU simulation, adjoint gradients, any-order derivatives, shots; checked against brute-force matrices, Qiskit and PennyLane |
+| Hybrid layers | Done | `quantum.layers` | `VariationalLayer`, `QuantumLayer`; `.axm`, ONNX (12 qubits), serving |
+| Quantum algorithms | Done | `quantum.algorithms`, `quantum.library` | VQE, QAOA, quantum natural gradient, kernel classifier, QFT, Grover |
+| Noise and OpenQASM | Done | `quantum.noise`, `quantum.qasm` | density-matrix channels, zero-noise extrapolation, OpenQASM 2/3 export and 2 import; no hardware tested |
+
 ## Pending
 
 | Feature | Why it is not done |
@@ -256,3 +267,8 @@ has the final numbers):
   read chunk by chunk.
 * Thread workers in a local Dask cluster paused on a memory limit meant for one worker; the limit is
   now off for thread workers unless given.
+
+Quantum circuits (2026-12-23, `benchmarks/features.py --only quantum`, against PennyLane 0.45.1 in alternation):
+value and gradient of a two-layer strongly entangling circuit take 0.53 ms at 4 qubits (6.6 ms on
+`lightning.qubit`) and 3.5 ms at 8 qubits with a batch of 32 (58 ms on `default.qubit`, the faster of the two).
+From 12 qubits `lightning.qubit` is faster: 10.4 against 18.9 ms at 12, 145 against 413 ms at 16.

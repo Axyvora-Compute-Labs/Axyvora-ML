@@ -823,12 +823,72 @@ def bench_audit(results):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def bench_quantum(results):
+    """Value and gradient of all weights of a two-layer strongly entangling circuit with ``<Z>`` on every qubit.
+
+    With PennyLane installed, the same circuit runs there too (``lightning.qubit``, compiled C++, adjoint
+    method, and ``default.qubit`` with backpropagation), in alternation, after checking that the gradients
+    agree. Batches are what training uses: one input encoding per sample, shared weights."""
+    from axyvora.quantum import Circuit, Param, Z, angle_encoding, strongly_entangling
+
+    try:
+        import pennylane as qml
+        from pennylane import numpy as pnp
+    except ImportError:
+        qml = None
+    rng = np.random.default_rng(0)
+    for n, batch in ((4, 1), (4, 32), (8, 1), (8, 32), (12, 1), (12, 8), (16, 1)):
+        x, w = rng.normal(size=(batch, n)), rng.normal(size=(2, n, 3))
+        qc = strongly_entangling(angle_encoding(Circuit(n), Param("x", n)), Param("w", (2, n, 3)))
+        f = qc.expval([Z(q) for q in range(n)])
+        weights = ax.tensor(w, requires_grad=True)
+
+        def ours(f=f, x=x, weights=weights):
+            weights.grad = None
+            f(x=x, w=weights).sum().backward()
+            return weights.grad.numpy()
+
+        sides = {"axyvora": ours}
+        if qml is not None:
+            for device, method in (("lightning.qubit", "adjoint"), ("default.qubit", "backprop")):
+                if device == "default.qubit" and n > 8:
+                    continue  # PennyLane 0.4x raises "shape-mismatch for sum" for its batches there
+
+                @qml.qnode(qml.device(device, wires=n), diff_method=method)
+                def node(x, w, n=n):
+                    qml.AngleEmbedding(x, wires=range(n), rotation="Y")
+                    for layer in range(2):
+                        for q in range(n):
+                            qml.RZ(w[layer, q, 0], q)
+                            qml.RY(w[layer, q, 1], q)
+                            qml.RZ(w[layer, q, 2], q)
+                        for q in range(n):
+                            qml.CNOT([q, (q + layer % (n - 1) + 1) % n])
+                    return qml.expval(qml.sum(*[qml.PauliZ(q) for q in range(n)]))
+
+                grad = qml.grad(lambda w, x, node=node: pnp.sum(node(x, w)))
+                pw, px = pnp.array(w, requires_grad=True), pnp.array(x if batch > 1 else x[0], requires_grad=False)
+                sides[device] = lambda grad=grad, pw=pw, px=px: grad(pw, px)
+        want = ours()
+        for name, fn in sides.items():
+            np.testing.assert_allclose(fn(), want, atol=1e-8, err_msg=name)
+        times = {name: [] for name in sides}
+        for _ in range(3):
+            for name, fn in sides.items():
+                times[name].append(_ms(fn, min_time=MIN_TIME / 3))
+        ms = {name: float(np.median(t)) for name, t in times.items()}
+        note = "; ".join(f"{name} {t:.2f} ms ({t / ms['axyvora']:.2f}x)" for name, t in ms.items() if name != "axyvora")
+        _row(results, "quantum", f"gradient_{n}_qubits_batch_{batch}_ms", ms["axyvora"], "ms",
+             note or "PennyLane is not installed: no comparison")
+
+
 SECTIONS = {"tape": bench_tape, "ragged": bench_ragged, "pipeline": bench_pipeline, "text": bench_text,
             "schedule": bench_schedule, "checkpoint": bench_checkpoint, "js": bench_js, "cpp": bench_cpp,
             "cpp_export": bench_cpp_export,
             "module": bench_module_call, "dashboard": bench_dashboard, "pipeline_parallel": bench_pipeline_parallel,
             "js_client": bench_js_client, "numeric": bench_numeric, "dropout": bench_dropout,
-            "jit": bench_jit, "audit": bench_audit}
+            "jit": bench_jit, "audit": bench_audit,
+            "quantum": bench_quantum}
 
 
 def _fmt(v):

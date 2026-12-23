@@ -426,3 +426,5 @@ flowchart LR
 * Enterprise: an audit log for the model server and role-based access beyond the two key roles.
 * Asymmetric (Ed25519) signatures for firmware bundles, so devices can verify updates without a
   shared secret.
+* Quantum: a compiled or grouped-gate engine for circuits above 8 qubits, where PennyLane's C++ simulator is 1.2 to
+  2.8 times faster; a run on real hardware through the exported OpenQASM.

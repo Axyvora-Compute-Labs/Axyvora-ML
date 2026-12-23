@@ -36,6 +36,9 @@ Generated from the code by `python tools/gen_api_reference.py` — every public 
 * [`axyvora.rl`](#axyvorarl) — Reinforcement learning: environments, replay buffer, DQN, PPO
 * [`axyvora.federated`](#axyvorafederated) — Federated (FedAvg/FedProx, secure aggregation, DP) and split learning
 * [`axyvora.multimodal`](#axyvoramultimodal) — Vision Transformer, text encoder, CLIP
+* [`axyvora.quantum`](#axyvoraquantum) — Quantum machine learning: circuits, hybrid layers, VQE, QAOA, kernels, noise
+* [`axyvora.quantum.library`](#axyvoraquantumlibrary) — Ready-made circuits and Hamiltonians
+* [`axyvora.quantum.qasm`](#axyvoraquantumqasm) — OpenQASM export and import
 * [`axyvora.synthetic`](#axyvorasynthetic) — Synthetic tabular data, SMOTE, fidelity / utility / privacy metrics
 * [`axyvora.deploy`](#axyvoradeploy) — Export to .axm and the inference runtime
 * [`axyvora.onnx`](#axyvoraonnx) — ONNX export and import
@@ -972,6 +975,66 @@ Vision Transformer, text encoder, CLIP.
 | `PatchEmbed` | `PatchEmbed(img_size: int, patch_size: int, in_channels: int, dim: int) -> None` | Base class for all neural-network modules. |
 | `TextEncoder` | `TextEncoder(vocab_size: int, dim: int = 128, depth: int = 2, heads: int = 4, max_len: int = 64, mlp_ratio: float = 2.0...)` | Base class for all neural-network modules. |
 | `VisionTransformer` | `VisionTransformer(img_size: int = 32, patch_size: int = 4, in_channels: int = 3, dim: int = 128, depth: int = 4, heads: int ...)` | Base class for all neural-network modules. |
+
+## axyvora.quantum
+
+Quantum machine learning: circuits, hybrid layers, VQE, QAOA, kernels, noise.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Angle` | `Angle(terms: dict) -> None` | A gate angle: a polynomial in the entries of :class:`Param` s, such as ``2 * w[0] + 1`` or ``x[0] * x[1]``. |
+| `angle_encoding` | `angle_encoding(qc: Circuit, x: Any, rotation: str = y) -> Circuit` | One rotation per qubit, with the features as angles. |
+| `Circuit` | `Circuit(n_qubits: int) -> None` | A quantum circuit on ``n_qubits`` qubits, all starting in ``\|0>``. |
+| `CircuitError` | `CircuitError(/, *args, **kwargs)` | A circuit, observable or program is invalid. |
+| `CircuitFunction` | `CircuitFunction(circuit: Circuit, measure: str, squeeze: bool, shots: Optional[int], seed: Optional[int], initial_state: b...)` | A circuit with a measurement: call it with one tensor per parameter (by name, or in order). |
+| `fold` | `fold(circuit: Circuit, scale: int) -> Circuit` | The same computation with ``scale`` (odd) times as many gates: ``C (C^-1 C) (C^-1 C) ...``. |
+| `I` | `I(qubit: int = 0) -> Observable` | The identity (``qubit`` is accepted for symmetry and has no effect). |
+| `kernel_matrix` | `kernel_matrix(feature_map: Circuit, a: Any, b: Any = None) -> np.ndarray` | The fidelity kernel ``\|<phi(a_i) \| phi(b_j)>\|**2`` of a circuit with one parameter, the data point. |
+| `metric_tensor` | `metric_tensor(function: CircuitFunction, **params: Any) -> np.ndarray` | The Fubini-Study metric of a noiseless circuit's state with respect to all its parameters. |
+| `minimize` | `minimize(function: CircuitFunction, params: Optional[dict] = None, steps: int = 200, lr: float = 0.1, optimizer: An...)` | Minimise a circuit's (single) expectation value over all its parameters, in float64. |
+| `NoiseModel` | `NoiseModel(one_qubit: float = 0.0, two_qubit: float = 0.0, amplitude_damping: float = 0.0, phase_damping: float = 0.0...)` | Errors after every gate and before measurement. |
+| `Observable` | `Observable(terms: Any = ()) -> None` | A linear combination of Pauli words; build it from :func:`X`, :func:`Y`, :func:`Z` and :func:`I`. |
+| `Param` | `Param(name: str, shape: Union[int, Sequence[int]] = ()) -> None` | A named array of circuit parameters: ``w = Param("w", (2, 3))``, then ``w[0, 1]`` in a gate. |
+| `pauli` | `pauli(word: str, wires: Optional[Sequence[int]] = None) -> Observable` | A Pauli word from letters: ``pauli("XZ", [0, 2])``, or ``pauli("XIZ")`` for qubits 0, 1, 2. |
+| `qaoa` | `qaoa(edges: Sequence[tuple], n_nodes: Optional[int] = None, layers: int = 2, shots: int = 1024, seed: Optional[...)` | MaxCut with the quantum approximate optimisation algorithm. ``edges`` are ``(a, b)`` or ``(a, b, weight)``. |
+| `QuantumKernelClassifier` | `QuantumKernelClassifier(feature_map: Any = None, alpha: float = 0.01, kernel: Optional[Callable] = None) -> None` | Classification by kernel ridge regression on a quantum kernel, one output per class. |
+| `QuantumLayer` | `QuantumLayer(function: CircuitFunction, input: Optional[str] = x, weights: Optional[dict] = None) -> None` | A :class:`~axyvora.quantum.CircuitFunction` as a layer. |
+| `strongly_entangling` | `strongly_entangling(qc: Circuit, w: Any) -> Circuit` | Layers of any rotation on every qubit and a ring of ``cx`` gates with growing reach (Schuld et al., Phys. Rev. A 101, 2020). ``w`` has shape ``(layers, n_qubits, 3)``. |
+| `VariationalLayer` | `VariationalLayer(n_qubits: int, layers: int = 2, encoding: str = y, ansatz: str = strong, reupload: bool = False, shots: Op...)` | ``n_qubits`` features in, one ``<Z>`` per qubit out, through a trainable circuit. |
+| `vqe` | `vqe(hamiltonian: Observable, ansatz: Circuit, **options: Any) -> VQEResult` | Variational quantum eigensolver: the lowest energy the ``ansatz`` reaches, an upper bound of the ground-state energy (:meth:`.Observable.ground_state` gives the exact one for small systems). Options are those of :func:`minimize`. |
+| `X` | `X(qubit: int) -> Observable` | Pauli X on ``qubit``. |
+| `Y` | `Y(qubit: int) -> Observable` | Pauli Y on ``qubit``. |
+| `Z` | `Z(qubit: int) -> Observable` | Pauli Z on ``qubit``: +1 for ``\|0>``, -1 for ``\|1>``. |
+| `zero_noise_extrapolation` | `zero_noise_extrapolation(circuit: Circuit, observables: Any, model: NoiseModel, scales: Sequence[int] = (1, 3, 5), degree: int = 2)...)` | Expectation values extrapolated to zero gate noise: a differentiable function of the parameters. |
+| `zz_feature_map` | `zz_feature_map(qc: Circuit, x: Any, reps: int = 2) -> Circuit` | The feature map of Havlicek et al. (Nature 567, 2019): ``H``, phases ``2 x_i`` and ``2 (pi - x_i)(pi - x_j)`` for every pair, repeated. |
+
+## axyvora.quantum.library
+
+Ready-made circuits and Hamiltonians.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `angle_encoding` | `angle_encoding(qc: Circuit, x: Any, rotation: str = y) -> Circuit` | One rotation per qubit, with the features as angles. |
+| `entangle` | `entangle(qc: Circuit, pattern: str = ring, gate: str = cx, reach: int = 1) -> Circuit` | Two-qubit gates between qubits ``reach`` apart: ``linear``, ``ring`` (closed) or ``full`` (all pairs). |
+| `grover` | `grover(n_qubits: int, marked: Iterable[str], iterations: Optional[int] = None) -> Circuit` | Grover search for the ``marked`` bit strings; the default number of iterations is the best one. |
+| `heisenberg` | `heisenberg(n_qubits: int, j: float = 1.0, periodic: bool = False) -> Observable` | Heisenberg chain: ``j sum (X X + Y Y + Z Z)`` over neighbours. |
+| `hydrogen` | `hydrogen() -> Observable` | Molecular hydrogen at 0.735 angstrom in the STO-3G basis on 2 qubits (parity mapping), in hartree. |
+| `ising` | `ising(n_qubits: int, j: float = 1.0, field: float = 1.0, periodic: bool = False) -> Observable` | Transverse-field Ising chain: ``-j sum Z_i Z_(i+1) - field sum X_i``. |
+| `maxcut` | `maxcut(edges: Sequence[tuple]) -> Observable` | The size of a cut, ``sum w (1 - Z_a Z_b) / 2`` over edges ``(a, b)`` or ``(a, b, weight)``. |
+| `qft` | `qft(n_qubits: int) -> Circuit` | The quantum Fourier transform: ``\|j> -> sum_k exp(2 pi i j k / 2**n) \|k> / 2**(n/2)``. |
+| `real_amplitudes` | `real_amplitudes(qc: Circuit, w: Any, pattern: str = ring) -> Circuit` | ``ry`` on every qubit and entangling ``cx`` gates, once per row of ``w`` ``(layers, n_qubits)``. |
+| `strongly_entangling` | `strongly_entangling(qc: Circuit, w: Any) -> Circuit` | Layers of any rotation on every qubit and a ring of ``cx`` gates with growing reach (Schuld et al., Phys. Rev. A 101, 2020). ``w`` has shape ``(layers, n_qubits, 3)``. |
+| `strongly_entangling_shape` | `strongly_entangling_shape(n_qubits: int, layers: int) -> tuple` | The shape of the weights of :func:`strongly_entangling`. |
+| `zz_feature_map` | `zz_feature_map(qc: Circuit, x: Any, reps: int = 2) -> Circuit` | The feature map of Havlicek et al. (Nature 567, 2019): ``H``, phases ``2 x_i`` and ``2 (pi - x_i)(pi - x_j)`` for every pair, repeated. |
+
+## axyvora.quantum.qasm
+
+OpenQASM export and import.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `dumps` | `dumps(circuit: Circuit, version: int = 2, measure: bool = True, **params: Any) -> str` | OpenQASM ``version`` 2 or 3. Version 2 needs a value for every parameter; version 3 declares those without one as ``input float``. ``measure`` adds a final measurement of every qubit. |
+| `loads` | `loads(text: str) -> Circuit` | Read OpenQASM 2.0: registers, the ``qelib1.inc`` gates, ``barrier`` and final measurements. |
 
 ## axyvora.synthetic
 

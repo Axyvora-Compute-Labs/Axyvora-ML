@@ -531,6 +531,29 @@ def _cmd_accel(args: argparse.Namespace) -> int:
     return accel_main(args.accel_args or ["-h"])
 
 
+def _cmd_quantum(args: argparse.Namespace) -> int:
+    from . import quantum
+
+    try:
+        with open(args.circuit, encoding="utf-8") as f:
+            qc = quantum.qasm.loads(f.read())
+        if args.action == "draw":
+            print(qc.draw())
+            return 0
+        if args.error:
+            qc = quantum.NoiseModel(one_qubit=args.error / 10, two_qubit=args.error).apply(qc)
+        counts = qc.counts(args.shots, args.seed)
+    except (OSError, UnicodeDecodeError, ValueError, MemoryError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(counts))
+    else:
+        for bits, n in counts.items():
+            print(f"{bits}  {n:6d}  {n / args.shots:.3f}")
+    return 0
+
+
 def _cmd_hft(args: argparse.Namespace) -> int:
     from . import hft
 
@@ -765,6 +788,15 @@ def build_parser() -> argparse.ArgumentParser:
     hd.add_argument("--threshold", type=float, default=0.5)
     hd.add_argument("--seed", type=int, default=0)
 
+    qu = sub.add_parser("quantum", help="draw an OpenQASM 2.0 circuit, or simulate it and print the counts")
+    qu.add_argument("action", choices=("draw", "run"))
+    qu.add_argument("circuit", help=".qasm file (OpenQASM 2.0)")
+    qu.add_argument("--shots", type=int, default=1024)
+    qu.add_argument("--seed", type=int, default=None)
+    qu.add_argument("--error", type=float, default=0.0,
+                    help="depolarizing probability of two-qubit gates (one-qubit gates: a tenth)")
+    qu.add_argument("--json", action="store_true", help="counts as JSON")
+
     p.set_defaults(_plugin_handlers=_add_plugin_commands(sub))
     return p
 
@@ -774,7 +806,7 @@ _BUILTIN = {"info": _cmd_info, "init": _cmd_init, "serve": _cmd_serve, "js-clien
             "predict": _cmd_predict, "benchmark": _cmd_benchmark, "convert": _cmd_convert, "suite": _cmd_suite,
             "firmware": _cmd_firmware, "hft": _cmd_hft, "accel": _cmd_accel, "dashboard": _cmd_dashboard,
             "installers": _cmd_installers, "bundle": _cmd_bundle, "sbom": _cmd_sbom, "audit": _cmd_audit,
-            "decompile": _cmd_decompile, "compile": _cmd_compile}
+            "decompile": _cmd_decompile, "compile": _cmd_compile, "quantum": _cmd_quantum}
 
 
 def _add_plugin_commands(sub: argparse._SubParsersAction) -> dict:

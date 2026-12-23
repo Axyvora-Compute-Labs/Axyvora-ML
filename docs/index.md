@@ -40,6 +40,7 @@ flowchart TB
 | [HFT toolkit](hft.md) | order books, microstructure features, purged walk-forward validation, latency-aware backtests, allocation-free inference, risk gate |
 | [LLM inference and fine-tuning](llm.md) | decoder models, KV cache, sampling, Hugging Face checkpoints, LoRA |
 | [Advanced capabilities](advanced.md) | the thirty newest features: dynamic `jit`, autocast, LLM serving engine, tensor parallelism, distillation, pruning, NAS, federated learning, GNNs, forecasting, RL, RAG, vector search, watermarks, energy |
+| [Quantum machine learning](quantum.md) | differentiable circuits on an exact CPU simulator, hybrid models, VQE, QAOA, quantum kernels, noise, OpenQASM |
 | [Research tools](research.md) | Mixture-of-Experts, hyperparameter search, EMA and SWA, exact resume |
 | [Distributions, ODEs and vmap](scientific-and-probabilistic.md) | probability distributions, differentiable ODE solvers, batched vmap |
 | [Explainability and privacy](explainability-and-privacy.md) | attributions, adversarial robustness, DP-SGD |

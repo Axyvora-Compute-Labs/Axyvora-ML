@@ -165,7 +165,7 @@ These keep the framework fast to start and safe to upgrade; each is checked on e
 
 * **Start-up loads only NumPy.** `import axyvora` imports NumPy and the standard library, nothing else
   (0.15 s with the default install on an Apple M2 in Low Power Mode, 0.03 s of it Python itself), and
-  importing any of the 64 facets adds no optional package. SciPy, Numba, JAX, Dask, pandas, ONNX
+  importing any of the 65 facets adds no optional package. SciPy, Numba, JAX, Dask, pandas, ONNX
   Runtime and the others are imported by the code that needs them, the first time it runs: inside the
   function, or through a cached loader such as `ops/elementwise.py`'s `_get_scipy_erf` (PEP 562
   `__getattr__` keeps a module attribute like `axyvora.sparse._sp` working). Facets themselves load on

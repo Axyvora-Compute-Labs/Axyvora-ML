@@ -41,6 +41,7 @@ nav:
       - Training: training.md
       - Research tools (MoE, tuning, EMA/SWA): research.md
       - Advanced capabilities (30 features): advanced.md
+      - Quantum machine learning: quantum.md
       - Data pipelines & MLOps: data-and-mlops.md
       - Deployment: deployment.md
       - ONNX interoperability: onnx.md

@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Quantum machine learning (`axyvora.quantum`).** Parameterised circuits simulated exactly on the CPU, as one
+  differentiable operation: adjoint gradients, higher derivatives by exact shift rules, `jit`, `vmap`, `.axm`
+  export, ONNX (noiseless, up to 12 qubits) and the model server. `VariationalLayer` and `QuantumLayer` mix
+  circuits with classical layers; `vqe`, `qaoa`, a quantum natural gradient and `QuantumKernelClassifier`;
+  finite shots, noise models and zero-noise extrapolation; OpenQASM 2 and 3 export and OpenQASM 2 import;
+  `axyvora quantum draw` and `run`. The simulator is checked against brute-force matrices and Qiskit, and
+  gradients against PennyLane 0.45.1: 8 to 95 times faster up to 8 qubits, 1.2 to 2.8 times slower than its C++
+  simulator at 12 to 16 qubits. No quantum hardware was tested, and simulation gives no quantum speed-up.
 - **Verified and offline installs (`axyvora.supplychain`).** Release installers `install.sh` (bash 3.2
   and later, macOS and Linux) and `install.ps1` (Windows PowerShell 5.1 and PowerShell 7) create a
   virtual environment, check the wheel against the release's `SHA256SUMS` (and, with
