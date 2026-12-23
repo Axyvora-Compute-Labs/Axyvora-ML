@@ -1,5 +1,9 @@
 """Recommender systems: sparse embeddings/optimizers, feature columns, models, ranking metrics."""
 
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -177,3 +181,106 @@ def test_two_tower_retrieval_beats_random():
     top = rs.recommend_top_k(model.score_all(np.arange(n_users)), 10)
     rel = [set(np.flatnonzero(groups_i == groups_u[u])) for u in range(n_users)]
     assert rs.ranking_report(top, rel, 10)["precision@10"] > 0.8  # random would be 0.25
+
+
+class _Clicks(ax.nn.Module):
+    """DenseFeatures behind array inputs, the way a served click model uses it."""
+
+    def __init__(self, space):
+        super().__init__()
+        self.features = rs.DenseFeatures(space, default_dim=4)
+        self.out = ax.nn.Linear(self.features.output_dim, 1)
+
+    def forward(self, numeric, city, device):
+        return self.out(self.features({"numeric": numeric, "city": city, "device": device}))
+
+
+def _exportable_models():
+    """name -> (model, inputs for a batch of ``n``)."""
+    def ids(n, *shape):
+        return R.integers(0, 10, (n, *shape))
+
+    space = rs.FeatureSpace([rs.NumericColumn("age"), rs.CategoricalColumn("city"), rs.HashedColumn("device", 10)])
+    space.fit({"age": [1.0, 2.0, 4.0], "city": list("abcdefghij")[:3], "device": ["x", "y", "z"]})
+    out = {"embedding": (rs.SparseEmbedding(10, 4), lambda n: (ids(n),)),
+           "mf": (rs.MatrixFactorization(10, 10, 4, global_mean=0.5), lambda n: (ids(n), ids(n))),
+           "fm": (rs.FactorizationMachine([4, 3, 3], dim=4), lambda n: (ids(n, 3),)),
+           "two_tower": (rs.TwoTower(10, 10, 4, 8), lambda n: (ids(n), ids(n))),
+           "features": (_Clicks(space), lambda n: (R.standard_normal((n, 1)).astype(np.float32),
+                                                   R.integers(0, 4, n), ids(n)))}
+    for mode in ("sum", "mean", "max"):
+        out[f"bag_{mode}"] = (rs.EmbeddingBag(10, 4, mode), lambda n: (ids(n, 5),))
+        out[f"bag_{mode}_mask"] = (rs.EmbeddingBag(10, 4, mode),
+                                   lambda n: (ids(n, 5), (np.arange(5)[None] < np.arange(n)[:, None]).astype(np.int64)))
+    return out
+
+
+def test_every_model_exports_and_runs_in_a_fresh_process(tmp_path):
+    """The table is an ordinary weight at inference: .axm files hold no recommender-specific op or object."""
+    names = []
+    for name, (model, batch) in _exportable_models().items():
+        prog = ax.export(model, batch(4), str(tmp_path / f"{name}.axm"), dynamic_batch=True)
+        assert "_SparseLookup" not in prog.graph.op_counts(), name
+        for n in (1, 7):  # not the size it was traced with
+            x = batch(n)
+            np.savez(tmp_path / f"{name}-{n}.npz", want=model(*x).numpy(), **{f"x{i}": a for i, a in enumerate(x)})
+        names.append(name)
+    code = """
+import sys
+import numpy as np
+from axyvora.deploy import InferenceSession
+for name in sys.argv[2:]:
+    sess = InferenceSession(f"{sys.argv[1]}/{name}.axm")
+    for n in (1, 7):
+        with np.load(f"{sys.argv[1]}/{name}-{n}.npz") as z:
+            got = sess.run(*[z[k] for k in sorted(z.files) if k != "want"])
+            np.testing.assert_allclose(got, z["want"], rtol=1e-6, atol=1e-6, err_msg=f"{name}, batch {n}")
+assert "axyvora.recommender" not in sys.modules
+print("ran", len(sys.argv) - 2)
+"""
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    r = subprocess.run([sys.executable, "-c", code, str(tmp_path), *names], capture_output=True, text=True, env=env,
+                       timeout=300)
+    assert r.returncode == 0 and r.stdout.strip() == f"ran {len(names)}", r.stderr
+
+
+def test_every_model_runs_in_onnx_runtime(tmp_path):
+    ort = pytest.importorskip("onnxruntime")
+    for name, (model, batch) in _exportable_models().items():
+        path = str(tmp_path / f"{name}.onnx")
+        ax.onnx.export(model, batch(4), path, dynamic_batch=True)
+        sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+        for n in (1, 7):
+            x = batch(n)
+            got = sess.run(None, {i.name: a for i, a in zip(sess.get_inputs(), x)})[0]
+            np.testing.assert_allclose(got, model(*x).numpy(), rtol=1e-5, atol=1e-6, err_msg=f"{name}, batch {n}")
+
+
+def test_functional_gradients_reach_a_sparse_table():
+    """``ax.grad`` over parameters passed in by ``functional_call`` used to get zeros for the table."""
+    emb = rs.SparseEmbedding(6, 3, std=1.0)
+    ids = np.array([[1, 1], [4, 0]])
+    params = dict(emb.named_parameters())
+    grads = ax.grad(lambda p: (ax.func.functional_call(emb, p, (ids,)) ** 2).sum())(params)
+    want = np.zeros((6, 3), np.float32)
+    np.add.at(want, ids, 2 * emb.weight.numpy()[ids])
+    np.testing.assert_allclose(grads["weight"].numpy(), want, rtol=1e-6)
+    assert not emb._pending  # nothing is left behind for a sparse optimizer to apply later
+
+
+def test_embedding_bag_edge_cases_match_torch():
+    torch = pytest.importorskip("torch")
+    for mode in ("sum", "mean", "max"):
+        bag = rs.EmbeddingBag(8, 3, mode, std=1.0)
+        ref = torch.nn.EmbeddingBag(8, 3, mode=mode)
+        ref.weight.data = torch.tensor(bag.table.weight.numpy().copy())
+        ids, mask = np.array([[1, 2, 5], [3, 0, 0], [0, 0, 0]]), np.array([[1, 1, 1], [1, 0, 0], [0, 0, 0]])
+        want = ref(torch.tensor([1, 2, 5, 3]), torch.tensor([0, 3, 4])).detach().numpy()  # the last bag is empty
+        for m in (mask, mask.astype(bool), ax.tensor(mask)):
+            np.testing.assert_allclose(bag(ids, m).numpy(), want, rtol=1e-6)
+        np.testing.assert_allclose(bag(ids).numpy(), ref(torch.tensor(ids)).detach().numpy(), rtol=1e-6)
+        assert np.array_equal(bag(np.zeros((2, 0), np.int64)).numpy(), np.zeros((2, 3)))
+        with pytest.raises(ValueError, match="mask"):
+            bag(ids, mask[:, :1])  # used to divide by the wrong count
+        with pytest.raises(TypeError, match="integers"):
+            bag(ids + 0.5)  # used to be rounded down
