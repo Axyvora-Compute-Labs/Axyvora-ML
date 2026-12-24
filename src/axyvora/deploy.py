@@ -28,6 +28,7 @@ import json
 import os
 import tempfile
 import zipfile
+import zlib
 from typing import Any, Optional, Sequence, Union
 
 import numpy as np
@@ -256,9 +257,9 @@ class ExportedProgram:
         return path
 
     @classmethod
-    def from_bytes(cls, data: bytes) -> "ExportedProgram":
-        """Parse the contents of an ``.axm`` file."""
-        manifest, weights = _read_axm(data)
+    def from_bytes(cls, data: bytes, path: str = "") -> "ExportedProgram":
+        """Parse the contents of an ``.axm`` file (``path`` is only used in error messages)."""
+        manifest, weights = _read_axm(data, path)
         g = manifest["graph"]
         nodes = _nodes_from_json(g["nodes"])
         const_names = {int(v): name for v, name in g["constants"].items()}
@@ -271,7 +272,7 @@ class ExportedProgram:
     def load(cls, path: str) -> "ExportedProgram":
         """Read an ``.axm`` file back into an :class:`ExportedProgram` (e.g. to convert it to ONNX)."""
         with open(path, "rb") as f:
-            return cls.from_bytes(f.read())
+            return cls.from_bytes(f.read(), os.fspath(path))
 
     def session(self, **kwargs: Any) -> "InferenceSession":
         return InferenceSession(self, **kwargs)
@@ -403,13 +404,77 @@ class _module_scopes:
         del scope_stack()[self.depth:]
 
 
-def _read_axm(data: bytes) -> tuple[dict, dict[str, np.ndarray]]:
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        manifest = json.loads(zf.read("graph.json").decode("utf-8"))
-        weights, _ = load_safetensors_bytes(zf.read("weights.safetensors"))
-    if manifest.get("format") != FORMAT:
-        raise ValueError(f"unsupported model format {manifest.get('format')!r}")
+def _read_entry(zf: zipfile.ZipFile, name: str) -> bytes:
+    info = zf.getinfo(name)
+    if info.file_size > max(64 << 20, 200 * info.compress_size):
+        raise ValueError(f"{name} would unpack from {info.compress_size:,} to {info.file_size:,} bytes")
+    return zf.read(info)
+
+
+def _read_axm(data: bytes, path: str = "") -> tuple[dict, dict[str, np.ndarray]]:
+    """Read and check an ``.axm`` file; a damaged or malformed one raises ValueError, whatever is wrong with it."""
+    where = f"{path}: " if path else ""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            manifest = json.loads(_read_entry(zf, "graph.json").decode("utf-8"))
+            weights, _ = load_safetensors_bytes(_read_entry(zf, "weights.safetensors"))
+    except (zipfile.BadZipFile, zlib.error, KeyError, ValueError, RuntimeError, RecursionError, EOFError) as e:
+        raise ValueError(f"{where}not a valid .axm file, or a damaged one ({e.args[0] if e.args else e})") from e
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
+        found = manifest.get("format") if isinstance(manifest, dict) else manifest
+        raise ValueError(f"{where}unsupported model format {found!r}")
+    try:
+        _check_manifest(manifest, weights)
+    except ValueError as e:
+        raise ValueError(f"{where}malformed model graph: {e}") from None
+    except (KeyError, TypeError, AttributeError, IndexError, RecursionError) as e:
+        raise ValueError(f"{where}malformed model graph ({type(e).__name__}: {e})") from None
     return manifest, weights
+
+
+def _check_manifest(manifest: dict, weights: dict[str, np.ndarray]) -> None:
+    """Raise if the graph cannot be executed as written: values must be defined once and before their use."""
+    g = manifest["graph"]
+    specs = [[TensorSpec.from_json(d) for d in manifest[k]] for k in ("inputs", "outputs")]
+    for spec in specs[0] + specs[1]:
+        if spec.dtype.kind not in "biufc":
+            raise ValueError(f"{spec.name!r} has dtype {spec.dtype}")
+        if not all(isinstance(d, str) or (type(d) is int and d >= 0) for d in spec.shape):
+            raise ValueError(f"{spec.name!r} has shape {list(spec.shape)}")
+    if len(specs[0]) != len(g["inputs"]) or len(specs[1]) != len(g["outputs"]):
+        raise ValueError("the numbers of named and of graph inputs or outputs differ")
+    tree = decode_tree(manifest["output_tree"])
+    if tree.num_leaves != len(g["outputs"]):
+        raise ValueError(f"{len(g['outputs'])} outputs do not fit the output structure")
+    nodes, constants = g["nodes"], {int(v): name for v, name in g["constants"].items()}
+    limit = 1_000_000 + 1000 * (len(nodes) + len(constants) + len(g["inputs"]))  # ids size the value table
+    defined: set = set()
+
+    def define(v: Any, what: str) -> None:
+        if type(v) is not int or not 0 <= v < limit:
+            raise ValueError(f"{what} has the value id {v!r}")
+        if v in defined:
+            raise ValueError(f"value {v} is defined twice")
+        defined.add(v)
+
+    for v in g["inputs"]:
+        define(v, "an input")
+    for v, name in constants.items():
+        define(v, "a constant")
+        if name not in weights:
+            raise ValueError(f"the weights lack {name!r}")
+    for i, n in enumerate(nodes):
+        what = f"node {i} ({n['op']})"
+        for v in n["inputs"]:
+            if type(v) is not int or v not in defined:
+                raise ValueError(f"{what} uses value {v!r} before it is defined")
+        attrs = decode_attr(n["attrs"])
+        if not isinstance(attrs, dict):
+            raise ValueError(f"{what} has no attribute dictionary")
+        define(n["out"], what)
+    for v in g["outputs"]:
+        if type(v) is not int or v not in defined:
+            raise ValueError(f"output value {v!r} is not defined")
 
 
 def _as_array(x: Any) -> np.ndarray:
@@ -519,6 +584,11 @@ def export(model: Any, example_inputs: Any, path: Optional[str] = None, *,
     if output_names is None:
         n_out = len(base.out_tensors)
         output_names = ["output"] if n_out == 1 else [f"output_{i}" for i in range(n_out)]
+    if len(output_names) != len(base.out_tensors):
+        raise ExportError(f"the model has {len(base.out_tensors)} outputs but {len(output_names)} output_names")
+    for kind, group in (("input", input_names), ("output", output_names)):
+        if len(set(group)) != len(group):
+            raise ExportError(f"{kind} names must be different, got {list(group)}")
     out_specs = []
     for nm, t, obs in zip(output_names, base.out_tensors, out_shapes_obs):
         shape: list[Union[int, str]] = []
@@ -616,7 +686,7 @@ class InferenceSession:
             else:
                 with open(source, "rb") as f:
                     data = f.read()
-            manifest, weights = _read_axm(data)
+            manifest, weights = _read_axm(data, "" if isinstance(source, bytes) else os.fspath(source))
         if manifest.get("format") != FORMAT:
             raise ValueError(f"unsupported model format {manifest.get('format')!r}")
         self.manifest = manifest
