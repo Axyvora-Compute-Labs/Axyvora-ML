@@ -379,7 +379,8 @@ _GPT2_KW = {"vocab_size": 64, "n_embd": 32, "n_layer": 2, "n_head": 4, "n_positi
 @pytest.mark.parametrize("kind, kw", [
     ("MistralConfig", {**_LLAMA_KW, "sliding_window": 8}), ("MistralConfig", {**_LLAMA_KW, "sliding_window": None}),
     ("Qwen2Config", {**_LLAMA_KW, "use_sliding_window": True, "sliding_window": 8, "max_window_layers": 1}),
-    ("GPT2Config", {**_GPT2_KW, "tie_word_embeddings": False}), ("GPT2Config", {**_GPT2_KW, "scale_attn_weights": False}),
+    ("GPT2Config", {**_GPT2_KW, "tie_word_embeddings": False}),
+    ("GPT2Config", {**_GPT2_KW, "scale_attn_weights": False}),
     ("GPT2Config", {**_GPT2_KW, "scale_attn_by_inverse_layer_idx": True})])
 def test_checkpoint_options_match_transformers_and_survive_saving(tmp_path, kind, kw):
     torch = pytest.importorskip("torch")
@@ -409,7 +410,8 @@ def test_checkpoint_options_match_transformers_and_survive_saving(tmp_path, kind
     assert [c.output_ids for c in done] == new[:, 30:].tolist()
 
 
-_SPLIT = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+_SPLIT = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}"
+          r"| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+")
 
 
 @pytest.mark.parametrize("prefix, split, normalizer", [(False, False, None), (True, False, None), (False, True, "NFC"),
@@ -448,7 +450,8 @@ def test_unsupported_tokenizer_settings_are_refused(tmp_path):
     tok = ByteLevelBPETokenizer({c: i for i, c in enumerate(bytes_to_unicode().values())}, [], {"<x>": 256})
     tok.save(tmp_path)
     data = json.loads((tmp_path / "tokenizer.json").read_text(encoding="utf-8"))
-    for change in ({"normalizer": {"type": "Precompiled"}}, {"pre_tokenizer": {"type": "ByteLevel", "use_regex": False}}):
+    for change in ({"normalizer": {"type": "Precompiled"}},
+                   {"pre_tokenizer": {"type": "ByteLevel", "use_regex": False}}):
         (tmp_path / "tokenizer.json").write_text(json.dumps({**data, **change}), encoding="utf-8")
         with pytest.raises(ValueError, match="support"):
             ByteLevelBPETokenizer.from_pretrained(tmp_path)
