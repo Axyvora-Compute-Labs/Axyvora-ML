@@ -217,14 +217,20 @@ def _run(cmd: list, what: str, env: Optional[dict] = None) -> str:
 
 def _fetch(url: str, dest: str) -> None:
     if os.path.isdir(url) or url.startswith("file://") or not re.match(r"https?://", url):
-        src = urllib.parse.unquote(url[7:]) if url.startswith("file://") else url
+        # url2pathname also turns file:///C:/files into C:\files on Windows
+        src = urllib.request.url2pathname(urllib.parse.urlsplit(url).path) if url.startswith("file://") else url
+        if not os.path.isfile(src):
+            raise BundleError(f"there is no {src}: --base-url must name the folder of a release (the wheel and "
+                              "SHA256SUMS)")
         shutil.copyfile(src, dest)
         return
     try:
         with urllib.request.urlopen(url, timeout=120) as r, open(dest, "wb") as f:  # noqa: S310 - https only
             shutil.copyfileobj(r, f)
     except OSError as e:
-        raise BundleError(f"could not download {url}: {e}") from e
+        raise BundleError(f"could not download {url}: {e}\nCheck the connection (behind a proxy, set HTTPS_PROXY) and "
+                          "that this version is released (--release X.Y.Z), or use a mirror of the release's files "
+                          "(--base-url URL or folder) or a local wheel (--wheel PATH)") from e
 
 
 def _release_wheel(dest_dir: str, dist: str, version: str, base_url: Optional[str], repo: Optional[str]) -> str:
@@ -232,7 +238,8 @@ def _release_wheel(dest_dir: str, dist: str, version: str, base_url: Optional[st
     if not base_url:
         repo = repo or _repo_from_metadata()
         if not repo:
-            raise BundleError("unknown repository: pass repo='OWNER/NAME', base_url=... or wheel=PATH")
+            raise BundleError("unknown repository: name it (--repo OWNER/NAME), a mirror (--base-url) or a local wheel "
+                              "(--wheel PATH)")
         base_url = f"https://github.com/{repo}/releases/download/v{version}"
     name = f"{dist.replace('-', '_')}-{version}-py3-none-any.whl"
     with tempfile.TemporaryDirectory() as tmp:
@@ -306,14 +313,36 @@ def create_bundle(outdir: str, *, python: Optional[str] = None, target: Optional
     uv = uv or shutil.which("uv")
     # pip resolves for this Python and machine only; uv for any (and when this environment has no pip)
     native = python == here_python and target == current_target_or_none() and _has_pip()
-    if os.path.isdir(outdir) and os.listdir(outdir) and not force:
-        raise BundleError(f"{outdir} is not empty: choose a new folder (or force=True to add to it)")
+    if os.path.exists(outdir) and not os.path.isdir(outdir):
+        raise BundleError(f"{outdir} is a file: choose a new folder")
+    existed, ours = os.path.isdir(outdir), not (os.path.isdir(outdir) and os.listdir(outdir))
+    if not ours and not force:
+        raise BundleError(f"{outdir} is not empty: choose a new folder, or write into it with --force (force=True)")
+    if not ours and os.path.isfile(os.path.join(outdir, "bundle.json")):
+        _remove_wheels_of_bundle(outdir)
     wheels_dir = os.path.join(outdir, "wheels")
     os.makedirs(wheels_dir, exist_ok=True)
     dist = "axyvora-runtime" if runtime else "axyvora-ml"
-    with tempfile.TemporaryDirectory() as stage:
-        return _create_bundle(outdir, wheels_dir, stage, dist, python, target, native, small, sorted(set(extras)),
-                              jupyter, wheel, version, repo, base_url, uv)
+    try:
+        with tempfile.TemporaryDirectory() as stage:
+            return _create_bundle(outdir, wheels_dir, stage, dist, python, target, native, small, sorted(set(extras)),
+                                  jupyter, wheel, version, repo, base_url, uv)
+    except BaseException:  # Ctrl-C too: half a bundle would only be in the way of the next try
+        if ours:
+            shutil.rmtree(outdir, ignore_errors=True)
+            if existed:
+                os.makedirs(outdir, exist_ok=True)
+        raise
+
+
+def _remove_wheels_of_bundle(path: str) -> None:
+    """Remove the wheels an earlier bundle in ``path`` listed, so a new one there does not pin both versions."""
+    sums = os.path.join(path, "SHA256SUMS")
+    for rel in read_sha256sums(sums) if os.path.isfile(sums) else ():
+        folder, _, name = rel.partition("/")
+        wheel = os.path.join(path, "wheels", name)
+        if folder == "wheels" and name == os.path.basename(name) and name.endswith(".whl") and os.path.isfile(wheel):
+            os.remove(wheel)
 
 
 def _create_bundle(outdir, wheels_dir, stage, dist, python, target, native, small, extras, jupyter, wheel,
@@ -369,6 +398,12 @@ def _create_bundle(outdir, wheels_dir, stage, dist, python, target, native, smal
             by_name.setdefault((name, ver), []).append(sha256_file(os.path.join(wheels_dir, f)))
     for (name, ver), digests in sorted(by_name.items()):
         lock_lines.append(f"{name}=={ver} " + " ".join(f"--hash=sha256:{d}" for d in digests))
+    versions: dict = {}
+    for name, ver in by_name:
+        versions.setdefault(name, []).append(ver)
+    twice = [f"{name} ({', '.join(sorted(v))})" for name, v in sorted(versions.items()) if len(v) > 1]
+    if twice:  # pip would refuse the lock file on the machine that installs it
+        raise BundleError(f"{wheels_dir} holds two versions of {'; '.join(twice)}: use a new folder")
     with open(os.path.join(outdir, "requirements.lock"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lock_lines) + "\n")
 
@@ -526,6 +561,8 @@ def sbom(bundle: Optional[str] = None) -> dict:
     metas = []
     if bundle:
         wheels_dir = os.path.join(bundle, "wheels")
+        if not os.path.isdir(wheels_dir):
+            raise BundleError(f"{bundle} is not a bundle: it has no wheels folder")
         for w in sorted(os.listdir(wheels_dir)):
             if w.endswith(".whl"):
                 full = os.path.join(wheels_dir, w)

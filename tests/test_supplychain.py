@@ -228,6 +228,53 @@ def test_create_bundle_checks_its_arguments(tmp_path):
         supplychain.create_bundle(str(tmp_path / "b"), wheel=wheel)
 
 
+def test_create_bundle_can_be_repeated_after_a_failure_and_over_an_older_bundle(tmp_path, monkeypatch, capsys):
+    wheel = _fake_wheel(str(tmp_path), "axyvora-runtime", "9.9.9", requires=["numpy>=1.23"])
+    numpy = ["1.0.0"]
+
+    def download(args, what, uv=None):
+        dest = args[args.index("--dest") + 1]
+        _fake_wheel(dest, "pip", "25.0")
+        _fake_wheel(dest, "numpy", numpy[0])
+        if numpy[0] == "broken":
+            raise supplychain.BundleError(f"{what} failed: no network")
+
+    monkeypatch.setattr(supplychain, "_pip_download", download)
+    monkeypatch.setattr(supplychain, "_has_pip", lambda: True)
+    monkeypatch.setattr(supplychain, "current_target_or_none", lambda: "linux-x86_64")
+    out = str(tmp_path / "my bundle")
+    create = ["bundle", "create", out, "--runtime", "--wheel", wheel, "--platform", "linux-x86_64"]
+    numpy[0] = "broken"
+    assert cli.main(create) == 2 and not os.path.exists(out)  # nothing in the way of the next try
+    numpy[0] = "1.0.0"
+    assert cli.main(create) == 0 and supplychain.verify_bundle(out) == []
+    assert f"--offline '{out}'" in capsys.readouterr().out  # can be pasted, spaces and all
+    numpy[0] = "2.0.0"
+    assert cli.main(create) == 2 and "--force" in capsys.readouterr().err
+    assert cli.main([*create, "--force"]) == 0 and supplychain.verify_bundle(out) == []
+    lock = open(os.path.join(out, "requirements.lock")).read()
+    assert "numpy==2.0.0" in lock and "numpy==1.0.0" not in lock  # pip refuses a lock file with both
+    _fake_wheel(os.path.join(out, "wheels"), "numpy", "1.5.0")
+    with pytest.raises(supplychain.BundleError, match=r"two versions of numpy \(1.5.0, 2.0.0\)"):
+        supplychain.create_bundle(out, runtime=True, wheel=wheel, target="linux-x86_64", force=True)
+
+
+def test_bundle_and_sbom_errors_say_what_to_do(tmp_path, capsys):
+    assert cli.main(["sbom", "--bundle", str(tmp_path)]) == 2 and "not a bundle" in capsys.readouterr().err
+    assert cli.main(["bundle", "create", str(tmp_path / "b"), "--runtime", "--base-url", str(tmp_path)]) == 2
+    assert "SHA256SUMS: --base-url must name the folder" in capsys.readouterr().err
+    assert not (tmp_path / "b").exists()
+    (tmp_path / "file").write_text("")
+    assert cli.main(["bundle", "create", str(tmp_path / "file"), "--runtime"]) == 2
+    assert "is a file" in capsys.readouterr().err
+    # an escaped file:// URL names the same folder
+    (tmp_path / "my mirror").mkdir()
+    wheel = _fake_wheel(str(tmp_path / "my mirror"), "axyvora-runtime", "9.9.9")
+    supplychain.write_sha256sums(str(tmp_path / "my mirror"), [os.path.basename(wheel)])
+    got = supplychain._release_wheel(str(tmp_path), "axyvora-runtime", "9.9.9", (tmp_path / "my mirror").as_uri(), None)
+    assert supplychain.sha256_file(got) == supplychain.sha256_file(wheel)
+
+
 # --------------------------------------------------------------------------- #
 # end to end: the real installer and a real bundle (slow: pip downloads NumPy)
 # --------------------------------------------------------------------------- #
@@ -260,7 +307,7 @@ def test_install_sh_installs_a_verified_wheel_and_refuses_a_tampered_one(release
     assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
     assert f"verified {os.path.basename(wheel)}" in run.stdout and f"Installed Axyvora ML {ax.__version__} runtime" \
         in run.stdout
-    out = subprocess.run([_venv_python(str(tmp_path / "v")), "-c", "import axyvora as ax; print(ax.FLAVOR)"],
+    out = subprocess.run([_venv_python(str(tmp_path / "v")), "-I", "-c", "import axyvora as ax; print(ax.FLAVOR)"],
                          capture_output=True, text=True)
     assert out.stdout.strip() == "runtime"
 
@@ -272,7 +319,7 @@ def test_install_sh_installs_a_verified_wheel_and_refuses_a_tampered_one(release
                           "--python", sys.executable], capture_output=True, text=True, timeout=900)
     assert run.returncode == 1 and "does not match SHA256SUMS" in run.stderr
     assert not os.path.exists(os.path.join(str(tmp_path / "w"), "lib")) or subprocess.run(
-        [_venv_python(str(tmp_path / "w")), "-c", "import axyvora"], capture_output=True).returncode != 0
+        [_venv_python(str(tmp_path / "w")), "-I", "-c", "import axyvora"], capture_output=True).returncode != 0
 
 
 @pytest.mark.slow
@@ -292,6 +339,6 @@ def test_offline_bundle_round_trip_without_network(release, tmp_path):
                          capture_output=True, text=True, timeout=900, env=env)
     assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
     assert "files checked" in run.stdout
-    out = subprocess.run([_venv_python(str(tmp_path / "v")), "-c", "import axyvora as ax; print(ax.FLAVOR)"],
+    out = subprocess.run([_venv_python(str(tmp_path / "v")), "-I", "-c", "import axyvora as ax; print(ax.FLAVOR)"],
                          capture_output=True, text=True)
     assert out.stdout.strip() == "runtime"
