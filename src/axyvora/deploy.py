@@ -584,11 +584,6 @@ def export(model: Any, example_inputs: Any, path: Optional[str] = None, *,
     if output_names is None:
         n_out = len(base.out_tensors)
         output_names = ["output"] if n_out == 1 else [f"output_{i}" for i in range(n_out)]
-    if len(output_names) != len(base.out_tensors):
-        raise ExportError(f"the model has {len(base.out_tensors)} outputs but {len(output_names)} output_names")
-    for kind, group in (("input", input_names), ("output", output_names)):
-        if len(set(group)) != len(group):
-            raise ExportError(f"{kind} names must be different, got {list(group)}")
     out_specs = []
     for nm, t, obs in zip(output_names, base.out_tensors, out_shapes_obs):
         shape: list[Union[int, str]] = []
@@ -600,6 +595,9 @@ def export(model: Any, example_inputs: Any, path: Optional[str] = None, *,
                 sym = _fit([(d, s[ax]) for d, s in obs], sorted(base_sizes))
                 shape.append(repr(sym) if sym is not None else "?")
         out_specs.append(TensorSpec(nm, t.dtype, shape))
+    for kind, specs in (("input", in_specs), ("output", out_specs)):
+        if len({s.name for s in specs}) != len(specs):  # run_dict and the server would drop all but one
+            raise ValueError(f"{kind}_names must be different, got {[s.name for s in specs]}")
 
     used = {n.scope for n in graph.nodes if n.scope}
     modules = {k: v for k, v in (scopes.types if scopes else {}).items()

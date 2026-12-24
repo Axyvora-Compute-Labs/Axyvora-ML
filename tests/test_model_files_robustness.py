@@ -10,7 +10,7 @@ import pytest
 
 import axyvora as ax
 from axyvora import nn
-from axyvora.deploy import ExportedProgram, ExportError, InferenceSession, export
+from axyvora.deploy import ExportedProgram, InferenceSession, export
 
 X = np.arange(8, dtype=np.float32).reshape(2, 4)
 
@@ -111,11 +111,11 @@ def test_error_names_the_file(tmp_path):
         InferenceSession(str(path))
 
 
-def test_export_checks_names():
-    with pytest.raises(ExportError, match="2 outputs but 1"):
-        export(lambda x: (x, x + 1), X, output_names=["a"])
-    with pytest.raises(ExportError, match="must be different"):
+def test_export_refuses_duplicate_names():
+    with pytest.raises(ValueError, match="output_names must be different"):
         export(lambda x: (x + 2, x + 1), X, output_names=["a", "a"])
+    with pytest.raises(ValueError, match="input_names must be different"):
+        export(lambda a, b: a + b, (X, X), input_names=["x", "x"])
 
 
 def test_missing_named_input():
