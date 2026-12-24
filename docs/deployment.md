@@ -305,9 +305,11 @@ Request bodies (JSON):
 ```
 
 Responses: `{"outputs": {"probs": [...]}, "model": "digits", "model_version": "2", "latency_ms": 0.42}` (or
-`{"predictions": [...]}` for `instances`). Errors use proper status codes — 400 invalid input, 404 unknown
-model, 413 body too large, 500 internal — with `{"error": {"code", "message", "request_id"}}`; internal
-details are logged server-side, never returned. Every response carries an `X-Request-ID` header (echoed if
+`{"predictions": [...]}` for `instances`). NaN and infinities, which JSON cannot express, are `null`. Errors
+use proper status codes — 400 invalid input (also a token id outside the vocabulary), 404 unknown model or
+version, 408 body not received in time, 413 body too large, 500 internal, 503 overloaded, 504 no answer in
+time — with `{"error": {"code", "message", "request_id"}}`; internal details are logged server-side, never
+returned. Every response carries an `X-Request-ID` header (echoed if
 the client sent one).
 
 ### Dynamic micro-batching
@@ -315,7 +317,28 @@ the client sent one).
 Concurrent requests with compatible shapes are merged into one batch (up to `--max-batch-size` rows, waiting
 at most `--batch-timeout-ms`), executed once, and split back per request. This raises throughput under load
 at the cost of at most the timeout in added latency. Models exported without a dynamic batch dimension are
-executed request by request.
+executed request by request. So are models whose rows influence each other (in-batch similarities, statistics
+over the batch, recurrent or Transformer layers with the sequence first): when it loads a model, the server
+runs it on a few small random inputs and merges requests only if no row's result changed with the other rows.
+The log says when a model with a dynamic batch is not batched. If a merged batch fails, its requests run again
+one by one, so that one bad request does not fail the others.
+
+A Python callable served as a model must return one row per input row for its requests to be merged; if it
+returns anything else, batching is switched off for it.
+
+### Limits
+
+A client that is too fast, too slow or too large is refused instead of taking the server down:
+
+| Limit | Default | When it is reached |
+|---|---|---|
+| `--max-queue` (`max_queue`) | 1024 requests waiting per model version | 503 with `Retry-After` |
+| `--max-connections` (`max_connections`) | 2048, or what the file descriptor limit allows | idle connections are closed first, then clients that are slow to send; 503 if every connection is being answered |
+| `--max-body-mb` (`max_body_bytes`) | 16 MB per request | 413 |
+| all request bodies in memory | 256 MB, or four times the limit above | 503 |
+| time to send a request | 30 s for the headers; 30 s plus 1 s per 10 kB for the body | the connection is closed; 408 |
+| time to answer | 300 s | 504 |
+| `drain_timeout_s` (Python) | 25 s after `SIGTERM` or `SIGINT` | requests still running are dropped; a second signal stops at once |
 
 ### Python client
 
@@ -470,6 +493,9 @@ export AXYVORA_API_KEYS=key-for-apps-1,key-for-apps-2       # role: predict
 export AXYVORA_ADMIN_KEYS=key-for-operators                  # roles: predict + admin
 axyvora serve --repository models/ --host 0.0.0.0
 ```
+
+`--api-keys-file` and `--admin-keys-file` read keys from files, one per line; a key file without any key is an
+error, not a server without authentication.
 
 Clients send `Authorization: Bearer <key>` or `X-API-Key: <key>` (gRPC: the same as metadata). Probes and
 `/metrics` stay public by default (`public_paths`). Keys are compared in constant time, only their SHA-256
