@@ -140,7 +140,9 @@ class SummaryWriter:
                      "step": int(step or 0), "summary": {"value": [value]}})
 
     def add_scalar(self, tag: str, value: Any, step: Optional[int] = None, wall_time: Optional[float] = None) -> None:
-        self._value({"tag": tag, "simple_value": float(value)}, step, wall_time)
+        with np.errstate(over="ignore"):  # the format stores float32, where a larger value is infinite
+            value = float(np.float32(float(value)))
+        self._value({"tag": tag, "simple_value": value}, step, wall_time)
 
     def add_scalars(self, values: dict, step: Optional[int] = None, prefix: str = "") -> None:
         for k, v in values.items():

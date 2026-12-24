@@ -121,8 +121,9 @@ Python writes `NaN` to `metrics.jsonl`, and the server sends it as a string, bec
 it as JSON.
 
 **Security.** The server only opens run directories found under `--root`, and it binds to
-`127.0.0.1` by default. It has no authentication: bind to another address only on a trusted
-network.
+`127.0.0.1` by default. There it answers requests for `localhost` or an IP address only, so another web page
+in your browser cannot read the runs under a name of its own (DNS rebinding). It has no authentication: bind
+to another address only on a trusted network.
 
 ## TensorBoard
 
@@ -181,7 +182,9 @@ server = ModelServer({"clf": "model.axm"}, monitors={"clf": monitor})
 
 Numerical features use the two-sample Kolmogorov–Smirnov test and the population stability index (quantile
 bins); categorical features use a chi-square test, PSI and the Jensen–Shannon distance. A feature drifts when
-its p-value is below `p_threshold` (Bonferroni-corrected) or its PSI exceeds `psi_threshold` (0.2). The
+its p-value is below `p_threshold` (Bonferroni-corrected), or when its PSI exceeds `psi_threshold` (0.2) and
+a chi-square test of the same bins agrees: the PSI of a small sample is high without any drift. Missing
+values (NaN, None) count as a bin of their own, so a feature that goes missing in live data is reported. The
 statistics are implemented without SciPy and tested against it (KS statistic exact; KS p-values use the
 asymptotic distribution with Stephens' correction — within 0.01 of SciPy's exact values for samples of a few
 hundred). Live monitoring summarises images and sequences by per-sample mean and standard deviation, and model
