@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import importlib.util
+import json
 import keyword
 import os
 import re
@@ -107,10 +108,15 @@ def _identifier(text: str, taken: set) -> str:
     return name
 
 
+def _name(dim: Any) -> str:
+    """A dimension's name as a double-quoted Python literal."""
+    return json.dumps(dim, ensure_ascii=False)
+
+
 def _sym_expr(sym: Any) -> str:
     parts = []
     for coef, names in sym.terms:
-        factors = [f'dims["{n}"]' for n in names]
+        factors = [f"dims[{_name(n)}]" for n in names]
         if coef != 1 or not factors:
             factors.insert(0, str(coef))
         parts.append(" * ".join(factors))
@@ -186,6 +192,12 @@ def _is_leaf(tree: Any) -> bool:
         return False
 
 
+def _text(value: Any) -> str:
+    """``value`` as part of a comment or docstring. Names in a model file are untrusted: a quote or a line
+    break in one would end the comment, and the rest of the name would run as code."""
+    return "".join(c if c.isprintable() else "?" for c in str(value)).replace("\\", "/").replace('"', "'")
+
+
 _HEADER = '''"""{title}
 
 Decompiled by Axyvora ML {version} from {source}{digest} on {date}.
@@ -252,13 +264,15 @@ def _render(prog: Any, title: str, source: str, digest: Optional[str], weights_f
     weights = prog.weights
     trainable = {n for n, a in weights.items() if a.dtype.kind == "f" and not re.fullmatch(r"const_\d+(_\d+)?", n)}
     created = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
-    example = ", ".join(f"{k}={v}" for k, v in sorted(dims.items())) or "fixed shapes"
+    title = _text(title)
+    digest = f" (sha256 {digest[:16]}...)" if digest else ""
+    producer = prog.metadata.get("producer", "axyvora-ml") if isinstance(prog.metadata, dict) else "axyvora-ml"
+    example = _text(", ".join(f"{k}={v}" for k, v in sorted(dims.items())) or "fixed shapes")
     head = _HEADER.format(
-        title=title, version=__version__, source=source, digest=f" (sha256 {digest[:16]}...)" if digest else "",
-        date=created, producer=prog.metadata.get("producer", "axyvora-ml") if isinstance(prog.metadata, dict)
-        else "axyvora-ml", nodes=len(prog.graph.nodes), params=int(sum(a.size for a in weights.values())),
-        weights=len(weights), inputs="; ".join(repr(s) for s in prog.inputs),
-        outputs="; ".join(repr(s) for s in prog.outputs), example=example, weights_file=weights_file,
+        title=title, version=__version__, source=_text(source), digest=digest, date=created, producer=_text(producer),
+        nodes=len(prog.graph.nodes), params=int(sum(a.size for a in weights.values())), weights=len(weights),
+        inputs=_text("; ".join(repr(s) for s in prog.inputs)),
+        outputs=_text("; ".join(repr(s) for s in prog.outputs)), example=example, weights_file=weights_file,
         export=repr(export_kwargs), out_tree=repr(encode_tree(prog.out_tree)))
 
     lines = ["", "", "class Model(ax.nn.Module):",
@@ -283,18 +297,19 @@ def _render(prog: Any, title: str, source: str, digest: Optional[str], weights_f
                 if isinstance(s, str) and s not in found:
                     found[s] = f"{arg}.shape[{axis}]"
         if found:
-            lines.append("        dims = {" + ", ".join(f'"{k}": {v}' for k, v in found.items()) + "}")
+            lines.append("        dims = {" + ", ".join(f"{_name(k)}: {v}" for k, v in found.items()) + "}")
     scope = None
     for n in prog.graph.nodes:
         if n.scope != scope:
             scope = n.scope
             if scope:
                 cls = prog.modules.get(scope, "")
-                lines.append(f"        # {scope}" + (f" ({cls})" if cls else ""))
+                lines.append(f"        # {_text(scope)}" + (f" ({_text(cls)})" if cls else ""))
         out = _identifier(f"{n.op}_{n.output}", taken)
         names[n.output] = out
         call = ", ".join([repr(n.op)] + [names[i] for i in n.inputs] +
-                         [f"{k}={_literal(v)}" for k, v in n.attrs.items()])
+                         [f"{k}={_literal(v)}" if k.isidentifier() and not keyword.iskeyword(k)
+                          else f"**{{{k!r}: {_literal(v)}}}" for k, v in n.attrs.items()])
         lines.append(f"        {out} = op({call})  # {_shape_note(meta[n.output])}")
     results = [names[v] for v in prog.graph.outputs]
     if _is_leaf(prog.out_tree):

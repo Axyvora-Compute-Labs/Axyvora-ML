@@ -370,12 +370,17 @@ def _compare(a: np.ndarray, b: np.ndarray, atol: float, rtol: float) -> tuple:
     changed = 0
     for s in range(0, fa.size, CHUNK):
         x, y = fa[s:s + CHUNK].astype(np.float64), fb[s:s + CHUNK].astype(np.float64)
-        d = y - x
-        ad = np.abs(d)
-        if ad.size:
-            max_abs = max(max_abs, float(np.nanmax(ad)) if np.isfinite(ad).any() else math.inf)
-        changed += int(np.count_nonzero(ad > atol + rtol * np.abs(x)))
-        na, nb, dot, dd = na + float(x @ x), nb + float(y @ y), dot + float(x @ y), dd + float(d @ d)
+        same = (x == y) | (np.isnan(x) & np.isnan(y))
+        with np.errstate(invalid="ignore", over="ignore"):
+            ad = np.where(same, 0.0, np.abs(y - x))
+            ad[np.isnan(ad)] = math.inf  # a number became NaN, or the other way round
+            changed += int(np.count_nonzero(~same & (np.isinf(ad) | (ad > atol + rtol * np.abs(x)))))
+            na, nb, dot, dd = na + float(x @ x), nb + float(y @ y), dot + float(x @ y), dd + float(ad @ ad)
+        max_abs = max(max_abs, float(ad.max(initial=0.0)))
+    if math.isinf(dd):
+        return max_abs, math.inf, 0.0, changed / max(fa.size, 1)
+    if not math.isfinite(na + nb + dot):  # unchanged NaN or infinite values: a norm says nothing
+        return max_abs, 0.0 if dd == 0 else math.inf, 1.0 if dd == 0 else 0.0, changed / max(fa.size, 1)
     rel = math.sqrt(dd) / math.sqrt(na) if na > 0 else (0.0 if dd == 0 else math.inf)
     cos = dot / math.sqrt(na * nb) if na > 0 and nb > 0 else (1.0 if na == nb else 0.0)
     return max_abs, rel, cos, changed / max(fa.size, 1)
