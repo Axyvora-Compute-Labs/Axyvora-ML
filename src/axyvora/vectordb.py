@@ -80,10 +80,11 @@ def _scores(q: np.ndarray, x: np.ndarray, metric: str) -> np.ndarray:
 
 
 def _row_scores(q: np.ndarray, x: np.ndarray, metric: str) -> np.ndarray:
-    """Scores of one query against the rows of ``x``; ``l2`` from the differences, so without cancellation."""
+    """Scores of one query against the rows of ``x``, a copy that may be overwritten; ``l2`` from the differences,
+    so without cancellation."""
     if metric == "l2":
-        d = x - q
-        return -np.einsum("ij,ij->i", d, d)
+        x -= q
+        return -np.einsum("ij,ij->i", x, x)
     return x @ q
 
 
@@ -107,6 +108,37 @@ def _topk(scores: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
                 part[r] = neg[r, idx[r]]
     order = np.lexsort((idx, part), axis=1)
     return idx[rows, order], -part[rows, order]
+
+
+def _search_rows(q: np.ndarray, x: np.ndarray, x_sq: np.ndarray, metric: str, k: int,
+                 mask: Optional[np.ndarray] = None) -> tuple[np.ndarray, np.ndarray]:
+    """The ``k`` best rows of ``x`` for every query, and their scores. ``x_sq``: the squared norms of the rows."""
+    sc = q @ x.T
+    if metric == "l2":
+        q_sq = np.einsum("ij,ij->i", q, q)
+        sc *= 2
+        sc -= x_sq
+        sc -= q_sq[:, None]
+    if mask is not None:
+        sc = np.where(mask[None], sc, -np.inf)
+    if metric != "l2":
+        return _topk(sc, k)
+    # Far from the origin these squares cancel. So the best rows are scored again from their differences.
+    idx, val = _topk(sc, k + 1)
+    out_i, diff = idx[:, :k], x[idx[:, :k]] - q[:, None]
+    exact = np.where(val[:, :k] > -np.inf, np.einsum("ijk,ijk->ij", diff, diff), np.inf)
+    order = np.lexsort((out_i, exact), axis=1)
+    row = np.arange(len(q))[:, None]
+    out_i, out_s = out_i[row, order], -exact[row, order]
+    if 0 < k < idx.shape[1]:
+        # `sc` is off by up to half of `err`. Where that may have decided which rows are the k best, all rows in
+        # question are scored again.
+        err = 2 * (x.shape[1] + 4) * np.finfo(np.float32).eps * (x_sq.max() + q_sq)
+        for r in np.flatnonzero((val[:, k] >= val[:, k - 1] - err) & (val[:, k] > -np.inf)):
+            cand = np.flatnonzero(sc[r] >= val[r, k - 1] - err[r])
+            i, v = _topk(_row_scores(q[r], x[cand], "l2")[None], k)
+            out_i[r], out_s[r] = cand[i[0]], v[0]
+    return out_i, out_s
 
 
 def _nearest(x: np.ndarray, centroids: np.ndarray) -> np.ndarray:
@@ -191,37 +223,14 @@ class FlatIndex:
         best_i = np.zeros((len(q), 0), np.int64)
         best_s = np.zeros((len(q), 0), np.float32)
         for s in range(0, len(self.vectors), block):
-            i, v = self._search_block(q, k, slice(s, s + block), mask)
+            i, v = _search_rows(q, self.vectors[s:s + block], self._sq[s:s + block], self.metric, k,
+                                None if mask is None else mask[s:s + block])
+            if len(self.vectors) <= block:
+                return i, v
             best_i, best_s = np.concatenate([best_i, i + s], 1), np.concatenate([best_s, v], 1)
             j, best_s = _topk(best_s, k)
             best_i = np.take_along_axis(best_i, j, 1)
         return best_i, best_s
-
-    def _search_block(self, q: np.ndarray, k: int, rows: slice, mask: Optional[np.ndarray]) -> tuple:
-        x, sq = self.vectors[rows], self._sq[rows]
-        sc = q @ x.T
-        if self.metric == "l2":
-            q_sq = np.einsum("ij,ij->i", q, q)
-            sc = 2 * sc - sq[None, :] - q_sq[:, None]
-        if mask is not None:
-            sc = np.where(mask[rows][None], sc, -np.inf)
-        if self.metric != "l2":
-            return _topk(sc, k)
-        idx, val = _topk(sc, k + 1)
-        out_i, diff = idx[:, :k], x[idx[:, :k]] - q[:, None]
-        exact = np.where(val[:, :k] > -np.inf, np.einsum("ijk,ijk->ij", diff, diff), np.inf)
-        order = np.lexsort((out_i, exact), axis=1)
-        row = np.arange(len(q))[:, None]
-        out_i, out_s = out_i[row, order], -exact[row, order]
-        if 0 < k < idx.shape[1]:
-            # The expanded square is off by up to half of `err`. Where that may have decided which rows are the
-            # k nearest, all rows in question are scored from their differences.
-            err = 2 * (self.dim + 4) * np.finfo(np.float32).eps * (sq.max() + q_sq)
-            for r in np.flatnonzero((val[:, k] >= val[:, k - 1] - err) & (val[:, k] > -np.inf)):
-                cand = np.flatnonzero(sc[r] >= val[r, k - 1] - err[r])
-                i, v = _topk(_row_scores(q[r], x[cand], "l2")[None], k)
-                out_i[r], out_s[r] = cand[i[0]], v[0]
-        return out_i, out_s
 
     def _keep(self, rows: np.ndarray) -> None:
         """Drop every vector that is not in ``rows``."""
@@ -301,7 +310,7 @@ class IVFIndex(FlatIndex):
             while len(rows) < k and n < len(self.centroids):  # small partitions or a selective filter
                 n *= 2
                 rows = candidates(_topk(near[r:r + 1], n)[0][0])
-            i, s = _topk(_row_scores(q[r], self.vectors[rows], self.metric)[None], k)
+            i, s = _search_rows(q[r:r + 1], self.vectors.take(rows, 0), self._sq[rows], self.metric, k)
             out_i[r, :i.shape[1]], out_s[r, :i.shape[1]] = rows[i[0]], s[0]
         return out_i, out_s
 
@@ -340,7 +349,7 @@ class HNSWIndex(FlatIndex):
 
     def _dist(self, q: np.ndarray, ids: Sequence[int]) -> np.ndarray:
         """Distance = negative score (smaller is closer)."""
-        return -_row_scores(q, self.vectors[np.asarray(ids)], self.metric)
+        return -_row_scores(q, self.vectors.take(ids, 0), self.metric)
 
     def _search_layer(self, q: np.ndarray, entries: list[int], ef: int, level: int) -> list[tuple[float, int]]:
         g = self.graph[level]
