@@ -1,7 +1,10 @@
 """JIT tracing, graph export, inference runtime and quantization."""
 
+import json
+import os
 import subprocess
 import sys
+import zipfile
 
 import numpy as np
 import pytest
@@ -414,3 +417,46 @@ def test_every_op_of_a_lazy_facet_can_be_found_by_name():
     assert not missing, f"add them to FACET_OPS in src/axyvora/jit/graph.py: {missing}"
     for op, module in FACET_OPS.items():
         assert OP_REGISTRY[op].__module__ == f"axyvora.{module}", op
+
+
+def _rename_op(source, dest, op):
+    """A copy of the ``.axm`` file ``source`` whose first node is called ``op``."""
+    with zipfile.ZipFile(source) as z:
+        parts = {n: z.read(n) for n in z.namelist()}
+    graph = json.loads(parts["graph.json"])
+    graph["graph"]["nodes"][0]["op"] = op
+    parts["graph.json"] = json.dumps(graph).encode()
+    with zipfile.ZipFile(dest, "w") as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+
+
+def test_a_model_file_cannot_import_modules(tmp_path):
+    """An op name such as ``planted.X`` imported ``planted``, so opening a file could run any module's code."""
+    (tmp_path / "planted.py").write_text("import sys\nprint('PLANTED CODE RAN')\nsys.exit(3)\n")
+    (tmp_path / "my_ops.py").write_text(
+        "import axyvora as ax\n\n\nclass Double(ax.autograd.Function):\n    @staticmethod\n"
+        "    def forward(ctx, x):\n        return 2 * x\n")
+    good = str(tmp_path / "good.axm")
+    ax.export(lambda x: x.exp(), np.ones(2, np.float32), path=good)
+    for name, op in (("planted", "planted.X"), ("main", "axyvora.__main__.X"), ("mine", "my_ops.Double")):
+        _rename_op(good, str(tmp_path / f"{name}.axm"), op)
+    code = ("import sys, axyvora as ax\n"
+            "if len(sys.argv) > 2: __import__(sys.argv[2])\n"
+            "try: print(ax.load_model(sys.argv[1] + '.axm').run([1.0, 2.0]).tolist())\n"
+            "except KeyError as e: print('refused', e, 'axyvora.__main__' in sys.modules)\n")
+
+    def load(name, *args, **env):
+        path = os.pathsep.join(filter(None, [str(tmp_path), os.environ.get("PYTHONPATH")]))
+        run = subprocess.run([sys.executable, "-c", code, name, *args], cwd=tmp_path, capture_output=True, text=True,
+                             env={**os.environ, "PYTHONPATH": path, **env}, timeout=120)
+        assert run.returncode == 0, run.stderr
+        return run.stdout
+
+    for name in ("planted", "main"):
+        out = load(name)
+        assert out.startswith("refused") and "PLANTED" not in out and "False" in out
+    assert "import my_ops before loading the model" in load("mine")
+    # what the user asks for still works: importing the module, or allowing it for command-line tools
+    assert load("mine", "my_ops") == load("mine", AXYVORA_OP_MODULES="other, my_ops") == "[2.0, 4.0]\n"
+    assert load("planted", AXYVORA_OP_MODULES="plant, my_ops").startswith("refused")

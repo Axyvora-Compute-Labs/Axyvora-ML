@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
 import math
+import os
 from typing import Any, Callable, Iterable, Optional, Sequence
 
 import numpy as np
@@ -166,24 +168,38 @@ FACET_OPS = {
 }
 
 
+def _may_import(module: str) -> bool:
+    """Whether an op name in a model file may import ``module``: Axyvora's facets, and what the user allows."""
+    parts = module.split(".")
+    if parts[0] == "axyvora":
+        from .._facets import FACETS
+
+        return len(parts) > 1 and "__main__" not in parts and parts[1] in {f.name for f in FACETS}
+    allowed = [m.strip() for m in os.environ.get("AXYVORA_OP_MODULES", "").split(",")]
+    return any(m and (module == m or module.startswith(m + ".")) for m in allowed)
+
+
 def resolve_function(op: str) -> type[Function]:
+    """The primitive registered as ``op``.
+
+    Names come from model files, and importing a module runs its code. So a name never imports anything but
+    Axyvora's own facets and installed ``axyvora.ops`` plugins, unless the user listed its module in the
+    ``AXYVORA_OP_MODULES`` environment variable (comma separated; a package covers its submodules).
+    """
     fn = OP_REGISTRY.get(op)
     if fn is None and op in FACET_OPS:
-        import importlib
-
         importlib.import_module("axyvora." + FACET_OPS[op])
         fn = OP_REGISTRY.get(op)
-    if fn is None and "." in op:  # user-defined op: import its module
-        import importlib
-
-        module = op.rsplit(".", 1)[0]
-        while module and fn is None:
+    cause: Optional[ImportError] = None
+    home = module = op.rpartition(".")[0]  # an op written as a class is named after its module and class
+    while module and fn is None:
+        if _may_import(module):
             try:
                 importlib.import_module(module)
-            except ImportError:
-                pass
+            except ImportError as e:
+                cause = cause or e
             fn = OP_REGISTRY.get(op)
-            module = module.rsplit(".", 1)[0] if "." in module else ""
+        module = module.rpartition(".")[0]
     if fn is None:
         from .. import library
 
@@ -191,8 +207,10 @@ def resolve_function(op: str) -> type[Function]:
             library.load_plugins()
             fn = OP_REGISTRY.get(op)
     if fn is None:
-        raise KeyError(f"unknown operator {op!r}; import the module that defines it (e.g. the module that "
-                       "calls ax.library.custom_op) before loading, or install its `axyvora.ops` plugin")
+        where = home if home and "::" not in op else "the module that defines it"
+        raise KeyError(f"unknown operator {op!r}. A model file cannot import code by itself: import {where} before "
+                       "loading the model, install its `axyvora.ops` plugin, or name the module in the "
+                       "AXYVORA_OP_MODULES environment variable") from cause
     return fn
 
 

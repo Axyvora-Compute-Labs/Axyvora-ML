@@ -161,6 +161,10 @@ Models stay portable: a model that uses `my_ops::bias_gelu` loads on any machine
 installed, because model loading imports the `axyvora.ops` entry points when it meets an op it does
 not know.
 
+A model file cannot make Axyvora import anything else, because importing a module runs its code. For operators
+that are not in a plugin, import their module before loading the model. Command-line tools (`axyvora serve`,
+`predict`, `view`) take the module's name from an environment variable: `AXYVORA_OP_MODULES=my_ops`.
+
 ```mermaid
 sequenceDiagram
     participant U as user

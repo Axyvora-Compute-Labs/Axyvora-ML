@@ -537,8 +537,10 @@ accepting requests, finishes in-flight batches).
 
 ## Security notes
 
-* Model and checkpoint files never execute code when loaded (no pickle). ONNX files are parsed by Axyvora's own
-  protobuf decoder; external-data paths that point outside the model's directory are rejected. Still, only serve models you trust:
+* Model and checkpoint files never execute code when loaded: there is no pickle, and an operator name in a file
+  never imports a module. If your model uses your own operators, ship them as an `axyvora.ops`
+  [plugin](extending.md), import their module before loading, or allow it by name for the command-line tools:
+  `AXYVORA_OP_MODULES=my_ops axyvora serve model.axm`. ONNX files are parsed by Axyvora's own protobuf decoder; external-data paths that point outside the model's directory are rejected. Still, only serve models you trust:
   a malicious graph can request large allocations.
 * The server does not terminate TLS and has no rate limiting: run behind a reverse proxy / API gateway for
   those. Enable `APIKeyAuth` (or your own authenticator) whenever the server is reachable beyond localhost;
