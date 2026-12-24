@@ -270,6 +270,18 @@ def test_head_probe_and_encoded_names():
         assert out["input"].tolist() == [[1.0]]
 
 
+def test_ipv6_address_and_escaped_metric_labels():
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        pytest.skip("no IPv6 on this machine")
+    with ModelServer({'a"b\\c': lambda f: f}, host="::1", port=0, access_log=False) as srv:
+        assert srv.url.startswith("http://[::1]:")
+        assert ModelClient(srv.url).health()
+        assert 'axyvora_model_versions_loaded{model="a\\"b\\\\c"} 1' in ModelClient(srv.url).metrics()
+
+
 def test_metrics_do_not_grow_with_made_up_versions(server):
     before = len(_request(server, "GET", "/metrics")[1])
     for i in range(30):
