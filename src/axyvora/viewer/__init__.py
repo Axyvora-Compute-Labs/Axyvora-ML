@@ -25,10 +25,10 @@ import json
 import os
 import threading
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
+from .._localserver import LocalHandler, LocalServer
 from .graph import CATEGORIES, ModelGraph, load_graph, op_category
 from .render import build_view, payload, to_html
 
@@ -54,7 +54,9 @@ class ViewerServer:
 
     ``GET /`` serves the page, ``GET /api/model`` the current model as JSON and
     ``POST /api/open?name=<file name>`` (body: the file) parses another model.
-    Binds to ``127.0.0.1`` by default; the server only reads the files it is given.
+    Binds to ``127.0.0.1`` by default; the server only reads the files it is given. On that address it
+    refuses requests made for another host name, and it never opens a file for another web site, so a page
+    in the same browser can neither read the model nor replace it.
     """
 
     def __init__(self, graph: ModelGraph, host: str = "127.0.0.1", port: int = 8090) -> None:
@@ -62,45 +64,32 @@ class ViewerServer:
         self._lock = threading.Lock()
         viewer = self
 
-        class Handler(BaseHTTPRequestHandler):
+        class Handler(LocalHandler):
             server_version = "AxyvoraViewer"
-
-            def log_message(self, fmt: str, *args: Any) -> None:  # quiet
-                return None
-
-            def _send(self, code: int, body: bytes, ctype: str) -> None:
-                self.send_response(code)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                self.wfile.write(body)
 
             def do_GET(self) -> None:  # noqa: N802
                 url = urlparse(self.path)
                 with viewer._lock:
                     g = viewer.graph
                 if url.path in ("/", "/index.html"):
-                    self._send(200, to_html(g, server=True).encode("utf-8"), "text/html; charset=utf-8")
+                    self.send(to_html(g, server=True).encode("utf-8"), "text/html; charset=utf-8")
                 elif url.path == "/api/model":
-                    self._send(200, json.dumps(payload(g), allow_nan=False).encode("utf-8"), "application/json")
+                    self.send(json.dumps(payload(g), allow_nan=False).encode("utf-8"), "application/json")
                 else:
-                    self._send(404, b'{"error":"not found"}', "application/json")
+                    self.send(b'{"error":"not found"}', "application/json", 404)
 
             def do_POST(self) -> None:  # noqa: N802
                 url = urlparse(self.path)
                 if url.path != "/api/open":
-                    self._send(404, b'{"error":"not found"}', "application/json")
+                    self.send(b'{"error":"not found"}', "application/json", 404)
                     return
                 try:
                     n = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
                     n = -1
                 if n <= 0 or n > MAX_UPLOAD:
-                    self._send(413 if n > MAX_UPLOAD else 400,
-                               json.dumps({"error": "send the model file as the request body (at most 2 GiB)"})
-                               .encode("utf-8"), "application/json")
+                    self.send(json.dumps({"error": "send the model file as the request body (at most 2 GiB)"})
+                              .encode("utf-8"), "application/json", 413 if n > MAX_UPLOAD else 400)
                     return
                 data = self.rfile.read(n)
                 name = os.path.basename(parse_qs(url.query).get("name", ["model"])[0]) or "model"
@@ -108,32 +97,34 @@ class ViewerServer:
                     g = load_graph(data, name=name)
                     body = json.dumps(payload(g), allow_nan=False).encode("utf-8")
                 except Exception as e:  # noqa: BLE001 - report parse errors to the page
-                    self._send(400, json.dumps({"error": str(e)}).encode("utf-8"), "application/json")
+                    self.send(json.dumps({"error": str(e)}).encode("utf-8"), "application/json", 400)
                     return
                 with viewer._lock:
                     viewer.graph = g
-                self._send(200, body, "application/json")
+                self.send(body, "application/json")
 
-        self.httpd = ThreadingHTTPServer((host, port), Handler)
-        self.httpd.daemon_threads = True
+        self.httpd = LocalServer((host, port), Handler)
         self._thread: Optional[threading.Thread] = None
+        self._serving = threading.Event()
 
     @property
     def url(self) -> str:
-        host, port = self.httpd.server_address[:2]
-        return f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}/"
+        return self.httpd.url
 
     def serve_forever(self) -> None:
+        self._serving.set()
         self.httpd.serve_forever()
 
     def start(self) -> "ViewerServer":
         """Serve in a background thread."""
-        self._thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self._serving.set()
+        self._thread = threading.Thread(target=self.serve_forever, daemon=True)
         self._thread.start()
         return self
 
     def shutdown(self) -> None:
-        self.httpd.shutdown()
+        if self._serving.is_set():  # httpd.shutdown() waits for serve_forever: it would never return without one
+            self.httpd.shutdown()
         self.httpd.server_close()
 
     def __enter__(self) -> "ViewerServer":

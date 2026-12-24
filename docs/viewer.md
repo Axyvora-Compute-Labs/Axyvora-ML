@@ -83,7 +83,8 @@ Functions traced without modules have no scopes.
   0.4 s, and a random 6,000-node graph lays out in 1.2 s. The page draws every box as SVG, so graphs with
   tens of thousands of nodes become slow to pan in the browser.
 * By default the server binds to `127.0.0.1`. It only parses the files you open, and the `.axm` and ONNX
-  readers never unpickle or execute code from a file.
+  readers never unpickle or execute code from a file. Other web pages in your browser cannot use it: on
+  `127.0.0.1` it answers requests for `localhost` or an IP address only, and it opens files for its own page only.
 
 ## Sample models
 
