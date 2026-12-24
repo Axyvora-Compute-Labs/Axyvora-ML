@@ -40,16 +40,16 @@ What the installer does, in order:
 2. Downloads the wheel and `SHA256SUMS`, and stops unless the wheel's SHA-256 is listed and matches.
    With `--verify-attestation` it also checks GitHub's build provenance attestation (needs `gh`).
 3. Creates the environment (`--venv` / `-Venv`; `--no-venv` installs into that Python itself), or uses
-   the one that is there. `install.ps1` does this before step 2.
+   the one that is there.
 4. Removes `axyvora-runtime` before installing `axyvora-ml`, and the other way round: both install
    the `axyvora` folder, so keeping both breaks either one when the other is removed.
 5. Installs with `--only-binary=:all:`: no dependency is compiled. Where one has no wheel, pip stops
    with an error instead of running a compiler (`--allow-build` allows it).
 6. Runs `pip check` and imports Axyvora; `--check` also runs the use cases (about 30 seconds).
 
-`install.sh` can be run again at any time: to upgrade, to switch between the full library and the
-runtime, or after it was interrupted. It repairs an Axyvora ML that lost files and an environment
-without pip, removes a half-made environment, and never deletes a folder that holds other files.
+Both installers can be run again at any time: to upgrade, to switch between the full library and the
+runtime, or after they were interrupted. They repair an Axyvora ML that lost files and an environment
+without pip, remove a half-made environment, and never delete a folder that holds other files.
 
 | Option (`install.sh` / `install.ps1`) | Effect |
 |---|---|

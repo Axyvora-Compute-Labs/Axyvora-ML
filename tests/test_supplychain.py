@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -276,8 +277,39 @@ def test_bundle_and_sbom_errors_say_what_to_do(tmp_path, capsys):
 
 
 # --------------------------------------------------------------------------- #
-# install.sh, with a small fake release: no network, about 2 s per environment
+# the installers, with a small fake release: no network, about 2 s per environment
 # --------------------------------------------------------------------------- #
+class Installer:
+    """``install.sh`` or ``install.ps1`` and the shell that runs it; options are written the way install.sh does."""
+
+    def __init__(self, name):
+        self.name = name
+        # on Windows its own PowerShell 5.1, the more particular one; elsewhere only PowerShell 7 exists
+        self.shell = BASH if name == "install.sh" else shutil.which("powershell") or shutil.which("pwsh")
+
+    def spelled(self, text):  # --base-url is -BaseUrl in PowerShell, in options and in messages
+        if self.name == "install.sh":
+            return text
+        text = text.replace("rm -rf ", "Remove-Item -Recurse -Force ")
+        return re.sub(r"--([a-z]+(?:-[a-z]+)*)", lambda m: "-" + "".join(w.title() for w in m[1].split("-")), text)
+
+    def run(self, script, *options, env=None, **kw):
+        start = [] if self.name == "install.sh" else ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
+        python = [] if "--python" in options else ["--python", sys.executable]
+        env = {**os.environ, "POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off", **(env or {})}
+        options = [self.spelled(o) if o.startswith("--") else o for o in [*options, *python]]
+        return subprocess.run([self.shell, *start, script, *options], capture_output=True, text=True, env=env,
+                              **{"timeout": 900, **kw})
+
+
+@pytest.fixture(scope="module", params=["install.sh", "install.ps1"])
+def installer(request):
+    found = Installer(request.param)
+    if found.shell is None:
+        pytest.skip(f"{found.name} needs " + ("bash" if found.name == "install.sh" else "PowerShell"))
+    return found
+
+
 def _installable_wheel(folder, name, version, files):
     """A wheel pip can install: ``files`` ({path: text}) plus its dist-info."""
     import base64
@@ -299,8 +331,8 @@ def _installable_wheel(folder, name, version, files):
 
 
 @pytest.fixture(scope="module")
-def fake_release(tmp_path_factory):
-    """``run(*options)`` runs install.sh of release 9.9.9 (tiny packages) with no package index."""
+def fake_release(installer, tmp_path_factory):
+    """``run(*options)`` runs the installer of release 9.9.9 (tiny packages) with no package index."""
     base = tmp_path_factory.mktemp("fake release")
     rel, index = base / "rel", base / "index"
     rel.mkdir()
@@ -311,20 +343,15 @@ def fake_release(tmp_path_factory):
                                                 "axyvora/_flavor.py": f"FLAVOR = '{flavor}'\n"})
     _installable_wheel(index, "numpy", "2.0.0", {"numpy/__init__.py": ""})
     supplychain.write_sha256sums(str(rel), os.listdir(rel))
-    sh = supplychain.installers(str(base), repo="owner/repo", version="9.9.9")[0]
+    supplychain.installers(str(base), repo="owner/repo", version="9.9.9")
 
-    def run(*options, cwd=None, env=None, shell=(BASH,), script=sh, **kw):
-        full_env = {**os.environ, "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": index.as_uri(), "HOME": str(base / "home"),
-                    "TMPDIR": str(base), **(env or {})}
-        python = [] if "--python" in options else ["--python", sys.executable]
-        return subprocess.run([*shell, script, *options, *python], cwd=cwd, env=full_env, capture_output=True,
-                              text=True, timeout=300, **kw)
+    def run(*options, env=None, script=None, **kw):
+        env = {"PIP_NO_INDEX": "1", "PIP_FIND_LINKS": index.as_uri(), "HOME": str(base / "home"), "TMPDIR": str(base),
+               **(env or {})}
+        return installer.run(script or run.script, *options, env=env, **{"timeout": 300, **kw})
 
-    run.rel, run.sh, run.base = str(rel), sh, base
+    run.rel, run.script, run.base, run.installer = str(rel), str(base / installer.name), base, installer
     return run
-
-
-needs_bash = pytest.mark.skipif(BASH is None, reason="install.sh needs bash (Windows runs install.ps1 in CI)")
 
 
 def _flavor(venv):
@@ -332,8 +359,7 @@ def _flavor(venv):
                           capture_output=True, text=True).stdout.strip()
 
 
-@needs_bash
-def test_install_sh_can_be_run_again_and_repairs_what_it_finds(fake_release, tmp_path):
+def test_installer_can_be_run_again_and_repairs_what_it_finds(fake_release, tmp_path):
     venv = str(tmp_path / "an environment")
     mirror = ["--base-url", fake_release.rel]
     (tmp_path / "random.py").write_text("raise SystemExit('the current folder was imported')")
@@ -341,6 +367,7 @@ def test_install_sh_can_be_run_again_and_repairs_what_it_finds(fake_release, tmp
     def ok(*options, **kw):
         run = fake_release(*mirror, *options, cwd=str(tmp_path), **kw)
         assert run.returncode == 0 and "Installed Axyvora ML 9.9.9" in run.stdout, run.stdout + run.stderr
+        assert run.stderr == ""
         return run
 
     first = ok("--small", "--venv", "an environment", env={"PIP_USER": "1", "PYTHONPATH": str(tmp_path)})
@@ -359,16 +386,19 @@ def test_install_sh_can_be_run_again_and_repairs_what_it_finds(fake_release, tmp
     assert "Adding pip" in ok("--small", "--venv", venv).stdout
 
     # uninstalling leaves nothing of it
-    subprocess.run([_venv_python(venv), "-m", "pip", "uninstall", "-qy", "axyvora-ml"], check=True)
+    subprocess.run([_venv_python(venv), "-I", "-m", "pip", "uninstall", "-qy", "axyvora-ml"], check=True)
     left = [n for n in os.listdir(os.path.dirname(site)) if "axyvora" in n.lower()]
     assert left == []
+    # nothing of the installer's own is left either
+    assert [n for n in os.listdir(fake_release.base) if n.startswith(("tmp.", "axyvora"))] == []
 
 
-@needs_bash
-def test_install_sh_changes_nothing_when_it_cannot_install(fake_release, tmp_path):
+def test_installer_changes_nothing_when_it_cannot_install(fake_release, tmp_path):
+    spelled = fake_release.installer.spelled
+
     def fails(message, *options, **kw):
         run = fake_release(*options, **kw)
-        assert run.returncode == 1 and message in run.stderr, run.stdout + run.stderr
+        assert run.returncode == 1 and spelled(message) in run.stderr, run.stdout + run.stderr
 
     mirror, venv = ["--runtime", "--base-url", fake_release.rel], str(tmp_path / "v")
     bad = tmp_path / "bad"
@@ -386,43 +416,67 @@ def test_install_sh_changes_nothing_when_it_cannot_install(fake_release, tmp_pat
     assert os.listdir(project) == ["notes.txt"]
     fails("is a file", *mirror, "--venv", str(project / "notes.txt"))
     fails("not a Python that runs", *mirror, "--venv", venv, "--python", "no-such-python")
-    fails("pass --venv DIR", *mirror, env={"HOME": ""})
-    fails("--venv needs a value", *mirror, "--venv", "")
+    if fake_release.installer.name == "install.sh":
+        fails("pass --venv DIR", *mirror, env={"HOME": ""})
+        fails("--venv needs a value", *mirror, "--venv", "")
     # an environment made inside a project (`python -m venv .`) whose Python is gone: the project's files stay
     (project / "pyvenv.cfg").write_text("")
     fails("also holds other files", *mirror, "--venv", str(project))
     assert (project / "notes.txt").read_text() == "mine"
     gone = tmp_path / "gone"
-    (gone / "lib" / "python3.9" / "site-packages" / "mypackage").mkdir(parents=True)
+    package = gone / ("Lib" if os.name == "nt" else "lib/python3.9") / "site-packages" / "mypackage"
+    package.mkdir(parents=True)
     (gone / "pyvenv.cfg").write_text("")
     fails(f'rm -rf "{gone}"', *mirror, "--venv", str(gone))
-    assert (gone / "lib" / "python3.9" / "site-packages" / "mypackage").is_dir()
+    assert package.is_dir()
+    # half an environment, as an interrupted run leaves it, is made again
+    shutil.rmtree(package)
+    run = fake_release(*mirror, "--venv", str(gone))
+    assert run.returncode == 0 and _flavor(str(gone)) == "runtime", run.stdout + run.stderr
 
 
-@needs_bash
-def test_install_sh_reads_the_whole_script_before_it_starts(fake_release, tmp_path):
-    text = open(fake_release.sh, encoding="utf-8").read()
-    options = ["--", "--runtime", "--base-url", fake_release.rel, "--venv", str(tmp_path / "v")]
-    env = {"HOME": str(tmp_path)}
-    cut = fake_release(*options, shell=(BASH,), script="-s", env=env,
-                       input=text[: text.index("main() {") + 200])
+def test_installer_reads_the_whole_script_before_it_starts(fake_release, tmp_path):
+    text = open(fake_release.script, encoding="utf-8").read()
+    options = ["--runtime", "--base-url", fake_release.rel, "--venv", str(tmp_path / "v")]
+    if fake_release.installer.name == "install.ps1":
+        part = tmp_path / "part.ps1"
+        part.write_text(text[: text.index("Select-Python\n    New-Item") + 200])
+        cut = fake_release(*options, script=str(part))
+    else:
+        cut = subprocess.run([BASH, "-s", "--", *options], input=text[: text.index("main() {") + 200],
+                             capture_output=True, text=True, env={**os.environ, "HOME": str(tmp_path)}, timeout=300)
+        assert text.rstrip().splitlines()[-1].startswith('main "$@"')
+        if shutil.which("dash"):  # `sh install.sh` on Debian and Ubuntu
+            run = subprocess.run(["dash", fake_release.script, "--help"], capture_output=True, text=True)
+            assert run.returncode == 0 and "usage: bash install.sh" in run.stdout, run.stderr
     assert cut.returncode != 0 and not (tmp_path / "v").exists()
-    assert text.rstrip().splitlines()[-1].startswith('main "$@"')
-    if shutil.which("dash"):  # `sh install.sh` on Debian and Ubuntu
-        run = fake_release("--help", shell=(shutil.which("dash"),))
-        assert run.returncode == 0 and "usage: bash install.sh" in run.stdout, run.stderr
 
 
-@needs_bash
-def test_install_sh_refuses_a_bundle_for_another_machine(fake_release, tmp_path):
+def test_powershell_installer_leaves_the_session_as_it_was(fake_release, tmp_path):
+    if fake_release.installer.name != "install.ps1":
+        pytest.skip("a script run by bash cannot change the shell that starts it")
+    command = (f"$env:PYTHONPATH = 'mine'; & '{fake_release.script}' -Runtime -BaseUrl '{fake_release.rel}' -Venv new "
+               f"-Python '{sys.executable}'; \"exit $LASTEXITCODE path $env:PYTHONPATH user <$env:PIP_USER> in \" + "
+               "(Get-Location).ProviderPath")
+    env = {**os.environ, "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": (fake_release.base / "index").as_uri(),
+           "HOME": str(tmp_path), "POWERSHELL_TELEMETRY_OPTOUT": "1"}
+    env.pop("PIP_USER", None)
+    run = subprocess.run([fake_release.installer.shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                          command], cwd=str(tmp_path), capture_output=True, text=True, timeout=300, env=env)
+    last = run.stdout.strip().splitlines()[-1]
+    assert "path mine user <> in " in last and os.path.samefile(last.split(" in ", 1)[1], tmp_path), run.stdout
+    assert _flavor(str(tmp_path / "new")) == "runtime", run.stdout + run.stderr
+
+
+def test_installer_refuses_a_bundle_for_another_machine(fake_release, tmp_path):
     b = _fake_bundle(str(tmp_path / "b"))
 
-    def refused(*options, **info):
+    def refused(*options, venv=str(tmp_path / "v"), **info):
         with open(os.path.join(b, "bundle.json"), "w", encoding="utf-8") as f:
             json.dump(info, f, indent=2)
         supplychain.write_sha256sums(b, [f"wheels/{w}" for w in os.listdir(os.path.join(b, "wheels"))] +
                                      ["requirements.lock", "bundle.json"])
-        run = fake_release("--offline", b, "--venv", str(tmp_path / "v"), *options)
+        run = fake_release("--offline", b, "--venv", venv, *options)
         assert run.returncode == 1 and not (tmp_path / "v").exists(), run.stdout
         return run.stderr
 
@@ -430,14 +484,19 @@ def test_install_sh_refuses_a_bundle_for_another_machine(fake_release, tmp_path)
     assert "is for Python 3.7, and this is Python" in refused(python="3.7", target="linux-x86_64")
     other = "macos-arm64" if sys.platform != "darwin" else "linux-x86_64"
     assert f"is for {other}" in refused(python=here, target=other)
+    this = supplychain.current_target_or_none()
+    if this:
+        assert "holds the full library" in refused("--runtime", python=here, target=this, package="axyvora-ml")
+        assert "was not made with --small" in refused("--small", python=here, target=this, package="axyvora-ml")
+    if os.name == "nt" or here == "3.10":
+        return
     # the machine has the right Python, but the environment to install into was made with another one
     (tmp_path / "old" / "bin").mkdir(parents=True)
     (tmp_path / "old" / "bin" / "python").write_text("#!/bin/sh\necho 3.10\n")
     os.chmod(tmp_path / "old" / "bin" / "python", 0o755)
-    if here != "3.10":
-        assert "has Python 3.10, and this bundle is for" in refused("--venv", str(tmp_path / "old"), python=here)
+    assert "has Python 3.10, and this bundle is for" in refused(venv=str(tmp_path / "old"), python=here)
     run = fake_release("--runtime", "--base-url", fake_release.rel, "--venv", str(tmp_path / "old"))
-    assert here == "3.10" or (run.returncode == 1 and "has Python 3.10, but --python is" in run.stderr)
+    assert run.returncode == 1 and fake_release.installer.spelled("has Python 3.10, but --python is") in run.stderr
 
 
 # --------------------------------------------------------------------------- #
@@ -463,12 +522,10 @@ def _venv_python(venv):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(BASH is None, reason="install.sh needs bash (Windows runs install.ps1 in CI)")
-def test_install_sh_installs_a_verified_wheel_and_refuses_a_tampered_one(release, tmp_path):
+def test_installer_installs_a_verified_wheel_and_refuses_a_tampered_one(installer, release, tmp_path):
     folder, wheel = release
-    sh = os.path.join(folder, "install.sh")
-    run = subprocess.run([BASH, sh, "--runtime", "--base-url", folder, "--venv", str(tmp_path / "v"),
-                          "--python", sys.executable], capture_output=True, text=True, timeout=900)
+    script = os.path.join(folder, installer.name)
+    run = installer.run(script, "--runtime", "--base-url", folder, "--venv", str(tmp_path / "v"))
     assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
     assert f"verified {os.path.basename(wheel)}" in run.stdout and f"Installed Axyvora ML {ax.__version__} runtime" \
         in run.stdout
@@ -480,16 +537,13 @@ def test_install_sh_installs_a_verified_wheel_and_refuses_a_tampered_one(release
     shutil.copytree(folder, bad)
     with open(bad / os.path.basename(wheel), "ab") as f:
         f.write(b"tampered")
-    run = subprocess.run([BASH, sh, "--runtime", "--base-url", str(bad), "--venv", str(tmp_path / "w"),
-                          "--python", sys.executable], capture_output=True, text=True, timeout=900)
+    run = installer.run(script, "--runtime", "--base-url", str(bad), "--venv", str(tmp_path / "w"))
     assert run.returncode == 1 and "does not match SHA256SUMS" in run.stderr
-    assert not os.path.exists(os.path.join(str(tmp_path / "w"), "lib")) or subprocess.run(
-        [_venv_python(str(tmp_path / "w")), "-I", "-c", "import axyvora"], capture_output=True).returncode != 0
+    assert not os.path.exists(tmp_path / "w")
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(BASH is None, reason="install.sh needs bash (Windows runs install.ps1 in CI)")
-def test_offline_bundle_round_trip_without_network(release, tmp_path):
+def test_offline_bundle_round_trip_without_network(installer, release, tmp_path):
     folder, wheel = release
     if not supplychain._has_pip() and shutil.which("uv") is None:
         pytest.skip("making a bundle needs pip or uv")
@@ -498,10 +552,8 @@ def test_offline_bundle_round_trip_without_network(release, tmp_path):
     assert supplychain.verify_bundle(bundle.path) == []
     lock = open(os.path.join(bundle.path, "requirements.lock")).read()
     assert "axyvora-runtime==" in lock and "--hash=sha256:" in lock
-    env = dict(os.environ, PIP_INDEX_URL="http://127.0.0.1:9/simple", PIP_DISABLE_PIP_VERSION_CHECK="1")
-    run = subprocess.run([BASH, os.path.join(bundle.path, "install.sh"), "--offline", bundle.path,
-                          "--venv", str(tmp_path / "v"), "--python", sys.executable],
-                         capture_output=True, text=True, timeout=900, env=env)
+    run = installer.run(os.path.join(bundle.path, installer.name), "--offline", bundle.path, "--venv",
+                        str(tmp_path / "v"), env={"PIP_INDEX_URL": "http://127.0.0.1:9/simple"})
     assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
     assert "files checked" in run.stdout
     out = subprocess.run([_venv_python(str(tmp_path / "v")), "-I", "-c", "import axyvora as ax; print(ax.FLAVOR)"],
