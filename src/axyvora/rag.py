@@ -13,6 +13,8 @@
 
 * **Chunking** — recursive splitting on paragraph, line, sentence and word boundaries with
   overlap; each chunk keeps its document id, character offsets and metadata.
+* **Words** — :func:`tokenize` finds the words of any script. Chinese, Japanese, Korean and South-East
+  Asian text is matched character by character. The stop words are English.
 * **Sparse retrieval** — Okapi BM25 (``k1=1.5``, ``b=0.75``).
 * **Dense retrieval** — any embedder (``fn(list[str]) -> (n, d) array``) over an
   :class:`axyvora.vectordb.VectorStore`. :class:`HashingEmbedder` is a dependency-free baseline
@@ -29,25 +31,44 @@ from __future__ import annotations
 import math
 import os
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional, Sequence
 
 import numpy as np
 
-from .vectordb import VectorStore
+from .vectordb import VectorStore, _check_k
 
 __all__ = ["Document", "Chunk", "load_documents", "chunk_text", "chunk_documents", "tokenize", "BM25",
            "HashingEmbedder", "DenseRetriever", "HybridRetriever", "RAGPipeline", "Answer", "llm_generator",
            "evaluate_retrieval", "DEFAULT_TEMPLATE"]
 
-_TOKEN = re.compile(r"[A-Za-z0-9]+(?:'[a-z]+)?")
+_TOKEN = re.compile(r"[^\W_]+(?:'[a-z]+)?")
+# Thai to Khmer, kana, Han and Hangul: no spaces between the words, or endings attached to them.
+_BY_CHARACTER = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
+                           "\uac00-\ud7af\U00020000-\U0003ffff]")
 _STOP = frozenset("a an and are as at be by for from has have in is it its of on or that the this to was were "
                   "will with".split())
 
 
+def _spell(match: Any) -> str:
+    """One character outside ASCII, the way :func:`tokenize` needs it."""
+    c = match.group()
+    if unicodedata.category(c)[0] == "M":  # vowel signs, Arabic short vowels: they would cut a word in pieces
+        return ""
+    return f" {c} " if _BY_CHARACTER.match(c) else c
+
+
 def tokenize(text: str, stopwords: bool = True) -> list[str]:
-    toks = [t.lower() for t in _TOKEN.findall(text)]
+    """The words of ``text`` in lower case; ``stopwords=True`` leaves the common English ones out."""
+    if text.isascii():
+        toks = [t.lower() for t in _TOKEN.findall(text)]
+    else:
+        # One spelling for composed and decomposed letters, ligatures and full-width forms.
+        text = unicodedata.normalize("NFKC", text).replace("\u2019", "'")
+        text = re.sub(r"[^\x00-\x7f]", _spell, text)
+        toks = [t.casefold().replace("\u0307", "") for t in _TOKEN.findall(text)]  # the dot of a Turkish capital I
     return [t for t in toks if t not in _STOP] if stopwords else toks
 
 
@@ -69,11 +90,22 @@ class Chunk:
 
 
 def load_documents(paths: Sequence[str], encoding: str = "utf-8") -> list[Document]:
-    """Read text / markdown files (one document each; metadata records the path)."""
+    """Read text / markdown files (one document each; metadata records the path).
+
+    The id of a document is its file name, or its path when several files have the same name.
+    """
+    files = [os.fspath(p) for p in ([paths] if isinstance(paths, (str, os.PathLike)) else paths)]
+    names = Counter(os.path.basename(p) for p in files)
     out = []
-    for p in paths:
+    for p in files:
+        name = os.path.basename(p)
         with open(p, encoding=encoding) as f:
-            out.append(Document(os.path.basename(p), f.read(), {"source": p}))
+            try:
+                text = f.read()
+            except UnicodeDecodeError as e:
+                e.reason += f" (in {p}; pass the encoding of the file)"
+                raise
+        out.append(Document(name if names[name] == 1 else p, text.removeprefix("\ufeff"), {"source": p}))
     return out
 
 
@@ -82,14 +114,18 @@ def chunk_text(text: str, chunk_size: int = 800, overlap: int = 100,
     """``(start, end)`` character spans of at most ``chunk_size`` characters, preferring natural boundaries."""
     if overlap >= chunk_size:
         raise ValueError("overlap must be smaller than chunk_size")
+    if overlap < 0:
+        raise ValueError(f"overlap must not be negative, got {overlap}")
     spans, start, n = [], 0, len(text)
+    step = (chunk_size - overlap) // 6  # the least that a chunk moves on
     while start < n:
         end = min(n, start + chunk_size)
         if end < n:
             window = text[start:end]
             for sep in separators:
                 cut = window.rfind(sep)
-                if cut > chunk_size // 3:
+                # A boundary inside the overlap would repeat almost the same chunk again and again.
+                if cut > chunk_size // 3 and cut + len(sep) - overlap >= step:
                     end = start + cut + len(sep)
                     break
         spans.append((start, end))
@@ -136,7 +172,7 @@ class BM25:
 
     def search(self, query: str, k: int = 5) -> list[tuple[int, float]]:
         s = self.scores(query)
-        top = np.argsort(-s, kind="stable")[:k]
+        top = np.argsort(-s, kind="stable")[:_check_k(k)]
         return [(int(i), float(s[i])) for i in top if s[i] > 0]
 
 
@@ -169,15 +205,26 @@ class DenseRetriever:
     def __init__(self, chunks: Sequence[Chunk], embedder: Callable[[list], np.ndarray], index: str = "flat",
                  batch_size: int = 256, **index_kwargs: Any) -> None:
         self.chunks, self.embedder = list(chunks), embedder
-        vecs = np.concatenate([np.asarray(embedder([c.text for c in self.chunks[i:i + batch_size]]))
+        vecs = np.concatenate([self._embed([c.text for c in self.chunks[i:i + batch_size]])
                                for i in range(0, len(self.chunks), batch_size)]) if self.chunks else np.zeros((0, 1))
         self.store = VectorStore(vecs.shape[1], "cosine", index, **index_kwargs)
         if len(vecs):
             self.store.add(vecs, ids=list(range(len(self.chunks))),
                            metadata=[{"doc_id": c.doc_id, **c.metadata} for c in self.chunks])
 
+    def _embed(self, texts: list) -> np.ndarray:
+        v = np.asarray(self.embedder(texts))
+        if v.ndim != 2 or len(v) != len(texts):
+            raise ValueError(f"the embedder must return one row per text: got shape {v.shape} for {len(texts)} texts")
+        return v
+
     def search(self, query: str, k: int = 5, where: Any = None) -> list[tuple[int, float]]:
-        hits = self.store.search(np.asarray(self.embedder([query]))[0], k, where)
+        if not self.chunks:
+            return []
+        v = self._embed([query])[0]
+        if not v.any():  # an empty query, or no word in it: every chunk would score 0
+            return []
+        hits = self.store.search(v, k, where)
         return [(int(i), s) for i, s, _ in hits]
 
 
@@ -192,6 +239,7 @@ class HybridRetriever:
         self.rrf_k, self.weights = rrf_k, weights
 
     def search(self, query: str, k: int = 5, candidates: int = 50) -> list[tuple[int, float]]:
+        candidates = max(candidates, _check_k(k))
         fused: dict[int, float] = {}
         for w, ranking in zip(self.weights, (self.bm25.search(query, candidates),
                                              self.dense.search(query, candidates))):
@@ -236,13 +284,16 @@ class RAGPipeline:
 
 
 def llm_generator(model: Any, tokenizer: Any, **generate_kwargs: Any) -> Callable[[str], str]:
-    """``fn(prompt) -> completion`` using :func:`axyvora.llm.generate` (only the new tokens are returned)."""
-    from .llm import generate
+    """``fn(prompt) -> completion`` using :func:`axyvora.llm.generate` (only the new tokens are returned, without
+    the token that ended the text)."""
+    from .llm.generation import _config, _eos_set, generate
 
     def gen(prompt: str) -> str:
         ids = tokenizer.encode(prompt)
-        out = generate(model, np.asarray(ids), **generate_kwargs)
-        return tokenizer.decode([int(t) for t in out[len(ids):]])
+        new = [int(t) for t in generate(model, np.asarray(ids), **generate_kwargs)[len(ids):]]
+        options = dict(generate_kwargs)
+        ends = _eos_set(_config(model, options.pop("config", None), options).eos_token_id)
+        return tokenizer.decode(new[:-1] if new and new[-1] in ends else new)
 
     return gen
 
@@ -250,6 +301,8 @@ def llm_generator(model: Any, tokenizer: Any, **generate_kwargs: Any) -> Callabl
 def evaluate_retrieval(retriever: Any, queries: Sequence[str], relevant: Sequence[set], k: int = 5,
                        key: Callable[[int], Any] = lambda i: i) -> dict:
     """recall@k, MRR@k and nDCG@k; ``relevant[q]`` is the set of relevant ``key(chunk_index)`` values."""
+    if len(queries) != len(relevant):
+        raise ValueError(f"queries and relevant differ in length: {len(queries)} and {len(relevant)}")
     rec, rr, ndcg = [], [], []
     for q, rel in zip(queries, relevant):
         got = [key(i) for i, _ in retriever.search(q, k)]

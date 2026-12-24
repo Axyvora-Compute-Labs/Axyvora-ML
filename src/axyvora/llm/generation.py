@@ -123,10 +123,12 @@ def _eos_set(eos: Any) -> set[int]:
     return {int(eos)} if isinstance(eos, (int, np.integer)) else {int(e) for e in eos}
 
 
-def _config(config: Optional[GenerationConfig], kwargs: dict) -> GenerationConfig:
+def _config(model: CausalLM, config: Optional[GenerationConfig], kwargs: dict) -> GenerationConfig:
     cfg = replace(config or GenerationConfig(), **kwargs)
     if "do_sample" not in kwargs and config is None and (cfg.top_k or cfg.top_p or cfg.temperature != 1.0):
         cfg.do_sample = True
+    if cfg.eos_token_id is None and "eos_token_id" not in kwargs:  # explicit None disables stopping
+        cfg.eos_token_id = model.config.eos_token_id
     cfg.validate()
     return cfg
 
@@ -141,9 +143,7 @@ def stream_generate(model: CausalLM, input_ids: Any, config: Optional[Generation
     that produced ``eos_token_id`` keep yielding ``pad_token_id``. Generation stops
     when every sequence is finished or after ``max_new_tokens``.
     """
-    cfg = _config(config, kwargs)
-    if cfg.eos_token_id is None and "eos_token_id" not in kwargs:  # explicit None disables stopping
-        cfg.eos_token_id = model.config.eos_token_id
+    cfg = _config(model, config, kwargs)
     ids = np.atleast_2d(np.asarray(input_ids, dtype=np.int64))
     b, t = ids.shape
     if t == 0:

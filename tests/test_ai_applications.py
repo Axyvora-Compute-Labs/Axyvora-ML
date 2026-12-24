@@ -133,6 +133,101 @@ def test_hybrid_retrieval_on_project_docs_beats_dense_alone():
     assert 0 <= h["ndcg@5"] <= 1 and 0 <= h["mrr@5"] <= 1
 
 
+@pytest.mark.parametrize("query,expected", [
+    ("как сбросить ПАРОЛЬ", "ru"), ("重置密码", "zh"), ("パスワード", "ja"), ("비밀번호", "ko"), ("كلمة المرور", "ar"),
+    ("पासवर्ड", "hi"), ("รหัสผ่าน", "th"), ("ändern", "de"), ("a\u0308ndern", "de"), ("STRASSE", "de"), ("istanbul", "tr"),
+    ("can't change file", "en")])
+def test_retrieval_in_any_script(query, expected):
+    texts = {"ru": "Чтобы сбросить пароль, откройте настройки.", "zh": "要重置密码，请打开设置页面。",
+             "ja": "パスワードをリセットするには設定を開きます", "ko": "비밀번호를 재설정하려면 설정을 여세요",
+             "ar": "لإعادة تعيين كَلِمَة المرور افتح الإعدادات", "hi": "पासवर्ड बदलने के लिए सेटिंग्स खोलें",
+             "th": "หากต้องการรีเซ็ตรหัสผ่านให้เปิดการตั้งค่า", "de": "Das Kennwort ändern Sie am Schalter in der Lange Straße.",
+             "tr": "İstanbul ofisi hafta içi açıktır", "en": "You can’t change the ﬁle format — sorry."}
+    chunks = rag.chunk_documents([rag.Document(i, t) for i, t in texts.items()])
+    for retriever in (rag.BM25([c.text for c in chunks]), rag.DenseRetriever(chunks, rag.HashingEmbedder()),
+                      rag.HybridRetriever(chunks)):
+        assert chunks[retriever.search(query, 1)[0][0]].doc_id == expected
+
+
+def test_words_do_not_depend_on_the_text_around_them():
+    text = "O'Reilly don't snake_case Don'T 3rd x2 U.S."
+    words = ["o", "reilly", "don't", "snake", "case", "don", "t", "3rd", "x2", "u", "s"]
+    assert rag.tokenize(text) == words
+    assert rag.tokenize(text + " — ") == words  # one character outside ASCII
+    assert rag.tokenize("The menu", stopwords=False) == ["the", "menu"]
+
+
+@pytest.mark.parametrize("size,overlap", [(800, 100), (800, 400), (800, 700), (300, 150), (50, 49), (10, 0)])
+def test_every_chunk_moves_on(size, overlap):
+    """A paragraph that ended inside the overlap gave thousands of chunks, each one character further."""
+    rng = np.random.default_rng(0)
+    text = "\n\n".join(" ".join("word" for _ in range(n)) + "." for n in rng.integers(20, 120, 40))
+    spans = rag.chunk_text(text, size, overlap)
+    assert len(spans) < 2.5 * len(text) / (size - overlap)
+    assert all(0 < e - s <= size for s, e in spans)
+    covered = np.zeros(len(text), bool)
+    for s, e in spans:
+        covered[s:e] = True
+    assert not "".join(c for c, seen in zip(text, covered) if not seen).strip()
+    with pytest.raises(ValueError, match="must not be negative"):
+        rag.chunk_text(text, size, -1)
+
+
+def test_retrieval_without_an_answer_and_with_a_large_k():
+    chunks = [rag.Chunk(str(i), str(i), f"common word{i}", 0, 1) for i in range(120)]
+    hybrid = rag.HybridRetriever(chunks)
+    dense = rag.DenseRetriever(chunks, rag.HashingEmbedder())
+    for r in (hybrid, dense, hybrid.bm25):
+        assert r.search("", 5) == r.search(" ?! ", 5) == r.search("common", 0) == []
+        assert sorted(i for i, _ in r.search("common", 1000)) == list(range(120))
+        with pytest.raises(ValueError, match="k must not be negative"):
+            r.search("common", -1)
+    assert len(hybrid.search("common", 100)) == 100  # more than the 50 candidates of each ranking
+    empty = rag.HybridRetriever([])
+    assert empty.search("common", 3) == []
+    answer = rag.RAGPipeline(empty, lambda prompt: "I do not know.")("common")
+    assert answer.sources == [] and answer.text == "I do not know."
+
+
+def test_fused_ranking_keeps_the_order_of_equal_scores():
+    """The same text in several files: exact ties in both rankings."""
+    chunks = [rag.Chunk(str(i), str(i), "reset the password" if i % 2 else "other text", 0, 1) for i in range(200)]
+    hybrid = rag.HybridRetriever(chunks, lambda ts: np.array([[1.0, 0] if "password" in t else [0, 1.0] for t in ts]))
+    for k in (1, 3, 40, 100):
+        assert [i for i, _ in hybrid.search("password", k)] == list(range(1, 200, 2))[:k]
+
+
+def test_loading_documents(tmp_path):
+    for d in ("a", "b"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "readme.md").write_text(f"Title {d}", encoding="utf-8-sig")
+    (tmp_path / "faq.txt").write_text("Fragen über alles", encoding="utf-8")
+    docs = rag.load_documents(sorted(tmp_path.rglob("*.*")))
+    paths = [os.path.join(str(tmp_path), *p) for p in (("a", "readme.md"), ("b", "readme.md"), ("faq.txt",))]
+    assert [d.id for d in docs] == [paths[0], paths[1], "faq.txt"]  # two files with one name can be told apart
+    assert [d.text for d in docs] == ["Title a", "Title b", "Fragen über alles"]
+    assert [d.metadata["source"] for d in docs] == paths
+    assert rag.load_documents(paths[2])[0].text == rag.load_documents(tmp_path / "faq.txt")[0].text == docs[2].text
+    retriever = rag.DenseRetriever(rag.chunk_documents(docs), rag.HashingEmbedder())
+    retriever.store.save(str(tmp_path / "store"))  # the metadata of path objects can be saved
+    retriever.store = vdb.VectorStore.load(str(tmp_path / "store"))
+    assert retriever.search("Title b", 1)[0][0] == 1
+    assert retriever.search("Title", 3, where={"doc_id": paths[0]})[0][0] == 0
+    (tmp_path / "old.txt").write_bytes("café".encode("latin-1"))
+    with pytest.raises(UnicodeDecodeError, match="old.txt"):
+        rag.load_documents([tmp_path / "old.txt"])
+    assert rag.load_documents([tmp_path / "old.txt"], encoding="latin-1")[0].text == "café"
+
+
+def test_an_embedder_or_labels_of_the_wrong_size():
+    chunks = [rag.Chunk(str(i), str(i), f"word{i}", 0, 1) for i in range(3)]
+    for wrong in (np.ones(4), np.ones((2, 4))):
+        with pytest.raises(ValueError, match="one row per text"):
+            rag.DenseRetriever(chunks, lambda texts, wrong=wrong: wrong)
+    with pytest.raises(ValueError, match="differ in length: 2 and 1"):
+        rag.evaluate_retrieval(rag.HybridRetriever(chunks), ["word1", "word2"], [{1}])
+
+
 def test_rag_pipeline_prompt_and_citations():
     docs = [rag.Document("a", "The reset password page is at /account/reset. Codes expire after 15 minutes."),
             rag.Document("b", "Invoices are emailed on the first day of each month.")]
@@ -149,7 +244,7 @@ def test_rag_pipeline_prompt_and_citations():
 
 
 def test_llm_generator_returns_only_new_text():
-    from axyvora.llm import CausalLM, LLMConfig
+    from axyvora.llm import CausalLM, GenerationConfig, LLMConfig, generate
 
     class ByteTokenizer:
         vocab_size = 256
@@ -166,6 +261,17 @@ def test_llm_generator_returns_only_new_text():
                            num_layers=1, num_heads=2, num_kv_heads=1, max_position_embeddings=256))
     out = rag.llm_generator(m, tok, max_new_tokens=5, eos_token_id=None)("hello")
     assert isinstance(out, str) and not out.startswith("hello")
+
+    # The token that ends the text is not part of the answer.
+    sampling = {"max_new_tokens": 6, "do_sample": True, "seed": 1}
+    new = generate(m, np.array(tok.encode("hello")), eos_token_id=None, **sampling)[5:].tolist()
+    end = new[3]
+    expected = tok.decode(new[:new.index(end)])
+    assert rag.llm_generator(m, tok, eos_token_id=end, **sampling)("hello") == expected
+    assert rag.llm_generator(m, tok, config=GenerationConfig(eos_token_id=[end], **sampling))("hello") == expected
+    m.config.eos_token_id = end
+    assert rag.llm_generator(m, tok, **sampling)("hello") == expected
+    assert rag.llm_generator(m, tok, eos_token_id=None, **sampling)("hello") == tok.decode(new)
 
 
 # --------------------------------------------------------------------------- #
