@@ -231,8 +231,10 @@ The one-shot search covers MLPs only.
 
 **Federated and split learning (`ax.federated`).**
 - Aggregation: FedAvg and FedProx, plus robust median and trimmed mean.
-- Secure aggregation with pairwise masks that cancel exactly (no recovery for dropped clients).
-- DP-FedAvg with update clipping and noise; account for the privacy budget with `ax.privacy`.
+- Secure aggregation with pairwise masks that cancel in the sum, up to float64 rounding (no recovery
+  for dropped clients).
+- DP-FedAvg with update clipping and noise that covers the client with the largest weight (FedAvg and
+  FedProx only); account for the privacy budget with `ax.privacy`.
 - Communication is measured in bytes.
 - Split learning exchanges activations and gradients as messages, and gives exactly the same
   gradients as central training.
@@ -252,7 +254,7 @@ sequenceDiagram
     B->>B: clip update, add mask -m_AB
     A->>S: masked update
     B->>S: masked update
-    S->>S: sum the updates (the masks cancel), aggregate by mean, median or trimmed mean, add DP noise
+    S->>S: sum the updates (the masks cancel) and add DP noise, or take the median or trimmed mean
     S->>S: new global weights, bytes sent recorded
 ```
 
