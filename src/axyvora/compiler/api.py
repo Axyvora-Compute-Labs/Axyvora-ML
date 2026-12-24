@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any, Optional, Sequence
 
 import numpy as np
 
-from .._tensor import Tensor, _make
+from .._tensor import _make, _to_array
+from ..deploy import ExportError, export
 from ..jit.graph import Executor, Graph
 from ..tree import tree_unflatten
 from .passes import DEFAULT_PASSES, PASSES, optimize_graph
@@ -44,6 +46,7 @@ def optimize_program(prog: Any, passes: Sequence[str] = DEFAULT_PASSES) -> dict:
     """Optimise an :class:`~axyvora.deploy.ExportedProgram`'s graph in place; returns the pass report."""
     g = Graph(prog.graph.nodes, prog.graph.inputs, prog.graph.outputs,
               {k: np.asarray(v) for k, v in prog.graph.constants.items()})
+    g.input_types = [(s.dtype, len(s.shape)) for s in prog.inputs]
     g, report = optimize_graph(g, passes)
     prog.graph = g
     return report
@@ -66,24 +69,52 @@ class CompiledModel:
         self.executor = executor
         self.schedule = schedule
         self._cache: dict[tuple, tuple] = {}
+        self._fixed: set[tuple] = set()  # dynamic keys whose graph depends on the batch size
+        self._lock = threading.RLock()
         self.report: dict = {}
 
-    def _key(self, arrays: list[np.ndarray]) -> tuple:
-        if self.dynamic_batch:
-            return tuple((a.dtype.str, a.shape[1:] if a.ndim else ()) for a in arrays)
-        return tuple((a.dtype.str, a.shape) for a in arrays)
+    def __getstate__(self) -> dict:  # a copy traces its own model
+        return {k: v for k, v in self.__dict__.items() if k not in ("_cache", "_fixed", "_lock")}
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state, _cache={}, _fixed=set(), _lock=threading.RLock())
+
+    def _key(self, arrays: list[np.ndarray]) -> tuple[tuple, bool]:
+        """The cache key of a call, and whether its graph takes any batch size."""
+        if self.dynamic_batch and len({a.shape[:1] for a in arrays}) <= 1 and all(a.ndim for a in arrays):
+            key = tuple((a.dtype.str, a.shape[1:]) for a in arrays)
+            if key not in self._fixed:
+                return key, True
+        return tuple((a.dtype.str, a.shape) for a in arrays), False
 
     def _entry(self, arrays: list[np.ndarray]) -> tuple:
         key = self._key(arrays)
         hit = self._cache.get(key)
         if hit is not None:
             return hit
-        from ..deploy import export
+        with self._lock:  # one thread traces, the others wait for its graph
+            key = self._key(arrays)
+            entry = self._cache.get(key)
+            if entry is None:
+                try:
+                    entry = self._compile(arrays, key[1])
+                except ExportError:
+                    if not key[1]:
+                        raise
+                    # the model does something else at another batch size, or axis 0 is no batch axis at all: one
+                    # graph per shape is still right
+                    self._fixed.add(key[0])
+                    return self._entry(arrays)
+                if len(self._cache) >= self.max_cache_size:
+                    self._cache.pop(next(iter(self._cache)))
+                self._cache[key] = entry
+            return entry
 
-        prog = export(self.model, tuple(_make(a) for a in arrays),
-                      dynamic_batch=self.dynamic_batch and all(a.ndim for a in arrays))
+    def _compile(self, arrays: list[np.ndarray], dynamic: bool) -> tuple:
+        prog = export(self.model, tuple(_make(a) for a in arrays), dynamic_batch=dynamic)
         consts = {k: np.asarray(v) for k, v in prog.graph.constants.items()}
         g = Graph(prog.graph.nodes, prog.graph.inputs, prog.graph.outputs, consts)
+        g.input_types = [(a.dtype, a.ndim) for a in arrays]
         g, self.report = optimize_graph(g, self.passes)
         dims_of = [{ax: s for ax, s in enumerate(spec.shape) if isinstance(s, str)} for spec in prog.inputs]
         if self.schedule == "memory":
@@ -97,15 +128,11 @@ class CompiledModel:
             ex: Any = CodegenExecutor(g)
         else:
             ex = Executor(g)
-        entry = (g, ex, prog.out_tree, dims_of)
-        if len(self._cache) >= self.max_cache_size:
-            self._cache.pop(next(iter(self._cache)))
-        self._cache[key] = entry
-        return entry
+        return g, ex, prog.out_tree, dims_of
 
     @staticmethod
     def _arrays(args: Sequence[Any]) -> list[np.ndarray]:
-        return [a.data if isinstance(a, Tensor) else np.asarray(a) for a in args]
+        return [_to_array(a) for a in args]
 
     def _run(self, args: Sequence[Any], profile: Optional[list] = None, entry: Optional[tuple] = None) -> Any:
         arrays = self._arrays(args)
@@ -149,12 +176,13 @@ def compile(model: Any, *, passes: Sequence[str] = DEFAULT_PASSES, dynamic_batch
             schedule: Optional[str] = None) -> Any:
     """Compile ``model`` (an ``nn.Module`` in eval mode, or a function of tensors) for fast inference.
 
-    The model is traced on the first call for each input signature (with a
-    dynamic batch dimension by default, so batch sizes share one graph), the graph
-    is optimised (common subexpressions, BatchNorm/affine folding into
-    convolutions and linear layers, LayerNorm/RMSNorm and attention fusion,
-    element-wise fusion — see :mod:`axyvora.compiler.passes`) and executed
-    without autograd bookkeeping. For compiled *training* steps use :func:`axyvora.jit`.
+    The model is traced on the first call for each input signature (with a dynamic batch
+    dimension by default, so batch sizes share one graph; a model whose graph depends on the
+    batch size gets one per shape), the graph is optimised (common subexpressions,
+    BatchNorm/affine folding into convolutions and linear layers, LayerNorm/RMSNorm and
+    attention fusion, element-wise fusion — see :mod:`axyvora.compiler.passes`) and executed
+    without autograd bookkeeping. A compiled model may be called from several threads. For
+    compiled *training* steps use :func:`axyvora.jit`.
 
     ``autotune=example_inputs`` (a tensor or tuple) measures candidate pass pipelines and
     kernel parameters on those inputs and returns the fastest as a

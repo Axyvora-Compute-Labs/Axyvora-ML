@@ -91,6 +91,8 @@ class TensorSpec:
 def _resize(arr: np.ndarray, axes: dict[int, str], sizes: dict[str, int]) -> np.ndarray:
     for axis, name in axes.items():
         n = sizes[name]
+        if arr.shape[axis] == 0:  # nothing to repeat: an empty example batch
+            arr = np.zeros(arr.shape[:axis] + (1,) + arr.shape[axis + 1:], arr.dtype)
         arr = np.take(arr, np.arange(n) % arr.shape[axis], axis=axis)
     return arr
 
@@ -715,6 +717,7 @@ class InferenceSession:
             from .compiler.passes import DEFAULT_PASSES, optimize_graph
 
             graph.constants = {k: np.asarray(v) for k, v in graph.constants.items()}
+            graph.input_types = [(s.dtype, len(s.shape)) for s in self.inputs]
             graph, self.optimization_report = optimize_graph(graph, passes or DEFAULT_PASSES)
         self.graph = graph
         self._consts = graph.constants

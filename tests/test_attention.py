@@ -90,6 +90,26 @@ def test_gradcheck_including_float_mask_and_second_order():
     assert gradgradcheck(lambda q, k, v: attn_mod.attention(q, k, v, scale=0.7, causal=True), [q, k, v])
 
 
+@pytest.mark.parametrize("qs,ks,vs,ms", [
+    ((1, 3), (5, 6), (5, 6), None), ((5, 3), (1, 6), (1, 6), None), ((5, 3), (1, 6), (5, 6), None),
+    ((1, 3), (5, 6), (1, 6), None), ((2, 1, 3), (2, 5, 6), (2, 5, 6), None), ((3,), (5, 6), (5, 6), None),
+    ((1, 3), (1, 6), (1, 6), (5, 3, 6)), ((5, 0), (5, 6), (5, 6), None), ((5, 3), (5, 0), (5, 0), None),
+    ((0, 3), (0, 6), (0, 6), None),
+])
+def test_leading_axes_broadcast_like_matmul(qs, ks, vs, ms):
+    """One set of learned queries for a batch (axis -3 is 1 against 5) was taken for grouped heads and raised."""
+    q, k, v = (ax.tensor(r(*s, 4, dtype=np.float64), requires_grad=True) for s in (qs, ks, vs))
+    mask = None if ms is None else ax.tensor(r(*ms, dtype=np.float64), requires_grad=True)
+    inputs = [q, k, v] + ([] if mask is None else [mask])
+    scores = (q @ k.swapaxes(-1, -2)) * 0.5
+    want = F.softmax(scores if mask is None else scores + mask, axis=-1) @ v
+    got = F.scaled_dot_product_attention(q, k, v, mask, scale=0.5)
+    np.testing.assert_allclose(got.numpy(), want.numpy(), atol=1e-12)
+    g = ax.tensor(r(*want.shape, dtype=np.float64))
+    for a, b in zip(ax.autograd.grad((got * g).sum(), inputs), ax.autograd.grad((want * g).sum(), inputs)):
+        np.testing.assert_allclose(a.numpy(), b.numpy(), atol=1e-12)
+
+
 def test_shape_errors():
     with pytest.raises(ValueError, match="multiple of key/value heads"):
         attn_mod.attention(ax.tensor(r(1, 3, 2, 4)), ax.tensor(r(1, 2, 2, 4)), ax.tensor(r(1, 2, 2, 4)))

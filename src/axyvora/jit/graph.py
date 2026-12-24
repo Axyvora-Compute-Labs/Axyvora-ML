@@ -225,6 +225,8 @@ class Graph:
         self.inputs = list(inputs)
         self.outputs = list(outputs)
         self.constants = dict(constants)
+        #: ``(dtype, rank)`` per input, if known: lets compiler passes check that a rewrite is exact
+        self.input_types: Optional[list[tuple[np.dtype, int]]] = None
 
     # -- passes ----------------------------------------------------------- #
     def eliminate_identities(self) -> "Graph":
