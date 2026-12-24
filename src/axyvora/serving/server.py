@@ -1103,14 +1103,15 @@ class ModelServer:
             self.ready = False
             self._stop.set()
             self.httpd.server_close()
+            deadline = time.monotonic() + self.drain_timeout_s  # for everything below together
             grpc, self.grpc = self.grpc, None
             stopped = grpc.server.stop(self.drain_timeout_s) if grpc is not None else None  # refuses new calls
             if not self.httpd.drain(self.drain_timeout_s):
                 logger.warning("requests were still running after %g s; stopping anyway", self.drain_timeout_s)
             if stopped is not None:
-                stopped.wait(self.drain_timeout_s)
-            for m in list(self.models.values()):
-                m.close()
+                stopped.wait(max(0.1, deadline - time.monotonic()))
+            for m in list(self.models.values()):  # idle by now, unless a model is stuck
+                m.close(max(0.1, deadline - time.monotonic()))
 
     def shutdown(self) -> None:
         """Stop accepting requests, answer the accepted ones and release the ports."""

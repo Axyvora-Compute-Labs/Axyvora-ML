@@ -396,6 +396,26 @@ def test_shutdown_answers_everything_accepted():
     assert results == [200] * 6
 
 
+def test_shutdown_does_not_wait_for_a_stuck_model():
+    gate = threading.Event()
+    models = {name: _slow(gate) for name in ("a", "b")}
+    srv = ModelServer(models, port=0, drain_timeout_s=0.3, access_log=False).start()
+    results = []
+    threads = [threading.Thread(target=lambda n=n: results.append(_parallel([lambda: _request(
+        srv, "POST", f"/v1/models/{n}:predict", {"inputs": [[1]]})])[0])) for n in models]
+    [t.start() for t in threads]
+    deadline = time.monotonic() + 5
+    while sum(v.inflight for ep in srv.models.values() for v in ep.versions.values()) < 2 \
+            and time.monotonic() < deadline:
+        time.sleep(0.005)
+    start = time.monotonic()
+    srv.shutdown()
+    took = time.monotonic() - start
+    gate.set()
+    [t.join() for t in threads]
+    assert took < 5, took  # the time-out, not the time-out plus a wait for each model
+
+
 def test_shutdown_before_start_returns():
     srv = ModelServer({"f": lambda f: f}, port=0)
     t = threading.Thread(target=srv.shutdown, daemon=True)
@@ -537,3 +557,30 @@ def test_grpc_errors_are_the_clients_or_the_servers():
             assert failure(lambda raw=raw, call=call: call(raw, timeout=5))[0] in ("INVALID_ARGUMENT", "NOT_FOUND")
         assert c.infer("m", {"input": x})["output"].shape == (1, 3)
         c.close()
+
+
+def test_shutdown_with_a_stuck_grpc_call():
+    grpc = pytest.importorskip("grpc")
+    from axyvora.serving import GrpcClient
+
+    gate, entered = threading.Event(), threading.Event()
+
+    def stuck(feed):
+        entered.set()
+        gate.wait(20)
+        return feed
+
+    srv = ModelServer({"m": stuck}, port=0, grpc_port=0, drain_timeout_s=0.3, access_log=False).start()
+    c = GrpcClient(srv.grpc.address)
+    results = []
+    thread = threading.Thread(target=lambda: results.extend(_parallel([lambda: c.infer("m", {"input": np.ones(1)})])))
+    thread.start()
+    assert entered.wait(5)
+    start = time.monotonic()
+    srv.shutdown()
+    took = time.monotonic() - start
+    gate.set()
+    thread.join()
+    c.close()
+    assert took < 5, took
+    assert isinstance(results[0], grpc.RpcError)

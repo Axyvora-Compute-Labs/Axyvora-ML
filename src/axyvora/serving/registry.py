@@ -208,12 +208,12 @@ class ModelEndpoint:
     def ready(self) -> bool:
         return bool(self.versions)
 
-    def close(self) -> None:
+    def close(self, timeout: float = 30.0) -> None:
         with self._lock:
             infos = list(self.versions.values())
             self.versions.clear()
         for info in infos:
-            info.worker.close()
+            info.worker.close(timeout)
 
 
 class ModelRepository:
