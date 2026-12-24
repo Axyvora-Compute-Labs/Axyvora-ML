@@ -276,6 +276,171 @@ def test_bundle_and_sbom_errors_say_what_to_do(tmp_path, capsys):
 
 
 # --------------------------------------------------------------------------- #
+# install.sh, with a small fake release: no network, about 2 s per environment
+# --------------------------------------------------------------------------- #
+def _installable_wheel(folder, name, version, files):
+    """A wheel pip can install: ``files`` ({path: text}) plus its dist-info."""
+    import base64
+    import hashlib
+
+    info = f"{name.replace('-', '_')}-{version}.dist-info"
+    files = {**files, f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
+             f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
+
+    def digest(text):
+        return base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=").decode()
+
+    record = "".join(f"{n},sha256={digest(t)},{len(t.encode())}\n" for n, t in files.items())
+    path = os.path.join(folder, f"{name.replace('-', '_')}-{version}-py3-none-any.whl")
+    with zipfile.ZipFile(path, "w") as zf:
+        for n, t in {**files, f"{info}/RECORD": record + f"{info}/RECORD,,\n"}.items():
+            zf.writestr(n, t)
+    return path
+
+
+@pytest.fixture(scope="module")
+def fake_release(tmp_path_factory):
+    """``run(*options)`` runs install.sh of release 9.9.9 (tiny packages) with no package index."""
+    base = tmp_path_factory.mktemp("fake release")
+    rel, index = base / "rel", base / "index"
+    rel.mkdir()
+    index.mkdir()
+    init = "from ._flavor import FLAVOR\n__version__ = '9.9.9'\n"
+    for name, flavor in (("axyvora-ml", "full"), ("axyvora-runtime", "runtime")):
+        _installable_wheel(rel, name, "9.9.9", {"axyvora/__init__.py": init, "axyvora/extra.py": "",
+                                                "axyvora/_flavor.py": f"FLAVOR = '{flavor}'\n"})
+    _installable_wheel(index, "numpy", "2.0.0", {"numpy/__init__.py": ""})
+    supplychain.write_sha256sums(str(rel), os.listdir(rel))
+    sh = supplychain.installers(str(base), repo="owner/repo", version="9.9.9")[0]
+
+    def run(*options, cwd=None, env=None, shell=(BASH,), script=sh, **kw):
+        full_env = {**os.environ, "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": index.as_uri(), "HOME": str(base / "home"),
+                    "TMPDIR": str(base), **(env or {})}
+        python = [] if "--python" in options else ["--python", sys.executable]
+        return subprocess.run([*shell, script, *options, *python], cwd=cwd, env=full_env, capture_output=True,
+                              text=True, timeout=300, **kw)
+
+    run.rel, run.sh, run.base = str(rel), sh, base
+    return run
+
+
+needs_bash = pytest.mark.skipif(BASH is None, reason="install.sh needs bash (Windows runs install.ps1 in CI)")
+
+
+def _flavor(venv):
+    return subprocess.run([_venv_python(venv), "-I", "-c", "import axyvora, axyvora.extra; print(axyvora.FLAVOR)"],
+                          capture_output=True, text=True).stdout.strip()
+
+
+@needs_bash
+def test_install_sh_can_be_run_again_and_repairs_what_it_finds(fake_release, tmp_path):
+    venv = str(tmp_path / "an environment")
+    mirror = ["--base-url", fake_release.rel]
+    (tmp_path / "random.py").write_text("raise SystemExit('the current folder was imported')")
+
+    def ok(*options, **kw):
+        run = fake_release(*mirror, *options, cwd=str(tmp_path), **kw)
+        assert run.returncode == 0 and "Installed Axyvora ML 9.9.9" in run.stdout, run.stdout + run.stderr
+        return run
+
+    first = ok("--small", "--venv", "an environment", env={"PIP_USER": "1", "PYTHONPATH": str(tmp_path)})
+    assert "Creating the environment" in first.stdout and _flavor(venv) == "full"
+    assert "Creating" not in ok("--small", "--venv", venv).stdout  # again: nothing to do
+    assert "Removing axyvora-ml" in ok("--runtime", "--venv", venv).stdout and _flavor(venv) == "runtime"
+    ok("--small", "--venv", venv)
+    assert _flavor(venv) == "full"
+
+    where = "import axyvora, os; print(os.path.dirname(axyvora.__file__))"
+    site = subprocess.run([_venv_python(venv), "-I", "-c", where], capture_output=True, text=True).stdout.strip()
+    os.remove(os.path.join(site, "extra.py"))  # pip alone says "already installed" and leaves it broken
+    assert "files are missing" in ok("--small", "--venv", venv).stdout and _flavor(venv) == "full"
+    # an environment without a working pip, as uv makes them and an interrupted run leaves them
+    shutil.rmtree(os.path.join(os.path.dirname(site), "pip"))
+    assert "Adding pip" in ok("--small", "--venv", venv).stdout
+
+    # uninstalling leaves nothing of it
+    subprocess.run([_venv_python(venv), "-m", "pip", "uninstall", "-qy", "axyvora-ml"], check=True)
+    left = [n for n in os.listdir(os.path.dirname(site)) if "axyvora" in n.lower()]
+    assert left == []
+
+
+@needs_bash
+def test_install_sh_changes_nothing_when_it_cannot_install(fake_release, tmp_path):
+    def fails(message, *options, **kw):
+        run = fake_release(*options, **kw)
+        assert run.returncode == 1 and message in run.stderr, run.stdout + run.stderr
+
+    mirror, venv = ["--runtime", "--base-url", fake_release.rel], str(tmp_path / "v")
+    bad = tmp_path / "bad"
+    shutil.copytree(fake_release.rel, bad)
+    with open(bad / "axyvora_runtime-9.9.9-py3-none-any.whl", "ab") as f:
+        f.write(b"x")
+    fails("does not match SHA256SUMS", "--runtime", "--base-url", str(bad), "--venv", venv)
+    os.remove(bad / "SHA256SUMS")
+    fails("there is no SHA256SUMS in", "--runtime", "--base-url", str(bad), "--venv", venv)
+    assert not os.path.exists(venv)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "notes.txt").write_text("mine")
+    fails("not a Python environment", *mirror, "--venv", str(project))
+    assert os.listdir(project) == ["notes.txt"]
+    fails("is a file", *mirror, "--venv", str(project / "notes.txt"))
+    fails("not a Python that runs", *mirror, "--venv", venv, "--python", "no-such-python")
+    fails("pass --venv DIR", *mirror, env={"HOME": ""})
+    fails("--venv needs a value", *mirror, "--venv", "")
+    # an environment made inside a project (`python -m venv .`) whose Python is gone: the project's files stay
+    (project / "pyvenv.cfg").write_text("")
+    fails("also holds other files", *mirror, "--venv", str(project))
+    assert (project / "notes.txt").read_text() == "mine"
+    gone = tmp_path / "gone"
+    (gone / "lib" / "python3.9" / "site-packages" / "mypackage").mkdir(parents=True)
+    (gone / "pyvenv.cfg").write_text("")
+    fails(f'rm -rf "{gone}"', *mirror, "--venv", str(gone))
+    assert (gone / "lib" / "python3.9" / "site-packages" / "mypackage").is_dir()
+
+
+@needs_bash
+def test_install_sh_reads_the_whole_script_before_it_starts(fake_release, tmp_path):
+    text = open(fake_release.sh, encoding="utf-8").read()
+    options = ["--", "--runtime", "--base-url", fake_release.rel, "--venv", str(tmp_path / "v")]
+    env = {"HOME": str(tmp_path)}
+    cut = fake_release(*options, shell=(BASH,), script="-s", env=env,
+                       input=text[: text.index("main() {") + 200])
+    assert cut.returncode != 0 and not (tmp_path / "v").exists()
+    assert text.rstrip().splitlines()[-1].startswith('main "$@"')
+    if shutil.which("dash"):  # `sh install.sh` on Debian and Ubuntu
+        run = fake_release("--help", shell=(shutil.which("dash"),))
+        assert run.returncode == 0 and "usage: bash install.sh" in run.stdout, run.stderr
+
+
+@needs_bash
+def test_install_sh_refuses_a_bundle_for_another_machine(fake_release, tmp_path):
+    b = _fake_bundle(str(tmp_path / "b"))
+
+    def refused(*options, **info):
+        with open(os.path.join(b, "bundle.json"), "w", encoding="utf-8") as f:
+            json.dump(info, f, indent=2)
+        supplychain.write_sha256sums(b, [f"wheels/{w}" for w in os.listdir(os.path.join(b, "wheels"))] +
+                                     ["requirements.lock", "bundle.json"])
+        run = fake_release("--offline", b, "--venv", str(tmp_path / "v"), *options)
+        assert run.returncode == 1 and not (tmp_path / "v").exists(), run.stdout
+        return run.stderr
+
+    here = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    assert "is for Python 3.7, and this is Python" in refused(python="3.7", target="linux-x86_64")
+    other = "macos-arm64" if sys.platform != "darwin" else "linux-x86_64"
+    assert f"is for {other}" in refused(python=here, target=other)
+    # the machine has the right Python, but the environment to install into was made with another one
+    (tmp_path / "old" / "bin").mkdir(parents=True)
+    (tmp_path / "old" / "bin" / "python").write_text("#!/bin/sh\necho 3.10\n")
+    os.chmod(tmp_path / "old" / "bin" / "python", 0o755)
+    if here != "3.10":
+        assert "has Python 3.10, and this bundle is for" in refused("--venv", str(tmp_path / "old"), python=here)
+    run = fake_release("--runtime", "--base-url", fake_release.rel, "--venv", str(tmp_path / "old"))
+    assert here == "3.10" or (run.returncode == 1 and "has Python 3.10, but --python is" in run.stderr)
+
+
+# --------------------------------------------------------------------------- #
 # end to end: the real installer and a real bundle (slow: pip downloads NumPy)
 # --------------------------------------------------------------------------- #
 @pytest.fixture(scope="module")
