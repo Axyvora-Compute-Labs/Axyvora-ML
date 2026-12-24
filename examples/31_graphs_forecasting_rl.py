@@ -8,7 +8,7 @@ Run: python examples/31_graphs_forecasting_rl.py
 Expected output (Apple M2, ~6 s):
     GCN 0.99 vs MLP 0.45 node accuracy (30 labelled nodes)
     MASE (lower is better; < 1 beats seasonal naive): DLinear 0.77, N-BEATS 0.48, seasonal naive 0.98
-    PPO cart-pole return 435 (random policy 24)
+    PPO cart-pole return 425 (random policy about 20)
 """
 
 import numpy as np

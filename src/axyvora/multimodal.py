@@ -76,6 +76,9 @@ class VisionTransformer(Module):
     def forward(self, x: Tensor) -> Tensor:
         tokens = self.patch(x)
         b = tokens.shape[0]
+        if tokens.shape[1] + 1 != self.pos.shape[1]:
+            raise ValueError(f"images of shape {tuple(x.shape)} give {tokens.shape[1]} patches; this model was built "
+                             f"for {self.patch.num_patches} (see img_size)")
         cls = _ops.broadcast_to(self.cls_token, (b, 1, self.dim))
         h = self.encoder(_ops.concatenate([cls, tokens], axis=1) + self.pos)
         feat = h[:, 0]
@@ -93,21 +96,27 @@ class TextEncoder(Module):
         self.pad_id, self.max_len, self.dim = pad_id, max_len, dim
 
     def forward(self, ids: Any) -> Tensor:
-        ids_np = np.asarray(ids.numpy() if isinstance(ids, Tensor) else ids, dtype=np.int64)
-        if ids_np.shape[1] > self.max_len:
-            raise ValueError(f"sequence length {ids_np.shape[1]} > max_len {self.max_len}")
-        keep = ids_np != self.pad_id
-        h = self.tok(_make(ids_np)) + self.pos[:, :ids_np.shape[1]]
-        h = self.encoder(h, src_key_padding_mask=_make(~keep))
-        w = _make((keep / np.maximum(keep.sum(1, keepdims=True), 1)).astype(np.float32)[:, :, None])
-        return (h * w).sum(axis=1)
+        ids = ids if isinstance(ids, Tensor) else _make(np.asarray(ids, dtype=np.int64))
+        if ids.ndim != 2:
+            raise ValueError(f"expected token ids of shape (batch, length), got {ids.shape}")
+        if ids.shape[1] > self.max_len:
+            raise ValueError(f"sequence length {ids.shape[1]} > max_len {self.max_len}")
+        keep = ids != self.pad_id  # tensor ops only: the padding mask is part of an exported graph
+        h = self.encoder(self.tok(ids) + self.pos[:, :ids.shape[1]], src_key_padding_mask=~keep)
+        w = keep.astype(h.dtype)[:, :, None]
+        return (h * w).sum(axis=1) / _ops.maximum(w.sum(axis=1), 1.0)
+
+
+def _unit(e: Tensor) -> Tensor:
+    """L2-normalised rows. An all-zero row (a caption that is only padding) stays zero, with a zero gradient."""
+    sq = (e * e).sum(axis=-1, keepdims=True)
+    zero = sq == 0  # sqrt has an infinite slope at 0, which would turn every gradient into NaN
+    return e / (_ops.where(zero, 1.0, sq).sqrt() + 1e-12)
 
 
 def clip_loss(image_emb: Tensor, text_emb: Tensor, logit_scale: Any = 1 / 0.07) -> Tensor:
     """Symmetric InfoNCE: matched image-text pairs on the diagonal are the positives."""
-    img = image_emb / ((image_emb * image_emb).sum(axis=-1, keepdims=True).sqrt() + 1e-12)
-    txt = text_emb / ((text_emb * text_emb).sum(axis=-1, keepdims=True).sqrt() + 1e-12)
-    logits = (img @ txt.T) * logit_scale
+    logits = (_unit(image_emb) @ _unit(text_emb).T) * logit_scale
     labels = _make(np.arange(logits.shape[0]))
     return (F.cross_entropy(logits, labels) + F.cross_entropy(logits.T, labels)) * 0.5
 
@@ -123,12 +132,10 @@ class CLIP(Module):
 
     def encode_image(self, images: Any) -> Tensor:
         x = images if isinstance(images, Tensor) else _make(np.asarray(images, np.float32))
-        e = self.image_proj(self.image_encoder(x))
-        return e / ((e * e).sum(axis=-1, keepdims=True).sqrt() + 1e-12)
+        return _unit(self.image_proj(self.image_encoder(x)))
 
     def encode_text(self, ids: Any) -> Tensor:
-        e = self.text_proj(self.text_encoder(ids))
-        return e / ((e * e).sum(axis=-1, keepdims=True).sqrt() + 1e-12)
+        return _unit(self.text_proj(self.text_encoder(ids)))
 
     @property
     def logit_scale(self) -> Tensor:

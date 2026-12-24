@@ -32,6 +32,15 @@ When the pool runs out during decoding, the most recently admitted sequence is *
 **Multi-LoRA.** Requests may name a LoRA adapter of the model (``apply_lora`` / ``add_adapter``);
 sequences with different adapters run in the same batch (see ``finetune.multi_adapter_batch``).
 
+**Threads and failures.** Any thread may add requests while another one runs :meth:`LLMEngine.step`,
+and several threads may call :meth:`LLMEngine.generate` at once: they share the batches. Requests are
+checked when they are added, so a bad one is refused without disturbing the others. If an iteration
+fails (out of memory, an interrupt), its sequences go back to the queue and the next step resumes them.
+
+Results stay in ``engine.completed`` until you take them out (``engine.completed.pop(request_id)``):
+a long-running server must do that. Cached prefixes belong to the weights that computed them: build a
+new engine after changing the model or an adapter.
+
 Greedy outputs are identical to :func:`~axyvora.llm.generate` (tested). This engine runs on
 the NumPy backend; attention gathers each sequence's blocks (no custom paged kernel), so the
 gains are memory capacity, prefix reuse and batching, not a faster attention kernel.
@@ -39,7 +48,9 @@ gains are memory capacity, prefix reuse and batching, not a faster attention ker
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import threading
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
@@ -50,7 +61,7 @@ import numpy as np
 from .._state import no_grad
 from .._tensor import _make
 from ..ops.attention import attention_forward
-from .generation import GenerationConfig, sample_next
+from .generation import GenerationConfig, _eos_set, sample_next
 from .model import CausalLM, _rotate_half
 
 __all__ = ["LLMEngine", "SamplingParams", "RequestOutput", "PagedKVCache", "BlockAllocator", "CompletedRequest"]
@@ -114,6 +125,7 @@ class _Seq:
     num_cached: int = 0
     first_token_time: Optional[float] = None
     preemptions: int = 0
+    hashes: list = field(default_factory=list)  # of the full blocks of ``tokens`` seen so far
 
     @property
     def tokens(self) -> list:
@@ -133,8 +145,8 @@ class BlockAllocator:
         self.refcount = np.zeros(self.num_blocks, dtype=np.int64)
         self.free: deque = deque(range(self.num_blocks))
         self.enable_prefix_caching = enable_prefix_caching
-        self.cached: dict[int, int] = {}  # hash -> block
-        self.block_hash: dict[int, int] = {}  # block -> hash
+        self.cached: dict[bytes, int] = {}  # hash -> block
+        self.block_hash: dict[int, bytes] = {}  # block -> hash
         self.evictable: "OrderedDict[int, None]" = OrderedDict()  # cached blocks with refcount 0 (LRU order)
         self.hits = self.queries = 0
 
@@ -162,7 +174,7 @@ class BlockAllocator:
             else:
                 self.free.append(block)
 
-    def lookup(self, h: int) -> Optional[int]:
+    def lookup(self, h: bytes) -> Optional[int]:
         self.queries += 1
         b = self.cached.get(h)
         if b is None:
@@ -173,17 +185,23 @@ class BlockAllocator:
         self.refcount[b] += 1
         return b
 
-    def register(self, block: int, h: int) -> None:
+    def register(self, block: int, h: bytes) -> None:
         if not self.enable_prefix_caching or block in self.block_hash or h in self.cached:
             return
         self.cached[h] = block
         self.block_hash[block] = h
 
 
-def _block_hashes(tokens: Sequence[int], block_size: int, adapter: Optional[str]) -> list:
-    out, parent = [], hash(("axyvora-prefix", adapter))
-    for i in range(len(tokens) // block_size):
-        parent = hash((parent, tuple(tokens[i * block_size:(i + 1) * block_size])))
+def _block_hashes(tokens: Sequence[int], block_size: int, adapter: Optional[str], known: Sequence[bytes] = ()) -> list:
+    """Chained SHA-256 of every full block; ``known`` are the first ones, computed earlier.
+
+    Cryptographic on purpose: with Python's ``hash`` a crafted prompt could collide with another
+    user's prefix and be answered from it."""
+    out = list(known)
+    parent = out[-1] if out else hashlib.sha256(repr(("axyvora-prefix", adapter)).encode()).digest()
+    for i in range(len(out), len(tokens) // block_size):
+        block = np.asarray(tokens[i * block_size:(i + 1) * block_size], dtype="<i8")
+        parent = hashlib.sha256(parent + block.tobytes()).digest()
         out.append(parent)
     return out
 
@@ -241,10 +259,17 @@ class LLMEngine:
     def __init__(self, model: CausalLM, block_size: int = 16, num_blocks: Optional[int] = None,
                  max_num_seqs: int = 32, max_num_batched_tokens: int = 2048, max_model_len: Optional[int] = None,
                  enable_prefix_caching: bool = True, cache_dtype: Any = None) -> None:
+        for name, v in (("block_size", block_size), ("max_num_seqs", max_num_seqs),
+                        ("max_num_batched_tokens", max_num_batched_tokens)):
+            if v < 1:
+                raise ValueError(f"{name} must be >= 1, got {v}")
         self.model = model.eval()
         self.config = model.config
         self.block_size = int(block_size)
         self.max_model_len = int(max_model_len or self.config.max_position_embeddings)
+        if self.config.arch == "gpt2" and self.max_model_len > self.config.max_position_embeddings:
+            raise ValueError(f"max_model_len ({self.max_model_len}) exceeds the model's "
+                             f"{self.config.max_position_embeddings} learned positions")
         self.max_num_seqs = int(max_num_seqs)
         self.max_num_batched_tokens = int(max_num_batched_tokens)
         if num_blocks is None:
@@ -255,16 +280,32 @@ class LLMEngine:
         self.running: list[_Seq] = []
         self.completed: dict[Any, CompletedRequest] = {}
         self._ids = itertools.count()
+        self._active: set = set()  # ids that are waiting or running
+        self._lock = threading.RLock()  # one iteration at a time
+        self._submit = threading.Lock()  # short: adding a request does not wait for an iteration
         self.stats = {"steps": 0, "prefill_tokens": 0, "decode_tokens": 0, "cached_tokens": 0, "preemptions": 0,
                       "max_batch": 0}
-        self._lora = any(type(m).__name__ == "LoRALinear" for m in model.modules())
+
+    @property
+    def _lora(self) -> bool:
+        return any(type(m).__name__ == "LoRALinear" for m in self.model.modules())
 
     # -- requests ----------------------------------------------------------------------------- #
     def add_request(self, prompt_ids: Iterable[int], params: Optional[SamplingParams] = None,
                     adapter: Optional[str] = None, request_id: Any = None) -> Any:
-        prompt = [int(t) for t in np.asarray(list(prompt_ids)).reshape(-1)]
-        if not prompt:
+        """Queue a prompt and return its request id. A request that could not run is refused here."""
+        return self._enqueue([self._request(prompt_ids, params, adapter, request_id)])[0]
+
+    def _request(self, prompt_ids: Iterable[int], params: Optional[SamplingParams], adapter: Optional[str],
+                 request_id: Any = None) -> _Seq:
+        ids = np.asarray(list(prompt_ids)).reshape(-1)
+        if not ids.size:
             raise ValueError("prompt must contain at least one token")
+        if ids.dtype.kind not in "iu":
+            raise TypeError(f"prompt ids must be integers, got {ids.dtype}")
+        if ids.min() < 0 or ids.max() >= self.config.vocab_size:
+            raise ValueError(f"prompt ids must be in [0, {self.config.vocab_size}); got {ids.min()} .. {ids.max()}")
+        prompt = ids.tolist()
         params = params or SamplingParams()
         if len(prompt) + params.max_new_tokens > self.max_model_len:
             raise ValueError(f"prompt ({len(prompt)}) + max_new_tokens ({params.max_new_tokens}) exceeds "
@@ -272,23 +313,40 @@ class LLMEngine:
         need = -(-(len(prompt) + params.max_new_tokens) // self.block_size)
         if need > self.cache.num_blocks:
             raise ValueError(f"the request needs {need} KV blocks but the pool has {self.cache.num_blocks}")
-        if adapter is not None and not self._lora:
-            raise ValueError("adapter given but the model has no LoRA layers")
-        eos = params.eos_token_id if params.eos_token_id != "model" else self.config.eos_token_id
-        from .generation import _eos_set
+        if adapter is not None:
+            if not self._lora:
+                raise ValueError("adapter given but the model has no LoRA layers")
+            from ..finetune.lora import lora_modules
 
-        eos_set = _eos_set(eos)
-        rid = request_id if request_id is not None else next(self._ids)
-        self.waiting.append(_Seq(rid, prompt, params, params.generation_config(), adapter, eos_set,
-                                 np.random.default_rng(params.seed), time.perf_counter()))
-        return rid
+            known = sorted({n for _, m in lora_modules(self.model) for n in m.adapters._modules})
+            if adapter not in known:
+                raise ValueError(f"unknown LoRA adapter {adapter!r}; available: {known}")
+        eos = params.eos_token_id
+        eos_set = _eos_set(self.config.eos_token_id if isinstance(eos, str) and eos == "model" else eos)
+        return _Seq(request_id, prompt, params, params.generation_config(), adapter, eos_set,
+                    np.random.default_rng(params.seed), time.perf_counter())
+
+    def _enqueue(self, seqs: list) -> list:
+        with self._submit:
+            for seq in seqs:
+                if seq.request_id is None:
+                    seq.request_id = next(i for i in self._ids if i not in self._active and i not in self.completed)
+                elif seq.request_id in self._active:
+                    raise ValueError(f"request id {seq.request_id!r} is already waiting or running")
+                if seq.params.max_new_tokens == 0:  # nothing to generate, as in generate()
+                    self.completed[seq.request_id] = CompletedRequest(seq.request_id, seq.prompt, [], "length",
+                                                                      seq.adapter, 0, 0.0, 0.0)
+                    continue
+                self._active.add(seq.request_id)
+                self.waiting.append(seq)
+        return [seq.request_id for seq in seqs]
 
     def has_unfinished(self) -> bool:
-        return bool(self.waiting or self.running)
+        return bool(self._active)
 
     # -- scheduling --------------------------------------------------------------------------- #
     def _free(self, seq: _Seq) -> None:
-        for b in seq.blocks:
+        for b in reversed(seq.blocks):  # so the end of a cached prefix is evicted before its beginning
             self.cache.allocator.release(b)
         seq.blocks = []
         seq.num_computed = 0
@@ -306,7 +364,8 @@ class LLMEngine:
         alloc = self.cache.allocator
         matched: list[int] = []
         if alloc.enable_prefix_caching:
-            for h in _block_hashes(tokens, self.block_size, seq.adapter):
+            seq.hashes = _block_hashes(tokens, self.block_size, seq.adapter, seq.hashes)
+            for h in seq.hashes:
                 b = alloc.lookup(h)
                 if b is None:
                     break
@@ -374,22 +433,13 @@ class LLMEngine:
         else:
             cos_t, sin_t = m._rope.tables(positions[None], x.dtype)  # (1, 1, T, D)
             cos, sin = cos_t.data[0, 0][:, None, :], sin_t.data[0, 0][:, None, :]
-        rows = None
-        if self._lora:
-            rows = np.asarray([seq.adapter for (seq, t, _) in items for _ in t], dtype=object)
         nh, nkv, hd = c.num_heads, c.num_kv_heads, c.head_dim
         decode_idx = [i for i, n in enumerate(lens) if n == 1]
         prefill_idx = [i for i, n in enumerate(lens) if n > 1]
         for li, layer in enumerate(m.layers):
-            attn = layer.attn
+            attn, window = layer.attn, c.sliding_window(li)
             h = layer.norm1(x)
-            if rows is not None:
-                from ..finetune.lora import multi_adapter_batch
-
-                with multi_adapter_batch(attn, rows):
-                    q, k, v = attn.q_proj(h).data, attn.k_proj(h).data, attn.v_proj(h).data
-            else:
-                q, k, v = attn.q_proj(h).data, attn.k_proj(h).data, attn.v_proj(h).data
+            q, k, v = attn.q_proj(h).data, attn.k_proj(h).data, attn.v_proj(h).data
             q, k, v = q.reshape(-1, nh, hd), k.reshape(-1, nkv, hd), v.reshape(-1, nkv, hd)
             if cos is not None:
                 q, k = self._rope(q, cos, sin), self._rope(k, cos, sin)
@@ -402,7 +452,9 @@ class LLMEngine:
                 a, b = offsets[i], offsets[i + 1]
                 ctx = start + lens[i]
                 kk, vv = self.cache.gather(li, np.asarray([seq.blocks[:-(-ctx // self.block_size)]]))
-                o = attention_forward(q[a:b].transpose(1, 0, 2)[None], kk[:, :, :ctx], vv[:, :, :ctx], None,
+                near = None if window is None or window >= ctx else \
+                    np.arange(ctx)[None] > np.arange(start, ctx)[:, None] - window
+                o = attention_forward(q[a:b].transpose(1, 0, 2)[None], kk[:, :, :ctx], vv[:, :, :ctx], near,
                                       attn.scale, True)
                 out[a:b] = o[0].transpose(1, 0, 2)
             if decode_idx:  # one query per sequence: batch them with padded block tables and a mask
@@ -414,21 +466,14 @@ class LLMEngine:
                     tables[r, :len(blocks)] = blocks
                 kk, vv = self.cache.gather(li, tables)
                 valid = np.arange(nb * self.block_size)[None, :] < ctxs[:, None]
+                if window is not None:
+                    valid &= np.arange(nb * self.block_size)[None, :] >= ctxs[:, None] - window
                 mask = valid[:, None, None, :]
                 qd = q[offsets[decode_idx]][:, :, None, :]  # (B, nh, 1, D)
                 o = attention_forward(qd, kk, vv, mask, attn.scale, False)
                 out[offsets[decode_idx]] = o[:, :, 0, :]
-            o_in = _make(out.reshape(-1, nh * hd))
-            if rows is not None:
-                from ..finetune.lora import multi_adapter_batch
-
-                with multi_adapter_batch(attn, rows):
-                    x = x + attn.o_proj(o_in)
-                with multi_adapter_batch(layer.mlp, rows):
-                    x = x + layer.mlp(layer.norm2(x))
-            else:
-                x = x + attn.o_proj(o_in)
-                x = x + layer.mlp(layer.norm2(x))
+            x = x + attn.o_proj(_make(out.reshape(-1, nh * hd)))
+            x = x + layer.mlp(layer.norm2(x))
         last = x[_make(offsets[1:] - 1)]
         from ..nn import functional as F
 
@@ -437,6 +482,19 @@ class LLMEngine:
     # -- one iteration ------------------------------------------------------------------------ #
     def step(self) -> list[RequestOutput]:
         """Schedule, run one forward pass over all scheduled sequences and sample one token each."""
+        with self._lock:
+            try:
+                return self._step()
+            except BaseException:
+                # The cache of these sequences may be half written: give the blocks back and queue them
+                # again. Their tokens are kept, so the next step recomputes and continues.
+                for seq in reversed(self.running):
+                    self._free(seq)
+                    self.waiting.appendleft(seq)
+                self.running = []
+                raise
+
+    def _step(self) -> list[RequestOutput]:
         prefills, decodes = self._schedule()
         if not prefills and not decodes:
             if self.waiting:
@@ -444,7 +502,13 @@ class LLMEngine:
             return []
         items = [(s, s.tokens[s.num_computed:], s.num_computed) for s in prefills]
         items += [(s, s.tokens[-1:], len(s.tokens) - 1) for s in decodes]
-        logits = self._forward(items)
+        if self._lora:
+            from ..finetune.lora import multi_adapter_batch
+
+            with multi_adapter_batch(self.model, [seq.adapter for seq, t, _ in items for _ in t]):
+                logits = self._forward(items)
+        else:
+            logits = self._forward(items)
         self.stats["steps"] += 1
         self.stats["prefill_tokens"] += sum(len(t) for _, t, _ in items[:len(prefills)])
         self.stats["decode_tokens"] += len(decodes)
@@ -454,8 +518,10 @@ class LLMEngine:
         for row, (seq, _, _) in enumerate(items):
             seq.num_computed = len(seq.tokens)
             if self.cache.allocator.enable_prefix_caching:  # newly completed full blocks become reusable
-                for bi, h in enumerate(_block_hashes(seq.tokens, self.block_size, seq.adapter)):
-                    self.cache.allocator.register(seq.blocks[bi], h)
+                seq.hashes = _block_hashes(seq.tokens, self.block_size, seq.adapter, seq.hashes)
+                first = 0 if row < len(prefills) else max(len(seq.hashes) - 1, 0)  # decoding fills one at most
+                for bi in range(first, len(seq.hashes)):
+                    self.cache.allocator.register(seq.blocks[bi], seq.hashes[bi])
             seqs = np.asarray([seq.tokens], dtype=np.int64)
             tok = int(sample_next(logits[row:row + 1], seqs, seq.cfg, seq.rng)[0])
             if seq.first_token_time is None:
@@ -472,6 +538,8 @@ class LLMEngine:
                 self.completed[seq.request_id] = CompletedRequest(
                     seq.request_id, seq.prompt, list(seq.output), reason, seq.adapter, seq.num_cached,
                     seq.first_token_time - seq.arrival, now - seq.arrival)
+                with self._submit:
+                    self._active.discard(seq.request_id)
             outputs.append(RequestOutput(seq.request_id, tok, reason is not None, reason))
         return outputs
 
@@ -482,10 +550,26 @@ class LLMEngine:
         """Add every prompt, run until all finish, and return the results in prompt order."""
         plist = params if isinstance(params, (list, tuple)) else [params] * len(prompts)
         alist = adapters if adapters is not None else [None] * len(prompts)
-        ids = [self.add_request(p, sp, a) for p, sp, a in zip(prompts, plist, alist)]
-        while self.has_unfinished():
-            self.step()
+        if not len(prompts) == len(plist) == len(alist):
+            raise ValueError(f"{len(prompts)} prompts, but {len(plist)} params and {len(alist)} adapters")
+        ids = self._enqueue([self._request(p, sp, a) for p, sp, a in zip(prompts, plist, alist)])
+        try:
+            while any(i not in self.completed for i in ids):
+                self.step()
+        except BaseException:
+            self._drop(set(ids))  # nobody is left to collect them
+            raise
         return [self.completed.pop(i) for i in ids]
+
+    def _drop(self, ids: set) -> None:
+        with self._lock, self._submit:
+            for seq in [s for s in self.running if s.request_id in ids]:
+                self.running.remove(seq)
+                self._free(seq)
+            self.waiting = deque(s for s in self.waiting if s.request_id not in ids)
+            self._active -= ids
+            for i in ids:
+                self.completed.pop(i, None)
 
     def cache_usage(self) -> dict:
         a = self.cache.allocator

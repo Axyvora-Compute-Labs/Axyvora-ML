@@ -26,7 +26,7 @@ import tempfile
 import time
 import zipfile
 from collections import OrderedDict
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 
 import numpy as np
 
@@ -101,13 +101,14 @@ def zip_entry(name: str, mode: int = 0o600) -> Union[str, zipfile.ZipInfo]:
     return info
 
 
-def _atomic_write(path: str, data: bytes) -> None:
+def _atomic_write(path: str, data: Union[bytes, Callable[[Any], Any]]) -> None:
+    """Write ``data`` (bytes, or a function that writes to an open file) so that ``path`` is replaced whole."""
     d = os.path.dirname(os.path.abspath(path))
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=os.path.basename(path))
     try:
         with os.fdopen(fd, "wb") as f:
-            f.write(data)
+            data(f) if callable(data) else f.write(data)
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, FILE_MODE)

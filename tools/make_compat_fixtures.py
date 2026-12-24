@@ -9,9 +9,11 @@ release. Run this script with a *released* Axyvora ML to add that release's mode
 
 For each model it writes the ``.axm`` file that release exports (with a dynamic batch axis), and
 ``<name>.npz`` with an input of another batch size and the output that release computed for it;
-``manifest.json`` records the versions. ``tests/test_compat_models.py`` loads every model with the
-current code and requires the same outputs. Only APIs that exist since 0.2.0 are used here, so the
-script runs with every release since then. Existing directories are left alone unless ``--force``.
+``manifest.json`` records the versions. ``vectorstore_<index>/`` are vector stores saved by the
+release, and ``vectorstore.npz`` has queries with the row numbers and scores it found.
+``tests/test_compat_models.py`` loads everything with the current code and requires the same outputs.
+Only APIs that exist since 0.2.0 are used here, so the script runs with every release since then.
+Existing directories are left alone unless ``--force``.
 """
 
 from __future__ import annotations
@@ -85,6 +87,24 @@ def _models() -> dict:
     return out
 
 
+def _vector_stores(d: str) -> None:
+    """One saved store per index type, with string ids, metadata and a deleted vector."""
+    from axyvora import vectordb
+
+    rng = np.random.default_rng(5)
+    x, queries = rng.standard_normal((40, 6)).astype(np.float32), rng.standard_normal((4, 6)).astype(np.float32)
+    found = {"queries": queries}
+    for index, kwargs in {"flat": {}, "ivf": {"nlist": 4, "nprobe": 4}, "hnsw": {"M": 4}}.items():
+        store = vectordb.VectorStore(6, metric="l2", index=index, **kwargs)
+        store.add(x, ids=[f"doc-{i}" for i in range(40)], metadata=[{"part": i % 4} for i in range(40)])
+        store.delete(["doc-7"])
+        store.save(os.path.join(d, f"vectorstore_{index}"))
+        hits = store.search(queries, k=5, where={"part": [1, 3]})
+        found[f"{index}_rows"] = np.array([[int(h[0].split("-")[1]) for h in row] for row in hits])
+        found[f"{index}_scores"] = np.array([[h[1] for h in row] for row in hits], np.float32)
+    np.savez(os.path.join(d, "vectorstore.npz"), **found)
+
+
 def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", default=OUT, help="the compat directory (default: tests/data/compat)")
@@ -109,6 +129,7 @@ def main(argv: list | None = None) -> int:
         np.savez(os.path.join(d, f"{name}.npz"), input=run_input, output=got)
         names.append(name)
         print(f"{version}/{name}.axm: {os.path.getsize(path):,} bytes, output {got.shape} {got.dtype}")
+    _vector_stores(d)
     manifest = {"axyvora": version, "numpy": np.__version__, "python": platform.python_version(),
                 "machine": f"{sys.platform} {platform.machine()}", "models": names}
     with open(os.path.join(d, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:

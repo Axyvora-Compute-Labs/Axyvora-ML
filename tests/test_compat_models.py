@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 import axyvora as ax
+from axyvora import vectordb
 from axyvora.deploy import ExportedProgram
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "compat")
@@ -58,3 +59,19 @@ def test_earlier_release_model_saved_again_by_this_one(version, name, tmp_path):
     path, x, expected = _reference(version, name)
     again = ExportedProgram.load(path).save(str(tmp_path / f"{name}.axm"))
     np.testing.assert_allclose(np.asarray(ax.load_model(again).run(x)), expected, rtol=1e-4, atol=1e-5)
+
+
+@pytest.mark.parametrize("index", ["flat", "ivf", "hnsw"])
+def test_vector_store_saved_by_an_earlier_release(index, tmp_path):
+    d = os.path.join(DATA, "0.3.0")  # 0.2.0 has the same vectordb module
+    with np.load(os.path.join(d, "vectorstore.npz")) as ref:
+        queries, rows, scores = ref["queries"], ref[f"{index}_rows"], ref[f"{index}_scores"]
+    store = vectordb.VectorStore.load(os.path.join(d, f"vectorstore_{index}"))
+    store.save(str(tmp_path / "again"))
+    for s in (store, vectordb.VectorStore.load(str(tmp_path / "again"))):
+        assert len(s) == 39
+        hits = s.search(queries, k=5, where={"part": [1, 3]})
+        assert [[h[0] for h in row] for row in hits] == [[f"doc-{i}" for i in row] for row in rows]
+        np.testing.assert_allclose([[h[1] for h in row] for row in hits], scores, rtol=1e-5, atol=1e-5)
+        assert s.add(queries[:2]) == [40, 41]  # automatic ids go on where the release stopped
+        assert s.search(queries[1], 1)[0][0] == 41

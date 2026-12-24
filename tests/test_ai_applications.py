@@ -2,6 +2,8 @@
 
 import glob
 import os
+import tracemalloc
+import warnings
 
 import numpy as np
 import pytest
@@ -133,6 +135,101 @@ def test_hybrid_retrieval_on_project_docs_beats_dense_alone():
     assert 0 <= h["ndcg@5"] <= 1 and 0 <= h["mrr@5"] <= 1
 
 
+@pytest.mark.parametrize("query,expected", [
+    ("как сбросить ПАРОЛЬ", "ru"), ("重置密码", "zh"), ("パスワード", "ja"), ("비밀번호", "ko"), ("كلمة المرور", "ar"),
+    ("पासवर्ड", "hi"), ("รหัสผ่าน", "th"), ("ändern", "de"), ("a\u0308ndern", "de"), ("STRASSE", "de"), ("istanbul", "tr"),
+    ("can't change file", "en")])
+def test_retrieval_in_any_script(query, expected):
+    texts = {"ru": "Чтобы сбросить пароль, откройте настройки.", "zh": "要重置密码，请打开设置页面。",
+             "ja": "パスワードをリセットするには設定を開きます", "ko": "비밀번호를 재설정하려면 설정을 여세요",
+             "ar": "لإعادة تعيين كَلِمَة المرور افتح الإعدادات", "hi": "पासवर्ड बदलने के लिए सेटिंग्स खोलें",
+             "th": "หากต้องการรีเซ็ตรหัสผ่านให้เปิดการตั้งค่า", "de": "Das Kennwort ändern Sie am Schalter in der Lange Straße.",
+             "tr": "İstanbul ofisi hafta içi açıktır", "en": "You can’t change the ﬁle format — sorry."}
+    chunks = rag.chunk_documents([rag.Document(i, t) for i, t in texts.items()])
+    for retriever in (rag.BM25([c.text for c in chunks]), rag.DenseRetriever(chunks, rag.HashingEmbedder()),
+                      rag.HybridRetriever(chunks)):
+        assert chunks[retriever.search(query, 1)[0][0]].doc_id == expected
+
+
+def test_words_do_not_depend_on_the_text_around_them():
+    text = "O'Reilly don't snake_case Don'T 3rd x2 U.S."
+    words = ["o", "reilly", "don't", "snake", "case", "don", "t", "3rd", "x2", "u", "s"]
+    assert rag.tokenize(text) == words
+    assert rag.tokenize(text + " — ") == words  # one character outside ASCII
+    assert rag.tokenize("The menu", stopwords=False) == ["the", "menu"]
+
+
+@pytest.mark.parametrize("size,overlap", [(800, 100), (800, 400), (800, 700), (300, 150), (50, 49), (10, 0)])
+def test_every_chunk_moves_on(size, overlap):
+    """A paragraph that ended inside the overlap gave thousands of chunks, each one character further."""
+    rng = np.random.default_rng(0)
+    text = "\n\n".join(" ".join("word" for _ in range(n)) + "." for n in rng.integers(20, 120, 40))
+    spans = rag.chunk_text(text, size, overlap)
+    assert len(spans) < 2.5 * len(text) / (size - overlap)
+    assert all(0 < e - s <= size for s, e in spans)
+    covered = np.zeros(len(text), bool)
+    for s, e in spans:
+        covered[s:e] = True
+    assert not "".join(c for c, seen in zip(text, covered) if not seen).strip()
+    with pytest.raises(ValueError, match="must not be negative"):
+        rag.chunk_text(text, size, -1)
+
+
+def test_retrieval_without_an_answer_and_with_a_large_k():
+    chunks = [rag.Chunk(str(i), str(i), f"common word{i}", 0, 1) for i in range(120)]
+    hybrid = rag.HybridRetriever(chunks)
+    dense = rag.DenseRetriever(chunks, rag.HashingEmbedder())
+    for r in (hybrid, dense, hybrid.bm25):
+        assert r.search("", 5) == r.search(" ?! ", 5) == r.search("common", 0) == []
+        assert sorted(i for i, _ in r.search("common", 1000)) == list(range(120))
+        with pytest.raises(ValueError, match="k must not be negative"):
+            r.search("common", -1)
+    assert len(hybrid.search("common", 100)) == 100  # more than the 50 candidates of each ranking
+    empty = rag.HybridRetriever([])
+    assert empty.search("common", 3) == []
+    answer = rag.RAGPipeline(empty, lambda prompt: "I do not know.")("common")
+    assert answer.sources == [] and answer.text == "I do not know."
+
+
+def test_fused_ranking_keeps_the_order_of_equal_scores():
+    """The same text in several files: exact ties in both rankings."""
+    chunks = [rag.Chunk(str(i), str(i), "reset the password" if i % 2 else "other text", 0, 1) for i in range(200)]
+    hybrid = rag.HybridRetriever(chunks, lambda ts: np.array([[1.0, 0] if "password" in t else [0, 1.0] for t in ts]))
+    for k in (1, 3, 40, 100):
+        assert [i for i, _ in hybrid.search("password", k)] == list(range(1, 200, 2))[:k]
+
+
+def test_loading_documents(tmp_path):
+    for d in ("a", "b"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "readme.md").write_text(f"Title {d}", encoding="utf-8-sig")
+    (tmp_path / "faq.txt").write_text("Fragen über alles", encoding="utf-8")
+    docs = rag.load_documents(sorted(tmp_path.rglob("*.*")))
+    paths = [os.path.join(str(tmp_path), *p) for p in (("a", "readme.md"), ("b", "readme.md"), ("faq.txt",))]
+    assert [d.id for d in docs] == [paths[0], paths[1], "faq.txt"]  # two files with one name can be told apart
+    assert [d.text for d in docs] == ["Title a", "Title b", "Fragen über alles"]
+    assert [d.metadata["source"] for d in docs] == paths
+    assert rag.load_documents(paths[2])[0].text == rag.load_documents(tmp_path / "faq.txt")[0].text == docs[2].text
+    retriever = rag.DenseRetriever(rag.chunk_documents(docs), rag.HashingEmbedder())
+    retriever.store.save(str(tmp_path / "store"))  # the metadata of path objects can be saved
+    retriever.store = vdb.VectorStore.load(str(tmp_path / "store"))
+    assert retriever.search("Title b", 1)[0][0] == 1
+    assert retriever.search("Title", 3, where={"doc_id": paths[0]})[0][0] == 0
+    (tmp_path / "old.txt").write_bytes("café".encode("latin-1"))
+    with pytest.raises(UnicodeDecodeError, match="old.txt"):
+        rag.load_documents([tmp_path / "old.txt"])
+    assert rag.load_documents([tmp_path / "old.txt"], encoding="latin-1")[0].text == "café"
+
+
+def test_an_embedder_or_labels_of_the_wrong_size():
+    chunks = [rag.Chunk(str(i), str(i), f"word{i}", 0, 1) for i in range(3)]
+    for wrong in (np.ones(4), np.ones((2, 4))):
+        with pytest.raises(ValueError, match="one row per text"):
+            rag.DenseRetriever(chunks, lambda texts, wrong=wrong: wrong)
+    with pytest.raises(ValueError, match="differ in length: 2 and 1"):
+        rag.evaluate_retrieval(rag.HybridRetriever(chunks), ["word1", "word2"], [{1}])
+
+
 def test_rag_pipeline_prompt_and_citations():
     docs = [rag.Document("a", "The reset password page is at /account/reset. Codes expire after 15 minutes."),
             rag.Document("b", "Invoices are emailed on the first day of each month.")]
@@ -149,7 +246,7 @@ def test_rag_pipeline_prompt_and_citations():
 
 
 def test_llm_generator_returns_only_new_text():
-    from axyvora.llm import CausalLM, LLMConfig
+    from axyvora.llm import CausalLM, GenerationConfig, LLMConfig, generate
 
     class ByteTokenizer:
         vocab_size = 256
@@ -166,6 +263,17 @@ def test_llm_generator_returns_only_new_text():
                            num_layers=1, num_heads=2, num_kv_heads=1, max_position_embeddings=256))
     out = rag.llm_generator(m, tok, max_new_tokens=5, eos_token_id=None)("hello")
     assert isinstance(out, str) and not out.startswith("hello")
+
+    # The token that ends the text is not part of the answer.
+    sampling = {"max_new_tokens": 6, "do_sample": True, "seed": 1}
+    new = generate(m, np.array(tok.encode("hello")), eos_token_id=None, **sampling)[5:].tolist()
+    end = new[3]
+    expected = tok.decode(new[:new.index(end)])
+    assert rag.llm_generator(m, tok, eos_token_id=end, **sampling)("hello") == expected
+    assert rag.llm_generator(m, tok, config=GenerationConfig(eos_token_id=[end], **sampling))("hello") == expected
+    m.config.eos_token_id = end
+    assert rag.llm_generator(m, tok, **sampling)("hello") == expected
+    assert rag.llm_generator(m, tok, eos_token_id=None, **sampling)("hello") == tok.decode(new)
 
 
 # --------------------------------------------------------------------------- #
@@ -256,6 +364,70 @@ def test_gaussian_copula_fidelity_types_and_privacy(table):
     dcr = syn.distance_to_closest_record(tr, fake)
     assert dcr["exact_copies"] == 0 and dcr["ratio"] > 0.5
     assert syn.fidelity_report(tr, syn.GaussianCopula().fit(tr).sample(2000, seed=2))["mean_ks"] < 0.05
+
+
+def _customers(n=2500, seed=0):
+    rng = np.random.default_rng(seed)
+    return {"age": rng.integers(18, 90, n), "income": rng.lognormal(10, 1, n), "city": rng.choice(["a", "b", "c"], n)}
+
+
+def test_every_copied_record_is_counted():
+    real = _customers()
+    fake = {k: np.concatenate([v[:1500], w[:700]]) for (k, v), w in zip(real.items(), _customers(seed=1).values())}
+    report = syn.distance_to_closest_record(real, fake, max_rows=500)
+    assert report["exact_copies"] == 1500 and report["ratio"] < 1
+    copies = syn.distance_to_closest_record(real, {k: v[:300] for k, v in real.items()}, max_rows=2500)
+    assert copies["synthetic_to_real_median"] == 0 and copies["exact_copies"] == 300
+
+
+def test_tables_with_missing_values_and_other_containers():
+    rng = np.random.default_rng(2)
+    table = _customers()
+    table["income"] = np.where(rng.random(2500) < 0.1, np.nan, table["income"])
+    table["city"] = np.array([None if u < 0.1 else str(c) for u, c in zip(rng.random(2500), table["city"])], object)
+    table["paid"] = rng.random(2500) < 0.3
+    table["constant"] = np.ones(2500)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fake = syn.GaussianCopula().fit(table).sample(2000, seed=0)
+        report = syn.fidelity_report(table, fake)
+        closest = syn.distance_to_closest_record(table, fake)
+    assert set(fake["city"]) == {None, "a", "b", "c"} and fake["paid"].dtype == bool
+    assert np.isnan(fake["income"]).mean() == pytest.approx(0.1, abs=0.03)
+    assert report["mean_tvd"] < 0.03 and report["mean_ks"] < 0.04 and report["correlation_gap"] < 0.05
+    assert np.isfinite(list(closest.values())).all()
+
+    class Frame(dict):  # like a pandas DataFrame, where .values is an array
+        values = None
+
+    again = syn.GaussianCopula().fit(Frame(table)).sample(2000, seed=0)
+    np.testing.assert_array_equal(again["age"], fake["age"])
+    for bad, match in (({}, "at least one column"), ({"a": []}, "at least one column"),
+                       ({"a": [1, 2, 3], "b": [1]}, "differ in length")):
+        with pytest.raises(ValueError, match=match):
+            syn.GaussianCopula().fit(bad)
+    with pytest.raises(RuntimeError, match="fit"):
+        syn.GaussianCopula().sample(3)
+
+
+def test_smote_neighbours_without_all_distances_at_once():
+    rng = np.random.default_rng(0)
+    pts = 1e6 + rng.normal(size=(300, 5))
+    d = ((pts[:, None] - pts[None]) ** 2).sum(-1)
+    np.fill_diagonal(d, np.inf)
+    np.testing.assert_array_equal(syn._neighbours(pts, 4), np.argsort(d, axis=1)[:, :4])
+    same = syn._neighbours(np.ones((9, 2)), 3)
+    assert same.shape == (9, 3) and not (same == np.arange(9)[:, None]).any()
+    X = rng.normal(size=(8000, 20))
+    tracemalloc.start()
+    Xr, yr = syn.smote(X, np.arange(8000) >= 5000)  # 3000 x 3000 x 20 differences are 1.4 GB
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 300e6 and np.bincount(yr).tolist() == [5000, 5000] and len(Xr) == 10000
+    with pytest.raises(ValueError, match="NaN"):
+        syn.smote([[1.0], [np.nan], [2.0]], [0, 1, 0])
+    with pytest.raises(ValueError, match="k must be"):
+        syn.smote([[1.0], [3.0], [2.0]], [0, 1, 0], k=0)
 
 
 def test_smote_balances_with_interpolated_points():
