@@ -823,8 +823,9 @@ class _Lowering:
         if self.B < 1:
             raise ChainError("the program was exported with an empty batch")
         nodes = [Node(n.op, n.fn, list(n.inputs), dict(n.attrs), n.output, n.scope) for n in g0.nodes]
-        g, _ = optimize_graph(Graph(nodes, g0.inputs, g0.outputs, g0.constants),
-                              ("cse", "fold_affine", "fuse_normalization"))
+        g = Graph(nodes, g0.inputs, g0.outputs, g0.constants)
+        g.input_types = [(s.dtype, len(s.shape)) for s in prog.inputs]
+        g, _ = optimize_graph(g, ("cse", "fold_affine", "fuse_normalization"))
         rand = sorted({n.op for n in g.nodes if n.op in RANDOM_OPS})
         if rand:
             raise ChainError(f"random ops ({', '.join(rand)}) cannot be exported: the module would not match the model")

@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from typing import Any, Optional, Union
 
@@ -40,7 +42,7 @@ import numpy as np
 
 from . import _chain
 from ._version import __version__
-from .serialization import source_date_epoch, zip_entry
+from .serialization import _atomic_write, zip_entry
 
 __all__ = ["Target", "TARGETS", "FirmwareBuild", "FirmwareError", "targets", "build", "simulate", "verify", "bundle",
            "verify_bundle", "find_compiler"]
@@ -523,40 +525,73 @@ def bundle(build_or_dir: Union[FirmwareBuild, str], path: str, key: Optional[byt
     """
     directory = build_or_dir.directory if isinstance(build_or_dir, FirmwareBuild) else build_or_dir
     fw = _load_manifest(directory)
-    names = [f for f in fw["files"] if not f.endswith("_test.c")] + ["manifest.json"]
+    contents = {}
+    for f in [f for f in fw["files"] if not f.endswith("_test.c")] + ["manifest.json"]:
+        with open(os.path.join(directory, f), "rb") as src:
+            contents[f] = src.read()
     manifest = {"format": BUNDLE_FORMAT, "name": fw["name"], "version": version, "target": fw["target"],
-                "firmware": fw, "files": {f: _sha256(os.path.join(directory, f)) for f in names}}
+                "firmware": fw, "files": {f: hashlib.sha256(data).hexdigest() for f, data in contents.items()}}
     if key is not None:
         manifest["signature"] = _signature(manifest, key)
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for f in names:
-            if source_date_epoch() is None:
-                zf.write(os.path.join(directory, f), f)
-            else:  # SOURCE_DATE_EPOCH: fixed times and permissions, so the same firmware gives the same bundle
-                with open(os.path.join(directory, f), "rb") as src:
-                    zf.writestr(zip_entry(f, 0o644), src.read())
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for f, data in contents.items():
+            entry = zip_entry(f, 0o644)
+            if isinstance(entry, str):  # no SOURCE_DATE_EPOCH: the file's own time and permissions
+                entry = zipfile.ZipInfo.from_file(os.path.join(directory, f), f)
+                entry.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(entry, data)
         zf.writestr(zip_entry("bundle.json", 0o644), json.dumps(manifest, indent=2, sort_keys=True))
+    _atomic_write(path, buf.getvalue())  # an update server never sees half a bundle under this name
     return path
 
 
+def _bundle_manifest(zf: zipfile.ZipFile, path: str) -> dict:
+    from .deploy import _read_entry
+
+    names = zf.namelist()
+    if "bundle.json" not in names:
+        raise FirmwareError(f"{path} is not a firmware bundle (no bundle.json)")
+    manifest = json.loads(_read_entry(zf, "bundle.json"))
+    if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT:
+        raise FirmwareError(f"{path}: unsupported bundle format "
+                            f"{manifest.get('format') if isinstance(manifest, dict) else manifest!r}")
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not all(isinstance(d, str) for d in files.values()):
+        raise FirmwareError(f"{path}: the manifest has no table of file hashes")
+    # A zip can hold several entries of one name: Python reads the last, other tools the first, so the hash could
+    # vouch for other bytes than those that get flashed. Names with folders could be unpacked outside the target.
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise FirmwareError(f"{path}: {twice} occur more than once")
+    odd = sorted(n for n in names if n in ("", ".", "..") or any(c in n for c in "/\\:\0"))
+    if odd:
+        raise FirmwareError(f"{path}: {odd} are not plain file names")
+    if set(names) - {"bundle.json"} != set(files):
+        raise FirmwareError(f"bundle files {sorted(set(names) - {'bundle.json'})} do not match its manifest "
+                            f"{sorted(files)}")
+    return manifest
+
+
 def verify_bundle(path: str, key: Optional[bytes] = None) -> dict:
-    """Check a ``.axfw`` bundle's file hashes (and its signature when ``key`` is given); returns its manifest."""
-    with zipfile.ZipFile(path) as zf:
-        try:
-            manifest = json.loads(zf.read("bundle.json"))
-        except KeyError:
-            raise FirmwareError(f"{path} is not a firmware bundle (no bundle.json)") from None
-        if manifest.get("format") != BUNDLE_FORMAT:
-            raise FirmwareError(f"unsupported bundle format {manifest.get('format')!r}")
-        members = set(zf.namelist()) - {"bundle.json"}
-        if members != set(manifest["files"]):
-            raise FirmwareError(f"bundle files {sorted(members)} do not match its manifest {sorted(manifest['files'])}")
-        for f, digest in manifest["files"].items():
-            if hashlib.sha256(zf.read(f)).hexdigest() != digest:
-                raise FirmwareError(f"{f}: SHA-256 mismatch (the bundle was modified)")
-    if key is not None:
-        sig = manifest.get("signature")
-        if not sig or not hmac.compare_digest(sig, _signature(manifest, key)):
-            raise FirmwareError("bad or missing signature")
+    """Check a ``.axfw`` bundle's file hashes (and its signature when ``key`` is given); returns its manifest.
+
+    A damaged, modified or malformed bundle raises :class:`FirmwareError`.
+    """
+    from .deploy import _read_entry
+
+    try:
+        with zipfile.ZipFile(path) as zf:
+            manifest = _bundle_manifest(zf, path)
+            if key is not None:
+                sig = str(manifest.get("signature")).encode()
+                if not hmac.compare_digest(sig, _signature(manifest, key).encode()):
+                    raise FirmwareError("bad or missing signature")
+            for f, digest in manifest["files"].items():
+                if hashlib.sha256(_read_entry(zf, f)).hexdigest() != digest:
+                    raise FirmwareError(f"{f}: SHA-256 mismatch (the bundle was modified)")
+    except FirmwareError:
+        raise
+    except (zipfile.BadZipFile, zlib.error, ValueError, RuntimeError, EOFError) as e:
+        raise FirmwareError(f"{path} is not a readable firmware bundle: {e}") from None
     return manifest

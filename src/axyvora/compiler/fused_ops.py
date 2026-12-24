@@ -18,6 +18,12 @@ from ..ops._helpers import unbroadcast, xp_of
 __all__ = ["FusedLayerNorm", "FusedRMSNorm", "FusedElementwise", "UFUNC_OPS"]
 
 
+def _into(ufunc: Any, buf: Any, other: Any) -> Any:
+    """``ufunc(buf, other)``, written into ``buf`` (which must be ours) when the result has its shape and dtype."""
+    same = np.result_type(buf, other) == buf.dtype and np.broadcast_shapes(buf.shape, other.shape) == buf.shape
+    return ufunc(buf, other, out=buf) if same else ufunc(buf, other)
+
+
 def _axes(axis: Any, ndim: int) -> tuple:
     axis = (axis,) if isinstance(axis, (int, np.integer)) else tuple(axis)
     return tuple(int(a) % ndim for a in axis)
@@ -34,10 +40,10 @@ class FusedLayerNorm(Function):
         xc *= 1.0 / xp_of(x).sqrt(var + eps)
         i = 0
         if has_gamma:
-            xc *= affine[i]
+            xc = _into(xp_of(x).multiply, xc, affine[i])
             i += 1
         if has_beta:
-            xc += affine[i]
+            xc = _into(xp_of(x).add, xc, affine[i])
         return xc
 
     @staticmethod
@@ -74,9 +80,7 @@ class FusedRMSNorm(Function):
         xp = xp_of(x)
         ax = _axes(axis, x.ndim)
         out = x * (1.0 / xp.sqrt((x * x).mean(axis=ax, keepdims=True) + eps))
-        if w:
-            out *= w[0]
-        return out
+        return _into(xp.multiply, out, w[0]) if w else out
 
     @staticmethod
     def backward(ctx, g):
@@ -129,7 +133,8 @@ class FusedElementwise(Function):
                     last_use[k] = j
         for j, (op, attrs, args) in enumerate(program):
             operands = [inputs[k] if kind == "i" else vals[k] for kind, k in args]
-            uf = UFUNC_OPS.get(op)
+            floating = all(o.dtype.kind == "f" for o in operands)  # else a ufunc may differ from the op or its dtype
+            uf = UFUNC_OPS.get(op) if floating else None
             if uf is not None and len(operands) == uf[1]:
                 fn = getattr(xp, uf[0])
                 out = None
@@ -143,7 +148,7 @@ class FusedElementwise(Function):
                 res = fn(*operands, out=out) if out is not None else fn(*operands)
                 vals.append(res)
                 owned.append(isinstance(res, xp.ndarray))  # 0-d ufunc results are scalars
-            elif op == "Relu":
+            elif op == "Relu" and floating:
                 v, (kind, k) = operands[0], args[0]
                 inplace = kind == "s" and owned[k] and last_use.get(k) == j
                 res = xp.maximum(v, 0, out=v) if inplace else xp.maximum(v, 0).astype(v.dtype, copy=False)

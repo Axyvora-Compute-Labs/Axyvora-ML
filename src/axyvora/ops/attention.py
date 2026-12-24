@@ -8,7 +8,8 @@ primitive:
   never materialised for more than ``_BLOCK_ELEMS`` elements at a time
   (attention memory is O(block * Lk) instead of O(Lq * Lk));
 * grouped-query attention (fewer key/value heads than query heads, at axis -3)
-  is handled by broadcasting, without copying keys and values per group;
+  is handled by broadcasting, without copying keys and values per group; other
+  leading axes broadcast as in ``matmul``;
 * ``causal=True`` masks future keys with the convention used by KV-caches:
   query ``i`` sits at absolute position ``i + Lk - Lq``;
 * the backward pass is written with differentiable tensor operations, so the
@@ -17,6 +18,7 @@ primitive:
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -29,8 +31,11 @@ _BLOCK_ELEMS = 1 << 22  # max score-matrix elements materialised per block
 
 
 def _grouped(q: Any, k: Any) -> tuple[int, int]:
-    """(kv_heads, group size) when q has more heads than k at axis -3, else (0, 1)."""
-    if q.ndim >= 3 and k.ndim >= 3 and q.shape[-3] != k.shape[-3]:
+    """(kv_heads, group size) when q has more heads than k at axis -3, else (0, 1).
+
+    A size of 1 on either side is ordinary broadcasting: one set of queries for every batch row, or
+    one key/value head shared by all query heads."""
+    if q.ndim >= 3 and k.ndim >= 3 and q.shape[-3] != k.shape[-3] and 1 not in (q.shape[-3], k.shape[-3]):
         hq, hk = q.shape[-3], k.shape[-3]
         if hk == 0 or hq % hk:
             raise ValueError(f"query heads ({hq}) must be a multiple of key/value heads ({hk})")
@@ -70,16 +75,18 @@ def attention_forward(q: Any, k: Any, v: Any, mask: Any, scale: float, causal: b
         if mask is not None and mask.ndim >= 3:
             mask = _group_mask(xp, mask, hk, g)
     kt = xp.swapaxes(k, -1, -2)
-    lead = int(np.prod(np.broadcast_shapes(q.shape[:-2], k.shape[:-2]), dtype=np.int64))
-    block = max(1, min(lq, _BLOCK_ELEMS // max(1, lead * lk)))
-    out_dtype = np.result_type(q.dtype, v.dtype)
-    out_shape = np.broadcast_shapes(q.shape[:-2], v.shape[:-2]) + (lq, v.shape[-1])
-    out = xp.empty(out_shape, dtype=out_dtype)
+    batch = np.broadcast_shapes(q.shape[:-2], k.shape[:-2], () if mask is None else mask.shape[:-2])
+    block = max(1, min(lq, (STATE.attention_block or _BLOCK_ELEMS) // max(1, math.prod(batch) * lk)))
+    out_dtype = np.result_type(q.dtype, k.dtype, v.dtype)
+    out_shape = np.broadcast_shapes(batch, v.shape[:-2]) + (lq, v.shape[-1])
+    out = xp.empty(out_shape, dtype=out_dtype) if lk else xp.zeros(out_shape, dtype=out_dtype)
     neg = _neg(out_dtype)
     offset = lk - lq
     probs = None
     if keep_probs:
-        probs = xp.empty(np.broadcast_shapes(q.shape[:-2], k.shape[:-2]) + (lq, lk), dtype=out_dtype)
+        probs = xp.empty(batch + (lq, lk), dtype=out_dtype)
+    if lk == 0:  # nothing to attend to: a sum over no values
+        lq = 0
     for s in range(0, lq, block):
         e = min(lq, s + block)
         scores = matmul(q[..., s:e, :], kt) * scale

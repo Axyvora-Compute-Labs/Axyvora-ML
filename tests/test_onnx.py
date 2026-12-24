@@ -793,6 +793,120 @@ class TestForeignGraphs:
             np.testing.assert_allclose(sess.run(x), _ort_run(data, [x])[0], rtol=1e-6)
 
 
+    def test_operators_whose_results_were_wrong(self):
+        """Flatten with a negative axis gave another shape, large int64 quotients went through float64, x ** int64
+        and CumSum of int32 changed the type, TopK of unsigned integers put 0 first."""
+        big = 2 ** 62 + 1
+        nodes = [helper.make_node("Flatten", ["x"], ["f"], axis=-1),
+                 helper.make_node("Flatten", ["x"], ["f3"], axis=-3),
+                 helper.make_node("Div", ["a", "b"], ["d"]), helper.make_node("Pow", ["x", "e"], ["p"]),
+                 helper.make_node("Pow", ["i", "x0"], ["pi"]), helper.make_node("CumSum", ["i", "zero"], ["cs"]),
+                 helper.make_node("ReduceSum", ["i"], ["rs"], keepdims=0),
+                 helper.make_node("TopK", ["u", "k"], ["top", "at"]),
+                 helper.make_node("TopK", ["a", "k"], ["ta", "aa"])]
+        inits = [numpy_helper.from_array(np.array(v, t), n) for n, v, t in (
+            ("e", 2, np.int64), ("x0", 2.0, np.float32), ("zero", 0, np.int64), ("k", [3], np.int64))]
+        I64, I32, U8 = TensorProto.INT64, TensorProto.INT32, TensorProto.UINT8
+        data = _model(nodes, [_vi("x", [2, 3, 4]), _vi("a", [6], I64), _vi("b", [6], I64), _vi("i", [4], I32),
+                              _vi("u", [5], U8)],
+                      [_vi("f", None), _vi("f3", None), _vi("d", None, I64), _vi("p", None), _vi("pi", None, I32),
+                       _vi("cs", None, I32), _vi("rs", None, I32), _vi("top", None, U8), _vi("at", None, I64),
+                       _vi("ta", None, I64), _vi("aa", None, I64)], inits)
+        feeds = [f32(2, 3, 4), np.array([big, -big, 7, -7, np.iinfo(np.int64).min, 7]), np.array([1, 3, -2, 2, 5, 3]),
+                 np.array([1, -2, 3, 4], np.int32), np.array([0, 3, 255, 3, 7], np.uint8)]
+        imp = _compare_with_ort(data, feeds)
+        assert int(imp(*feeds)[2].numpy()[0]) == big
+        for got, want in zip(ax.onnx.load_session(data).run(*feeds), _ort_run(data, feeds)):
+            assert got.dtype == want.dtype
+            np.testing.assert_allclose(got, want, rtol=1e-5)
+
+    def test_training_mode_dropout_is_refused(self):
+        inits = [numpy_helper.from_array(np.array(0.5, np.float32), "r"), numpy_helper.from_array(np.array(True), "t")]
+        data = _model([helper.make_node("Dropout", ["x", "r", "t"], ["y"])], [_vi("x", [4])], [_vi("y", [4])], inits)
+        with pytest.raises(OnnxImportError, match="only inference mode"):
+            ax.onnx.load(data)(f32(4))
+
+
+@needs_ort
+@pytest.mark.filterwarnings("ignore")  # inf and nan are part of the inputs
+def test_official_operator_tests():
+    """The reference tests of the ``onnx`` package for every operator we import: right, or refused with a reason."""
+    from onnx.backend.test.case.node import collect_testcases
+
+    supported, checked, wrong = set(ax.onnx.supported_onnx_ops()), 0, []
+    # Values the test cannot hold us to: bfloat16 arrays need an extra package, random masks, float16 graphs spelled
+    # out in single ops (their expected values were computed in float32), and features newer than opset 24.
+    skip = ("bfloat16", "bf16", "training_dropout", "empty_set", "gemm_high_rank_transpose")
+    for case in collect_testcases():
+        graph = case.model.graph if case.kind == "node" and case.model is not None else None
+        if graph is None or not {n.op_type for n in graph.node} <= supported or any(k in case.name for k in skip) or (
+                "float16" in case.name or "fp16" in case.name) and "expanded" in case.name:
+            continue
+        for inputs, outputs in case.data_sets:
+            if any(isinstance(v, (list, dict)) or np.asarray(v).dtype.kind not in "biufc" for v in (*inputs, *outputs)):
+                continue
+            try:
+                got = ax.onnx.load(case.model.SerializeToString())(*[np.asarray(v) for v in inputs])
+            except OnnxImportError:
+                continue
+            checked += 1
+            got = [g.numpy() for g in (got if isinstance(got, tuple) else (got,))]
+            for g, w in zip(got, map(np.asarray, outputs)):
+                if (g.shape, g.dtype) != (w.shape, w.dtype) or not np.allclose(g, w, 1e-3, 1e-5, equal_nan=True):
+                    wrong.append(case.name)
+    assert not wrong and checked > 800
+
+
+def test_damaged_files_raise_value_error(tmp_path):
+    import random
+
+    data = ax.onnx.export(nn.Sequential(nn.Conv2d(1, 2, 3), nn.Flatten(), nn.Linear(8, 3)), f32(1, 1, 4, 4))
+    path = tmp_path / "m.onnx"
+    for damaged in (b"", b"\x08", data[:50], data[: len(data) // 2], data[:-1], b"PK\x03\x04 not onnx"):
+        path.write_bytes(damaged)
+        with pytest.raises((ValueError, OnnxImportError)):
+            ax.onnx.load(path)
+    path.write_bytes(data[:-1])
+    with pytest.raises(ValueError, match="m.onnx: not a valid ONNX file"):
+        ax.onnx.load(path)
+    rnd = random.Random(0)
+    for _ in range(600):  # one flipped bit: loads (e.g. another weight) or says what is wrong
+        flipped = bytearray(data)
+        flipped[rnd.randrange(len(data))] ^= 1 << rnd.randrange(8)
+        try:
+            ax.onnx.load(bytes(flipped))
+        except (ValueError, OnnxImportError):
+            pass
+        except TypeError as e:
+            assert "tensor" in str(e)
+
+
+@pytest.mark.parametrize("entry", [
+    {"offset": -8, "length": 8}, {"offset": 16, "length": -1}, {"offset": 20, "length": 8},
+    {"offset": 0, "length": 1 << 60},
+])
+def test_external_data_outside_of_the_file(tmp_path, entry):
+    """A negative length read the rest of the file, a huge one allocated it before reading."""
+    (tmp_path / "w.bin").write_bytes(f32(6).tobytes())
+    info = [{"key": k, "value": str(v)} for k, v in {"location": "w.bin", **entry}.items()]
+    weight = {"name": "w", "dims": [2], "data_type": 1, "data_location": 1, "external_data": info}
+    with pytest.raises(ValueError, match="outside of"):
+        _proto.tensor_to_numpy(weight, str(tmp_path))
+
+
+@needs_ort
+def test_last_position_of_a_dynamic_sequence():
+    """x[:, x.shape[1] - 1], the usual way to take the last token, failed to export with a dynamic sequence length."""
+    for fn in (lambda x: (x * 2)[:, x.shape[1] - 1], lambda x: (x * 2)[:, x.shape[1] - 2:, 1],
+               lambda x: x + ax.full((x.shape[0], 1, 4), x.shape[1], dtype=np.float32)):
+        data = ax.onnx.export(fn, f32(2, 5, 4), dynamic_axes={0: {0: "batch", 1: "seq"}})
+        for shape in ((2, 5, 4), (3, 7, 4), (1, 2, 4)):
+            x = f32(*shape)
+            want = fn(ax.tensor(x)).numpy()
+            np.testing.assert_allclose(_ort_run(data, [x])[0], want, rtol=1e-6)
+            np.testing.assert_allclose(ax.onnx.load(data)(x).numpy(), want, rtol=1e-6)
+
+
 @needs_ort
 def test_ort_reads_every_exported_example_model(tmp_path):
     """The `examples/15` workflow end to end: train-free model, int8, ONNX, ORT, Axyvora session."""

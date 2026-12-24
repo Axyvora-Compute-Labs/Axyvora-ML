@@ -28,6 +28,7 @@ from .._state import no_grad
 from .._tensor import OP_REGISTRY, Parameter, Tensor, _make
 from ..jit.tracer import trace_scope
 from ..nn.modules.module import Module, ParameterDict
+from ..ops._helpers import wide
 from ._proto import ONNX_TO_NP, AttrType, decode, tensor_to_numpy
 
 __all__ = ["load", "load_session", "load_program", "OnnxModel", "OnnxImportError", "supported_onnx_ops"]
@@ -145,7 +146,7 @@ def _round(c: _Ctx, ins: list, a: dict) -> Any:
     return _ap("Round", ins[0], decimals=0)
 
 
-_BINARY = {"Add": "Add", "Sub": "Sub", "Mul": "Mul", "Pow": "Pow", "Equal": "Equal", "Less": "Less",
+_BINARY = {"Add": "Add", "Sub": "Sub", "Mul": "Mul", "Equal": "Equal", "Less": "Less",
            "LessOrEqual": "LessEqual", "Greater": "Greater", "GreaterOrEqual": "GreaterEqual", "And": "LogicalAnd",
            "Or": "LogicalOr", "Xor": "LogicalXor"}
 
@@ -161,11 +162,29 @@ for _onnx, _op in _BINARY.items():
 @_k("Div")
 def _div(c: _Ctx, ins: list, a: dict) -> Any:
     x, y = ins
-    if x.dtype.kind in "iu":  # ONNX integer division truncates toward zero
-        q = _ap("Div", _ap("Cast", x, dtype=np.float64), _ap("Cast", y, dtype=np.float64))
-        q = _ap("Where", _ap("Less", q, _t(0.0)), _ap("Ceil", q), _ap("Floor", q))
-        return _ap("CastNoGrad", q, dtype=x.dtype)
+    if x.dtype.kind in "iu":  # ONNX integer division truncates toward zero; in integers, so it is exact
+        q = _ap("FloorDivide", x, y)
+        if x.dtype.kind == "u":
+            return q
+        up = _ap("LogicalAnd", _ap("NotEqual", _ap("Remainder", x, y), _zero(x)), _signs_differ(x, y))
+        return _ap("Where", up, _ap("Add", q, _t(np.ones((), x.dtype))), q)
     return _ap("Div", x, y)
+
+
+def _zero(x: Tensor) -> Tensor:
+    return _t(np.zeros((), x.dtype))
+
+
+def _signs_differ(x: Tensor, y: Tensor) -> Tensor:
+    return _ap("NotEqual", _ap("Less", x, _zero(x)), _ap("Less", y, _zero(y)))
+
+
+@_k("Pow")
+def _pow(c: _Ctx, ins: list, a: dict) -> Any:
+    x, y = ins  # the result has the type of the base, also for x ** 2 with an int64 exponent
+    if x.dtype.kind == "f":
+        return _ap("Pow", x, _cast_to(y, x.dtype))
+    return _cast_to(_ap("Pow", x, y), x.dtype)
 
 
 @_k("Mod")
@@ -178,8 +197,7 @@ def _mod(c: _Ctx, ins: list, a: dict) -> Any:
         q = _ap("Where", _ap("Less", q, _t(np.zeros((), x.dtype))), _ap("Ceil", q), _ap("Floor", q))
         return _ap("Sub", x, _ap("Mul", q, y))
     r = _ap("Remainder", x, y)
-    fix = _ap("LogicalAnd", _ap("NotEqual", r, _t(np.zeros((), x.dtype))),
-              _ap("NotEqual", _ap("Less", x, _t(np.zeros((), x.dtype))), _ap("Less", y, _t(np.zeros((), y.dtype)))))
+    fix = _ap("LogicalAnd", _ap("NotEqual", r, _zero(x)), _signs_differ(x, y))
     return _ap("Where", fix, _ap("Sub", r, y), r)
 
 
@@ -314,6 +332,12 @@ def _gelu(c: _Ctx, ins: list, a: dict) -> Any:
     return _ap("Gelu", ins[0], approximate=a.get("approximate", "none"))
 
 
+def _two_d(shape: tuple, axis: int) -> tuple:
+    """``shape`` as a matrix with the axes before ``axis`` as rows."""
+    rows = math.prod(shape[:axis])
+    return rows, -1 if rows else math.prod(shape[axis:])  # NumPy cannot infer a size next to a 0
+
+
 def _softmax_like(op: str) -> Kernel:
     def k(c: _Ctx, ins: list, a: dict) -> Any:
         x = ins[0]
@@ -321,7 +345,7 @@ def _softmax_like(op: str) -> Kernel:
             return _ap(op, x, axis=int(a.get("axis", -1)) % max(x.ndim, 1))
         axis = int(a.get("axis", 1)) % max(x.ndim, 1)  # opset < 13: coerce to 2-D at `axis`
         shape = x.shape
-        flat = _ap("Reshape", x, shape=(int(np.prod(shape[:axis], dtype=np.int64)), -1))
+        flat = _ap("Reshape", x, shape=_two_d(shape, axis))
         return _ap("Reshape", _ap(op, flat, axis=1), shape=tuple(shape))
 
     return k
@@ -520,10 +544,12 @@ def _batch_norm(c: _Ctx, ins: list, a: dict) -> Any:
 
 
 def _normalize(x: Tensor, axes: tuple, eps: float) -> Tensor:
+    dtype = x.dtype
+    x = wide(x)
     mu = _ap("Mean", x, axis=axes, keepdims=True)
     var = _ap("Var", x, axis=axes, keepdims=True, ddof=0)
     inv = _ap("Reciprocal", _ap("Sqrt", _ap("Add", var, _t(np.asarray(eps, dtype=x.dtype)))))
-    return _ap("Mul", _ap("Sub", x, mu), inv)
+    return _cast_to(_ap("Mul", _ap("Sub", x, mu), inv), dtype)
 
 
 @_k("LayerNormalization")
@@ -563,7 +589,8 @@ def _reduction(build: Callable[[Tensor, Optional[tuple], bool], Tensor]) -> Kern
         axes = _reduce_axes(c, ins, a, max(x.ndim, 1))
         if axes == ():
             return x
-        return build(x, axes, bool(a.get("keepdims", 1)))
+        y = build(x, axes, bool(a.get("keepdims", 1)))
+        return _cast_to(y, x.dtype)  # NumPy sums int32 in int64
 
     return k
 
@@ -604,9 +631,15 @@ def _topk(c: _Ctx, ins: list, a: dict) -> Any:
     x = ins[0]
     k = _ints(ins[1])[0] if len(ins) > 1 and ins[1] is not None else int(a["k"])
     axis = int(a.get("axis", -1)) % x.ndim
-    # always sorted: also a valid result when the model asks for sorted=0
-    key = _ap("Neg", x) if a.get("largest", 1) else x
-    order = _ap("ArgSort", key, axis=axis, descending=False)  # stable: ties keep the lower index first
+    # always sorted: also a valid result when the model asks for sorted=0. The sort is stable: ties keep the lower
+    # index first
+    if not a.get("largest", 1):
+        order = _ap("ArgSort", x, axis=axis, descending=False)
+    elif x.dtype.kind == "f":
+        order = _ap("ArgSort", _ap("Neg", x), axis=axis, descending=False)
+    else:  # -x does not exist for unsigned numbers and the smallest integer: sort the reversed input instead
+        order = _ap("ArgSort", _ap("Flip", x, axis=(axis,)), axis=axis, descending=True)
+        order = _ap("Sub", _t(np.asarray(x.shape[axis] - 1, order.dtype)), order)
     spec = tuple(slice(None) for _ in range(axis)) + (slice(0, k),)
     idx = order[spec]
     vals = _ap("TakeAlongAxis", x, idx, axis=axis)
@@ -619,7 +652,7 @@ def _cumsum(c: _Ctx, ins: list, a: dict) -> Any:
     axis = _ints(ins[1])[0] % x.ndim
     if a.get("reverse", 0):
         x = _ap("Flip", x, axis=(axis,))
-    y = _ap("Cumsum", x, axis=axis)
+    y = _cast_to(_ap("Cumsum", x, axis=axis), x.dtype)
     if a.get("exclusive", 0):
         y = _ap("Sub", y, x)
     if a.get("reverse", 0):
@@ -654,9 +687,10 @@ def _reshape(c: _Ctx, ins: list, a: dict) -> Any:
 @_k("Flatten")
 def _flatten(c: _Ctx, ins: list, a: dict) -> Any:
     x = ins[0]
-    axis = int(a.get("axis", 1)) % (x.ndim + 1)
-    lead = int(np.prod(x.shape[:axis], dtype=np.int64))
-    return _ap("Reshape", x, shape=(lead, -1))
+    axis = int(a.get("axis", 1))
+    if axis < 0:  # from the end, where axis == rank is allowed too: (everything, 1)
+        axis += x.ndim
+    return _ap("Reshape", x, shape=_two_d(x.shape, axis))
 
 
 @_k("Transpose")
@@ -856,6 +890,8 @@ def _eye_like(c: _Ctx, ins: list, a: dict) -> Any:
 def _dropout(c: _Ctx, ins: list, a: dict) -> Any:
     if c.n_outputs > 1:
         raise OnnxImportError("Dropout: the mask output is not supported")
+    if len(ins) > 2 and ins[2] is not None and _np(ins[2]).any():
+        raise OnnxImportError("Dropout: only inference mode is supported")
     return ins[0]  # inference: identity
 
 
@@ -863,6 +899,8 @@ def _dropout(c: _Ctx, ins: list, a: dict) -> Any:
 # quantization
 # --------------------------------------------------------------------------- #
 def _per_axis(v: Tensor, rank: int, axis: int) -> Tensor:
+    if v.ndim > 1:
+        raise OnnxImportError("blocked quantization (a scale per block) is not supported")
     if v.ndim == 0 or rank == 0:
         return v
     shape = [1] * rank
@@ -1075,19 +1113,28 @@ class OnnxModel(Module):
         return f"inputs=[{ins}], outputs=[{outs}], nodes={len(self.nodes)}, opset={self.opset}"
 
 
-def _read_model(source: Union[str, bytes, os.PathLike]) -> tuple[dict, str]:
-    if isinstance(source, (bytes, bytearray, memoryview)):
-        return decode("ModelProto", bytes(source)), ""
-    path = os.fspath(source)
-    with open(path, "rb") as f:
-        data = f.read()
-    return decode("ModelProto", data), os.path.dirname(os.path.abspath(path))
-
-
 def load(source: Union[str, bytes, os.PathLike]) -> OnnxModel:
-    """Import an ONNX model (path or bytes) as a differentiable :class:`OnnxModel` module."""
-    model, base_dir = _read_model(source)
-    return OnnxModel(model, base_dir)
+    """Import an ONNX model (path or bytes) as a differentiable :class:`OnnxModel` module.
+
+    A damaged or malformed file raises ``ValueError``; a valid model that uses something Axyvora
+    does not support raises :class:`OnnxImportError`.
+    """
+    where = base_dir = ""
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        data = bytes(source)
+    else:
+        path = os.fspath(source)
+        where, base_dir = f"{path}: ", os.path.dirname(os.path.abspath(path))
+        with open(path, "rb") as f:
+            data = f.read()
+    try:
+        model = decode("ModelProto", data)
+    except (ValueError, RecursionError) as e:
+        raise ValueError(f"{where}not a valid ONNX file, or a damaged one ({e})") from e
+    try:
+        return OnnxModel(model, base_dir)
+    except KeyError as e:
+        raise ValueError(f"{where}malformed ONNX model: a message has no field {e}") from e
 
 
 def load_program(source: Union[str, bytes, os.PathLike], dim_sizes: Optional[dict[str, int]] = None) -> Any:

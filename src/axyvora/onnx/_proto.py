@@ -21,6 +21,7 @@ __all__ = ["encode", "decode", "register_schemas", "SCHEMAS", "DataType", "AttrT
 
 # wire types
 _VARINT, _I64, _LEN, _I32 = 0, 1, 2, 5
+_WIRE = {"int": _VARINT, "float": _I32, "double": _I64, "str": _LEN, "bytes": _LEN, "msg": _LEN}
 
 
 class DataType:
@@ -238,6 +239,8 @@ def decode(msg_type: str, data: Any) -> dict:
         if spec is None:
             continue  # unknown field: skip
         name, kind, repeated = spec[0], spec[1], spec[2]
+        if wire != _WIRE[kind] and not (wire == _LEN and repeated):  # packed numbers come as one block
+            raise ValueError(f"malformed protobuf: field {name!r} of {msg_type} has wire type {wire}")
         if kind == "msg":
             value: Any = decode(spec[3], payload)
         elif kind == "str":
@@ -337,8 +340,12 @@ def _read_external(t: dict, base_dir: str) -> bytes:
     path = os.path.realpath(os.path.join(root, location))
     if os.path.commonpath([root, path]) != root:
         raise ValueError(f"external data path {location!r} escapes the model directory")
-    offset = int(info.get("offset", 0))
-    length = info.get("length")
     with open(path, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        offset = int(info.get("offset", 0))
+        length = int(info["length"]) if "length" in info else size - offset
+        if offset < 0 or length < 0 or offset + length > size:
+            raise ValueError(f"tensor {t.get('name', '')!r}: bytes {offset} to {offset + length} are outside of "
+                             f"{location!r} ({size} bytes)")
         f.seek(offset)
-        return f.read(int(length)) if length is not None else f.read()
+        return f.read(length)

@@ -32,7 +32,9 @@ from typing import Any, Optional
 
 import numpy as np
 
+from .._state import STATE
 from .._tensor import Tensor
+from ..serialization import _atomic_write
 from .passes import DEFAULT_PASSES
 
 __all__ = ["autotune", "TunedModel", "cache_path"]
@@ -69,10 +71,8 @@ class TunedModel:
     from_cache: bool = False
 
     def __call__(self, *args: Any) -> Any:
-        from ..ops import attention as _attn
-
-        prev = _attn._BLOCK_ELEMS
-        _attn._BLOCK_ELEMS = int(self.config["attention_block"])
+        prev = STATE.attention_block
+        STATE.attention_block = int(self.config["attention_block"])  # of this thread: others keep theirs
         try:
             if self.config.get("threads"):
                 from threadpoolctl import threadpool_limits  # type: ignore
@@ -81,7 +81,7 @@ class TunedModel:
                     return self.compiled(*args)
             return self.compiled(*args)
         finally:
-            _attn._BLOCK_ELEMS = prev
+            STATE.attention_block = prev
 
     @property
     def speedup(self) -> Optional[float]:
@@ -181,7 +181,6 @@ def autotune(model: Any, *example_inputs: Any, dynamic_batch: bool = True, repea
     best_cfg = best_so_far()
     best = {k: v for k, v in best_cfg.items() if k != "default"}
     if use_cache:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
         data = {}
         if os.path.exists(path):
             try:
@@ -190,10 +189,7 @@ def autotune(model: Any, *example_inputs: Any, dynamic_batch: bool = True, repea
             except (OSError, ValueError):
                 data = {}
         data[key] = best
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(tmp, path)
+        _atomic_write(path, json.dumps(data).encode())
     return TunedModel(compiled_by_passes[tuple(best["passes"])], best, table, False)
 
 
