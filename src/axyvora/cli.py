@@ -580,25 +580,21 @@ def _cmd_accel(args: argparse.Namespace) -> int:
 def _cmd_quantum(args: argparse.Namespace) -> int:
     from . import quantum
 
-    try:
-        with open(args.circuit, encoding="utf-8") as f:
-            qc = quantum.qasm.loads(f.read())
-        if args.action == "draw":
-            text = qc.draw()
-            try:
-                text.encode(sys.stdout.encoding or "utf-8")
-            except UnicodeEncodeError:
-                from .quantum._draw import ASCII
+    with open(args.circuit, encoding="utf-8") as f:
+        qc = quantum.qasm.loads(f.read())
+    if args.action == "draw":
+        text = qc.draw()
+        try:
+            text.encode(sys.stdout.encoding or "utf-8")
+        except UnicodeEncodeError:
+            from .quantum._draw import ASCII
 
-                text = text.translate(ASCII)
-            print(text)
-            return 0
-        if args.error:
-            qc = quantum.NoiseModel(one_qubit=args.error / 10, two_qubit=args.error).apply(qc)
-        counts = qc.counts(args.shots, args.seed)
-    except (OSError, UnicodeDecodeError, ValueError, MemoryError) as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
+            text = text.translate(ASCII)
+        print(text)
+        return 0
+    if args.error:
+        qc = quantum.NoiseModel(one_qubit=args.error / 10, two_qubit=args.error).apply(qc)
+    counts = qc.counts(args.shots, args.seed)
     if args.json:
         print(json.dumps(counts))
     else:
@@ -906,8 +902,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 141
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError, ImportError, RuntimeError, OverflowError, EOFError, zipfile.BadZipFile,
-            LookupError) as e:
+    except (OSError, ValueError, ImportError, RuntimeError, OverflowError, MemoryError, EOFError,
+            zipfile.BadZipFile, LookupError) as e:
         text = str(e.args[0]) if isinstance(e, KeyError) and e.args else str(e)
         if os.environ.get("AXYVORA_TRACEBACK") or (isinstance(e, KeyError) and " " not in text):
             raise  # a bare key is a bug, not a message

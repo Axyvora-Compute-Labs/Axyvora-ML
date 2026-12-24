@@ -635,5 +635,5 @@ def test_cli(tmp_path, capsys):
     run = subprocess.run([sys.executable, "-m", "axyvora", "quantum", "draw", str(path)], capture_output=True, env=env)
     assert run.returncode == 0 and b"-H-*-" in run.stdout, run.stderr
     path.write_text("not qasm")
-    assert cli.main(["quantum", "run", str(path)]) == 1
+    assert cli.main(["quantum", "run", str(path)]) == 2
     assert "OpenQASM 2.0" in capsys.readouterr().err

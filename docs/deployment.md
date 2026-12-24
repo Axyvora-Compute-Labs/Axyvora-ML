@@ -557,18 +557,38 @@ The repository ships a `Dockerfile` for a slim serving image:
 
 ```bash
 docker build -t axyvora-serve .
-docker run -p 8080:8080 -v "$PWD/models:/models" axyvora-serve digits=/models/digits.axm
+docker run -p 8080:8080 -v "$PWD/models:/models:ro" axyvora-serve digits=/models/digits.axm
 ```
 
 The container runs as a non-root user, binds `0.0.0.0:8080` and handles `SIGTERM` gracefully (stops
-accepting requests, finishes in-flight batches).
+accepting requests, finishes in-flight batches). Docker kills a container 10 seconds after `docker stop`; use
+`docker stop -t 30` if requests can take longer than that.
+
+## Command line and environment variables
+
+`axyvora` commands exit with 0 on success and with 2 for a wrong argument or an error, which is one line on
+stderr (`error: ...`; with `AXYVORA_TRACEBACK=1`, the traceback). Commands that check something exit with 1 when
+the check fails: `audit --fail-on`, `bundle verify`, `suite doctor` and `firmware`.
+
+| Variable | Read by | Meaning |
+|---|---|---|
+| `AXYVORA_API_KEYS`, `AXYVORA_ADMIN_KEYS` | `axyvora serve` | comma-separated keys, see [Authentication](#authentication) |
+| `AXYVORA_OP_MODULES` | everything that loads model files | your own modules with operators, see [Security notes](#security-notes) |
+| `AXYVORA_CACHE_DIR` | compiled C++ and Cython kernels, `autotune` results | default `~/.cache/axyvora` |
+| `AXYVORA_DATA` | `axyvora.data.datasets` | where downloaded data sets are kept, default `~/.cache/axyvora/datasets` |
+| `AXYVORA_FIRMWARE_KEY` | `axyvora firmware` | key that signs and checks firmware bundles |
+| `AXYVORA_RANK`, `AXYVORA_WORLD_SIZE` | `axyvora.distributed` | set for each worker by `launch` |
+| `AXYVORA_TRACEBACK` | `axyvora` | show the traceback of an error |
+| `ORT_DISABLE_TELEMETRY` | ONNX Runtime | set to `1` by Axyvora ML unless you set it |
+| `SOURCE_DATE_EPOCH` | exports, bundles, wheels | fixed time stamp for byte-identical files |
 
 ## Security notes
 
 * Model and checkpoint files never execute code when loaded: there is no pickle, and an operator name in a file
   never imports a module. If your model uses your own operators, ship them as an `axyvora.ops`
   [plugin](extending.md), import their module before loading, or allow it by name for the command-line tools:
-  `AXYVORA_OP_MODULES=my_ops axyvora serve model.axm`. ONNX files are parsed by Axyvora's own protobuf decoder; external-data paths that point outside the model's directory are rejected. Still, only serve models you trust:
+  `AXYVORA_OP_MODULES=my_ops axyvora serve model.axm`. ONNX files are parsed by Axyvora's own protobuf decoder;
+  external-data paths that point outside the model's directory are rejected. Still, only serve models you trust:
   a malicious graph can request large allocations.
 * The server does not terminate TLS and has no rate limiting: run behind a reverse proxy / API gateway for
   those. Enable `APIKeyAuth` (or your own authenticator) whenever the server is reachable beyond localhost;
