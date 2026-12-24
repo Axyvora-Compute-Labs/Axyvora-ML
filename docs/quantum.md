@@ -34,7 +34,8 @@ y.sum().backward()
 * Angles are numbers, entries of a `Param`, or sums and products of them: `2 * w[0] + 0.3`, `x[0] * x[1]`.
 * Parameters broadcast over leading batch dimensions.
 * Gates: `x y z h s sdg t tdg sx`, `rx ry rz p u`, `cx cy cz ch swap iswap ccx ccz cswap`,
-  `crx cry crz cp rxx ryy rzz`, `pauli_rot(angle, "XZY", wires)` and `unitary(matrix, wires)`.
+  `crx cry crz cp rxx ryy rzz`, `mcp(angle, wires)` and `mcx(controls, target)` with any number of controls,
+  `pauli_rot(angle, "XZY", wires)` and `unitary(matrix, wires)`.
 * `expval`, `probs`: differentiable functions. `state`, `sample`, `counts`: NumPy results.
 * `compose`, `inverse`, `copy`, `depth`, `count_ops`, `draw`.
 

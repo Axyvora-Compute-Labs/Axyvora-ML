@@ -38,6 +38,26 @@ _FROM_Z = {"X": [("h",)], "Y": [("h",), ("s",)], "Z": []}
 _TO_Z = {"X": [("h",)], "Y": [("sdg",), ("h",)], "Z": []}
 
 
+def _pauli_words(op: Any) -> list:
+    """A Pauli rotation as commuting ones without controls: ``[(share of the angle, qubits, word)]``.
+
+    A control is ``(1 +- Z) / 2``, so each one doubles the number of words (the word without letters is a
+    global phase and is left out).
+    """
+    word = op.word or op.name[1:].upper()
+    if sum(f in "01" for f in word) > 10:
+        raise CircuitError(f"a gate with {sum(f in '01' for f in word)} controls would need more than a thousand "
+                           "rotations in OpenQASM: at most 10 can be exported")
+    out: list = [(1.0, (), "")]
+    for q, f in zip(op.wires, word):
+        if f in "XYZ":
+            out = [(c, w + (q,), p + f) for c, w, p in out]
+        else:
+            sign = 1 if f == "0" else -1
+            out = [(c * s, w + e, p + z) for c, w, p in out for s, e, z in ((0.5, (), ""), (0.5 * sign, (q,), "Z"))]
+    return [t for t in out if t[1]]
+
+
 def _zyz(m: np.ndarray) -> tuple:
     """``(theta, phi, lam)`` with ``m`` equal to ``u3(theta, phi, lam)`` up to a global phase."""
     theta = 2 * math.atan2(abs(m[1, 0]), abs(m[0, 0]))
@@ -119,19 +139,19 @@ def dumps(circuit: Circuit, version: int = 2, measure: bool = True, **params: An
                 emit("cx", w)
                 emit("ry", (w[1],), angle(op.angle, -0.5))
                 emit("cx", w)
-        elif op.name in ("rxx", "ryy", "rzz", "pauli"):  # basis change, parity, rotation, and back
-            word = op.word or op.name[1:].upper()
-            for q, p in zip(w, word):
-                for (g,) in _TO_Z[p]:
-                    emit(g, (q,))
-            for a, b in zip(w, w[1:]):
-                emit("cx", (a, b))
-            emit("rz", (w[-1],), angle(op.angle))
-            for a, b in reversed(list(zip(w, w[1:]))):
-                emit("cx", (a, b))
-            for q, p in zip(w, word):
-                for (g,) in _FROM_Z[p]:
-                    emit(g, (q,))
+        elif op.name in ("rxx", "ryy", "rzz", "pauli"):
+            for part, wires, word in _pauli_words(op):  # basis change, parity, rotation, and back
+                for q, p in zip(wires, word):
+                    for (g,) in _TO_Z[p]:
+                        emit(g, (q,))
+                for pair in zip(wires, wires[1:]):
+                    emit("cx", pair)
+                emit("rz", wires[-1:], angle(op.angle, part))
+                for pair in reversed(list(zip(wires, wires[1:]))):
+                    emit("cx", pair)
+                for q, p in zip(wires, word):
+                    for (g,) in _FROM_Z[p]:
+                        emit(g, (q,))
         elif op.name == "unitary" and len(w) == 1:
             from .circuit import _matrix_data
 

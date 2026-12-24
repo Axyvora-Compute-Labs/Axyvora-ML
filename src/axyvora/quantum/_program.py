@@ -20,15 +20,16 @@ matrices of the fixed gates, so a gate is defined in one place only.
 
 from __future__ import annotations
 
-import functools
 import math
 import re
-from typing import NamedTuple, Optional
+import threading
+from collections import OrderedDict
+from typing import Any, Callable, NamedTuple, Optional
 
 import numpy as np
 
-__all__ = ["CircuitError", "Fixed", "Rotation", "Instruction", "Program", "FIXED", "ROTATIONS", "CHANNELS",
-           "MAX_QUBITS", "parse", "format_instruction", "channel_kraus", "rotation_spec", "shift_rule"]
+__all__ = ["CircuitError", "SizedCache", "Fixed", "Rotation", "Instruction", "Program", "FIXED", "ROTATIONS",
+           "CHANNELS", "MAX_QUBITS", "parse", "format_instruction", "channel_kraus", "rotation_spec", "shift_rule"]
 
 #: a hard limit against typos and hostile files: 2**30 amplitudes already need 16 GiB
 MAX_QUBITS = 30
@@ -36,6 +37,32 @@ MAX_QUBITS = 30
 
 class CircuitError(ValueError):
     """A circuit, observable or program is invalid."""
+
+
+class SizedCache:
+    """Compiled objects by key, the least recently used dropped once they hold more than ``limit`` bytes.
+
+    Objects are shared between threads, so they must not change after ``make`` returns them.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self.limit, self.used = limit, 0
+        self._items: "OrderedDict[Any, tuple]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: Any, make: Callable[[], Any], size: Callable[[Any], int]) -> Any:
+        with self._lock:
+            if key in self._items:
+                self._items.move_to_end(key)
+                return self._items[key][0]
+        value = make()  # not under the lock: another thread may make the same object, which costs only time
+        with self._lock:
+            if key not in self._items:
+                self._items[key] = value, size(value)
+                self.used += self._items[key][1]
+                while self.used > self.limit and len(self._items) > 1:
+                    self.used -= self._items.popitem(last=False)[1][1]
+            return self._items[key][0]
 
 
 class Fixed(NamedTuple):
@@ -184,9 +211,15 @@ def format_instruction(ins: Instruction) -> str:
 _INSTRUCTION = re.compile(r"([a-z][a-z0-9_]*)(?:\[([XYZ01]+)\])?(?:\(([^()]*)\))?((?:\s+\d+)+)")
 
 
-@functools.lru_cache(maxsize=512)
+_PROGRAMS = SizedCache(1 << 25)
+
+
 def parse(text: str) -> Program:
-    """Parse and check a program; the errors name the instruction."""
+    """Parse and check a program (cached); the errors name the instruction."""
+    return _PROGRAMS.get(text, lambda: _parse(text), lambda p: 8 * len(text))  # about what its objects take
+
+
+def _parse(text: str) -> Program:
     parts = [p.strip() for p in text.split(";") if p.strip()]
     head = re.fullmatch(r"qubits\s+(\d+)", parts[0]) if parts else None
     if head is None:

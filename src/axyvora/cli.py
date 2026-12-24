@@ -538,7 +538,14 @@ def _cmd_quantum(args: argparse.Namespace) -> int:
         with open(args.circuit, encoding="utf-8") as f:
             qc = quantum.qasm.loads(f.read())
         if args.action == "draw":
-            print(qc.draw())
+            text = qc.draw()
+            try:
+                text.encode(sys.stdout.encoding or "utf-8")
+            except UnicodeEncodeError:
+                from .quantum._draw import ASCII
+
+                text = text.translate(ASCII)
+            print(text)
             return 0
         if args.error:
             qc = quantum.NoiseModel(one_qubit=args.error / 10, two_qubit=args.error).apply(qc)

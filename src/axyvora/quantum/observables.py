@@ -2,7 +2,7 @@
 
 ::
 
-    from axyvora.quantum import X, Z, hamiltonians
+    from axyvora.quantum import X, Z
     h = -1.0 * Z(0) @ Z(1) - 0.5 * (X(0) + X(1))     # + - * and @ (the operator product)
     h.matrix(2)                                      # dense, for checks
     h.ground_state()                                 # exact energy and state, for small systems
@@ -17,7 +17,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 import numpy as np
 
-from ._program import MAX_QUBITS, CircuitError
+from ._program import MAX_QUBITS, CircuitError, SizedCache
 
 __all__ = ["Observable", "X", "Y", "Z", "I", "pauli"]
 
@@ -236,15 +236,20 @@ def _masks(word: Iterable, n: int) -> tuple:
     return x, s, (1, -1j, -1, 1j)[ys % 4]
 
 
-@functools.lru_cache(maxsize=128)
 def _signs(n: int, mask: int) -> np.ndarray:
     """``(-1)**parity(k & mask)`` for every basis state ``k`` (float64, read-only)."""
+    return _small_signs(n, mask) if n <= 12 else _make_signs(n, mask)  # large ones are not worth the memory
+
+
+def _make_signs(n: int, mask: int) -> np.ndarray:
     out = np.ones(1)
     for q in range(n):
         out = np.concatenate([out, -out]) if mask >> q & 1 else np.concatenate([out, out])
     out.flags.writeable = False
     return out
 
+
+_small_signs = functools.lru_cache(maxsize=256)(_make_signs)
 
 _TERM = re.compile(r"([XYZ])(\d+)")
 
@@ -301,6 +306,11 @@ class Measurement:
         entries = sum(len(rows) for _, _, rows in self.groups) * self.size
         self._cache: Optional[list] = [self._rows(rows) for _, _, rows in self.groups] \
             if entries <= self.CACHE_LIMIT else None
+
+    @property
+    def nbytes(self) -> int:
+        cache = getattr(self, "_cache", None) or ()
+        return 1024 + sum(rows.nbytes for rows in cache)
 
     def _rows(self, rows: list) -> np.ndarray:
         """``(rows, 2**n)``: the diagonal of each output's terms, after the bit flips."""
@@ -399,7 +409,10 @@ def flip(state: np.ndarray, n: int, x: int) -> np.ndarray:
     return state.reshape(shape + [-1])[tuple(index)].reshape(state.shape)
 
 
-@functools.lru_cache(maxsize=128)
+_MEASUREMENTS = SizedCache(1 << 26)
+
+
 def measurement(text: str, n: int, density: bool, real: str) -> Measurement:
     """The compiled measurement (cached; it holds no per-call state)."""
-    return Measurement(text, n, density, np.dtype(real))
+    return _MEASUREMENTS.get((text, n, density, real), lambda: Measurement(text, n, density, np.dtype(real)),
+                             lambda m: m.nbytes)

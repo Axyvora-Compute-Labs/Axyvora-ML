@@ -24,7 +24,17 @@ from typing import Any, NamedTuple, Optional
 
 import numpy as np
 
-from ._program import CHANNELS, CircuitError, Program, channel_kraus, fixed_matrix, parse, rotation_spec
+from ._program import (
+    CHANNELS,
+    FIXED,
+    CircuitError,
+    Program,
+    SizedCache,
+    channel_kraus,
+    fixed_matrix,
+    parse,
+    rotation_spec,
+)
 from .observables import _signs, measurement
 
 __all__ = ["run", "run_vjp", "final_state", "Run"]
@@ -143,6 +153,9 @@ class RotationKernel:
         r *= np.repeat(c, 2)
         r += moved
 
+    def by_constant(self, a: np.ndarray, angle: float) -> None:
+        self(a, np.full(a.shape[-1], angle, dtype=a.real.dtype))
+
     def gradient(self, state: np.ndarray, lam: np.ndarray) -> np.ndarray:
         """``coef * Im <lam| G |state>`` for each batch element."""
         x = np.conj(lam.reshape(self.shape)[self.select])
@@ -160,17 +173,19 @@ class _Step(NamedTuple):
     slot: Optional[int]  #: the angle column of a rotation; None for constant steps
     wires: tuple
     factors: dict
-    coef: float
-    matrix: Optional[np.ndarray]
+    coef: float  #: for a constant rotation, multiplied by its angle
+    matrix: Optional[np.ndarray]  #: of a constant step; None if it is a rotation on many qubits
     channel: bool = False
 
 
 def _steps(program: Program) -> list:
     out = []
     for ins in program.instructions:
-        if ins.slot is not None:
+        many = len(ins.wires) > 3 and ins.name not in FIXED and ins.name != "unitary"
+        if ins.slot is not None or many:  # a matrix would have 4**wires entries
             spec = rotation_spec(ins)
-            out.append(_Step(ins.slot, ins.wires, dict(zip(ins.wires, spec.factors)), spec.coef, None))
+            coef = spec.coef if ins.slot is not None else spec.coef * ins.value
+            out.append(_Step(ins.slot, ins.wires, dict(zip(ins.wires, spec.factors)), coef, None))
         elif ins.name in CHANNELS:
             superop = sum(np.kron(k, np.conj(k)) for k in channel_kraus(ins.name, ins.data))
             out.append(_Step(None, ins.wires, {}, 0.0, np.asarray(superop, dtype=np.complex128), True))
@@ -189,13 +204,31 @@ class _Engine:
         self.cdtype = cdtype
         self.rdtype = np.dtype(np.float32 if cdtype == np.complex64 else np.float64)
 
-    def _kernels(self, matrix: np.ndarray, wires: tuple, channel: bool = False) -> list:
+    @property
+    def nbytes(self) -> int:
+        """Memory of the compiled circuit, for the cache."""
+        return 1024 * (1 + self.n_angles)
+
+    def _kernels(self, st: _Step, inverse: bool = False) -> list:
         """A constant gate or channel as kernels on the simulated vector."""
-        if channel:
-            return [MatrixKernel(matrix, wires + tuple(w + self.n for w in wires), self.n_axes)]
-        out = [MatrixKernel(matrix, wires, self.n_axes)]
+        if st.matrix is None:
+            angle = -1.0 if inverse else 1.0
+            return [functools.partial(k.by_constant, angle=angle) for k in self._rotations(st)]
+        matrix = st.matrix.conj().T if inverse else st.matrix
+        if st.channel:
+            return [MatrixKernel(matrix, st.wires + tuple(w + self.n for w in st.wires), self.n_axes)]
+        out = [MatrixKernel(matrix, st.wires, self.n_axes)]
         if self.density:  # rho -> U rho U^dagger
-            out.append(MatrixKernel(np.conj(matrix), tuple(w + self.n for w in wires), self.n_axes))
+            out.append(MatrixKernel(np.conj(matrix), tuple(w + self.n for w in st.wires), self.n_axes))
+        return out
+
+    def _rotations(self, st: _Step) -> list:
+        """A rotation as kernels that take the angle."""
+        out = [RotationKernel(st.factors, st.coef, self.n_axes, self.rdtype)]
+        if self.density:  # the conjugate gate on the columns: Y* = -Y
+            sign = -1 if sum(f == "Y" for f in st.factors.values()) % 2 else 1
+            columns = {w + self.n: f for w, f in st.factors.items()}
+            out.append(RotationKernel(columns, -sign * st.coef, self.n_axes, self.rdtype))
         return out
 
     def initial(self, batch: int, amplitudes: Optional[np.ndarray]) -> np.ndarray:
@@ -225,15 +258,9 @@ class GateEngine(_Engine):
         self.steps = []
         for st in _steps(program):
             if st.slot is None:
-                self.steps.append((None, self._kernels(st.matrix, st.wires, st.channel),
-                                   self._kernels(st.matrix.conj().T, st.wires, st.channel), st.channel))
-                continue
-            kernels = [RotationKernel(st.factors, st.coef, self.n_axes, self.rdtype)]
-            if self.density:  # the conjugate gate on the columns: Y* = -Y
-                sign = -1 if sum(f == "Y" for f in st.factors.values()) % 2 else 1
-                columns = {w + self.n: f for w, f in st.factors.items()}
-                kernels.append(RotationKernel(columns, -sign * st.coef, self.n_axes, self.rdtype))
-            self.steps.append((st.slot, kernels, None, False))
+                self.steps.append((None, self._kernels(st), self._kernels(st, inverse=True), st.channel))
+            else:
+                self.steps.append((st.slot, self._rotations(st), None, False))
         self.first = next((i for i, st in enumerate(self.steps) if st[0] is not None), len(self.steps))
 
     def forward(self, theta: np.ndarray, amplitudes: Optional[np.ndarray], keep: bool) -> tuple:
@@ -289,14 +316,18 @@ class LayerEngine(_Engine):
             m = np.eye(self.dim, dtype=np.complex128)
             enter = bases[i - 1] if i else {}  # out of the basis of the rotations before ...
             leave = bases[i] if i < len(bases) else {}  # ... into the basis of those after
-            sequence = [(_BASIS[b], (q,), False) for q, b in enter.items() if b != "Z"]
-            sequence += [(st.matrix, st.wires, st.channel) for st in gates]
-            sequence += [(_BASIS[b].conj().T, (q,), False) for q, b in leave.items() if b != "Z"]
-            for matrix, wires, channel in sequence:
-                for k in self._kernels(matrix, wires, channel):
+            sequence = [_Step(None, (q,), {}, 0.0, _BASIS[b]) for q, b in enter.items() if b != "Z"]
+            sequence += gates
+            sequence += [_Step(None, (q,), {}, 0.0, _BASIS[b].conj().T) for q, b in leave.items() if b != "Z"]
+            for st in sequence:
+                for k in self._kernels(st):
                     k(m)
             m[np.abs(m) < 1e-15] = 0  # rounding dust would keep a real matrix from being treated as real
             self.matrices.append(m.real.astype(self.rdtype) if not np.any(m.imag) else m.astype(cdtype))
+
+    @property
+    def nbytes(self) -> int:
+        return 1024 + sum(m.nbytes for m in self.matrices) + sum(w.nbytes for _, w in self.layers)
 
     @staticmethod
     def _schedule(steps: list) -> tuple:
@@ -368,9 +399,15 @@ class LayerEngine(_Engine):
         return grads, lam
 
 
-@functools.lru_cache(maxsize=64)
+_ENGINES = SizedCache(1 << 27)
+
+
 def engine(text: str, cdtype: str) -> _Engine:
     """The compiled engine of a program (cached; it holds no per-call state, so threads can share it)."""
+    return _ENGINES.get((text, cdtype), lambda: _compile(text, cdtype), lambda e: e.nbytes)
+
+
+def _compile(text: str, cdtype: str) -> _Engine:
     program = parse(text)
     dim = 1 << (2 * program.n_qubits if program.noisy else program.n_qubits)
     if dim <= LAYER_DIM:

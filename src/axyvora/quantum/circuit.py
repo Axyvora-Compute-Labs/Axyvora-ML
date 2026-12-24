@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import keyword
 import math
 from typing import Any, Iterable, Iterator, Optional, Sequence, Union
 
@@ -102,6 +103,10 @@ def _entry_name(name: str, shape: tuple, index: int) -> str:
     return f"{name}[{','.join(str(int(i)) for i in np.unravel_index(index, shape))}]" if shape else name
 
 
+#: options of the methods that take the parameters by name
+_RESERVED = ("self", "shots", "seed", "version", "measure")
+
+
 class Param:
     """A named array of circuit parameters: ``w = Param("w", (2, 3))``, then ``w[0, 1]`` in a gate.
 
@@ -112,8 +117,9 @@ class Param:
     __array_ufunc__ = None
 
     def __init__(self, name: str, shape: Union[int, Sequence[int]] = ()) -> None:
-        if not isinstance(name, str) or not name.isidentifier():
-            raise CircuitError(f"a parameter name is a Python identifier, got {name!r}")
+        if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name) or name in _RESERVED:
+            raise CircuitError(f"a parameter name is a Python identifier, no keyword and none of "
+                               f"{', '.join(_RESERVED)}; got {name!r}")
         self.name = name
         self.root = (shape,) if isinstance(shape, (int, np.integer)) else tuple(int(s) for s in shape)
         if any(s < 1 for s in self.root):
@@ -387,6 +393,20 @@ class Circuit:
         if len(word) != len(wires) or not word or any(p not in "XYZ" for p in word):
             raise CircuitError(f"pauli_rot: {word!r} needs one letter X, Y or Z for each of the qubits {wires}")
         return self._add("pauli", tuple(wires), angle, word=word)
+
+    def mcp(self, angle: Any, wires: Sequence[int]) -> "Circuit":
+        """Phase ``exp(i angle)`` where all ``wires`` are 1: a phase gate with any number of controls (symmetric)."""
+        return self._projector("1" * len(tuple(wires)), wires, angle)
+
+    def mcx(self, controls: Sequence[int], target: int) -> "Circuit":
+        """X on ``target`` where all ``controls`` are 1."""
+        return self.h(target).mcp(math.pi, (*controls, target)).h(target)
+
+    def _projector(self, bits: str, wires: Sequence[int], angle: Any) -> "Circuit":
+        """Phase ``exp(i angle)`` where ``wires`` read ``bits``."""
+        if not bits:
+            raise CircuitError("a controlled phase needs at least one qubit")
+        return self._add("pauli", tuple(wires), -2.0 * Angle.of(angle), word=bits)
 
     def unitary(self, matrix: Any, wires: Wires) -> "Circuit":
         """A constant unitary matrix; the first qubit is the most significant bit of its index."""

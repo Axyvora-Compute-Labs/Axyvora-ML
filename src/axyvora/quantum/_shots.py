@@ -27,15 +27,13 @@ def measurement_groups(observables: list) -> list:
     """
     words = sorted({w for o in observables for w in o.terms if w}, key=lambda w: (-len(w), w))
     groups: list = []
-    for w in words:
-        for bases, _members in groups:
-            if all(bases.get(q, p) == p for q, p in w):
-                break
-        else:
-            bases, members = {}, []
-            groups.append((bases, members))
-        bases.update(dict(w))
-        members.append(w)
+    for word in words:
+        group = next((g for g in groups if all(g[0].get(q, p) == p for q, p in word)), None)
+        if group is None:
+            group = ({}, [])
+            groups.append(group)
+        group[0].update(word)
+        group[1].append(word)
     return groups
 
 

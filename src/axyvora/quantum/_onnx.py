@@ -2,39 +2,24 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
 
 from ..onnx.export import OnnxExportError, register_op
-from ._program import fixed_matrix, parse, rotation_spec
+from ._program import FIXED, fixed_matrix, parse, rotation_spec
 from .observables import _masks, _parse_observable, _signs
 
 #: larger circuits would write index tables of 2**(n + 1) entries per gate into the file
 ONNX_MAX_QUBITS = 12
 
 
-def _pauli_terms(ins: Any) -> list:
-    """A gate as ``[(coefficient, (x, s, phase))]`` over Pauli words, from its matrix."""
-    m = fixed_matrix(ins)
-    k = len(ins.wires)
-    out = []
-    for i in range(4 ** k):
-        word = [(j, "IXYZ"[i >> (2 * (k - 1 - j)) & 3]) for j in range(k)]
-        word = [(j, p) for j, p in word if p != "I"]
-        x, s, phase = _masks(word, k)
-        rows = np.arange(1 << k)
-        c = np.sum(m[rows, rows ^ x] * np.conj(phase * _signs(k, s))) / (1 << k)  # tr(P^dagger m) / 2**k
-        if abs(c) > 1e-15:
-            out.append((complex(c), [(ins.wires[j], p) for j, p in word]))
-    return out
-
-
 def _lower_onnx(b: Any, n: Any) -> str:
     """The state as a real tensor ``(..., 2 * 2**n)`` (real parts, then imaginary parts).
 
-    A Pauli word permutes the amplitudes and changes signs, so every gate becomes a few Gather and Mul nodes,
-    and a rotation adds the Cos and Sin of its angle.
+    Gates that move amplitudes and multiply them by +-1 or +-i (most fixed gates, and the generators of all
+    rotations) are one Gather and one Mul. Other matrices are a MatMul over the gate's qubits.
     """
     program = parse(n.attrs["program"])
     if program.noisy:
@@ -44,29 +29,71 @@ def _lower_onnx(b: Any, n: Any) -> str:
                               f"got {program.n_qubits}; .axm files have no such limit")
     nq, size, dt = program.n_qubits, 1 << program.n_qubits, np.dtype(n.out_dtype)
     k = np.arange(size)
+    rank = n.in_ranks[0]
 
     def axes(v: int) -> str:
         return b.const([v], np.int64)
 
-    def word(x: str, terms: list, scale: complex) -> str:
-        """``scale * P |x>`` for a real or imaginary scale."""
-        flips, s, phase = _masks(terms, nq)
-        c = scale * phase
-        sign = _signs(nq, s)
-        source = k ^ flips
-        if abs(c.imag) <= 1e-15 * abs(c):
-            index, factor = np.concatenate([source, source + size]), np.concatenate([sign, sign]) * c.real
-        else:  # i * (re + i im) = -im + i re
-            index, factor = np.concatenate([source + size, source]), np.concatenate([-sign, sign]) * c.imag
-        if np.any(index != np.arange(2 * size)):
-            x = b.node("Gather", [x, b.const(index, np.int64)], axis=-1)
+    def gather(x: str, index: np.ndarray) -> str:
+        return x if np.array_equal(index, np.arange(2 * size)) else \
+            b.node("Gather", [x, b.const(index, np.int64)], axis=-1)
+
+    def scale(x: str, factor: np.ndarray) -> str:
         return x if np.all(factor == 1) else b.node("Mul", [x, b.const(factor.astype(dt))])
+
+    def permute(x: str, source: np.ndarray, c: np.ndarray) -> str:
+        """``y[k] = c[k] * x[source[k]]``, with every ``c[k]`` real or imaginary."""
+        real = np.abs(c.imag) <= np.abs(c.real)
+        index = np.concatenate([np.where(real, source, source + size), np.where(real, source + size, source)])
+        return scale(gather(x, index), np.concatenate([np.where(real, c.real, -c.imag), c.real + c.imag * ~real]))
+
+    def constant(x: str, m: np.ndarray, wires: tuple) -> str:
+        """A matrix on ``wires``."""
+        bits = [nq - 1 - w for w in wires]  # the gate's qubits as bit positions, most significant first
+        inner = np.zeros(size, dtype=np.int64)
+        for p in bits:
+            inner = inner * 2 + (k >> p & 1)
+        spread = np.array([sum((i >> j & 1) << p for j, p in enumerate(reversed(bits))) for i in range(len(m))])
+        rest = k & ~int(spread[-1])
+        if np.all((np.abs(m) > 1e-15).sum(axis=1) == 1):
+            source = np.argmax(np.abs(m), axis=1)
+            c = m[np.arange(len(m)), source]
+            if np.all(np.minimum(np.abs(c.real), np.abs(c.imag)) < 1e-15):
+                return permute(x, rest | spread[source[inner]], c[inner])
+        block = np.unique(rest)[:, None] | spread[None]  # (other qubits, gate's qubits) -> amplitude
+        order = np.concatenate([block, block + size], axis=1).reshape(-1)
+        matrix = np.block([[m.real.T, m.imag.T], [-m.imag.T, m.real.T]])
+        lead = [0] * (rank - 1)  # 0: keep the batch dimension
+        x = b.node("Reshape", [gather(x, order), b.const(lead + [len(block), 2 * len(m)], np.int64)])
+        x = b.node("MatMul", [x, b.const(matrix.astype(dt))])
+        return gather(b.node("Reshape", [x, b.const(lead + [2 * size], np.int64)]), np.argsort(order))
 
     def total(parts: list) -> str:
         out = parts[0]
         for p in parts[1:]:
             out = b.node("Add", [out, p])
         return out
+
+    def rotation(x: str, ins: Any) -> str:
+        """``exp(-i phi G) x = x + (cos(phi) - 1) P x + sin(phi) (-i G x)``; ``P`` selects where the controls hold."""
+        spec = rotation_spec(ins)
+        flips, s, phase = _masks([(q, f) for q, f in zip(ins.wires, spec.factors) if f in "XYZ"], nq)
+        holds = np.ones(size)
+        for q, f in zip(ins.wires, spec.factors):
+            if f in "01":
+                holds *= (k >> (nq - 1 - q) & 1) == int(f)
+        turned = permute(x, k ^ flips, -1j * phase * _signs(nq, s) * holds)
+        if ins.slot is None:
+            cos, sin = (b.scalar(v, dt) for v in (math.cos(spec.coef * ins.value), math.sin(spec.coef * ins.value)))
+        else:
+            phi = b.node("Mul", [b.node("Slice", [angles, axes(ins.slot), axes(ins.slot + 1), axes(-1)]),
+                                 b.scalar(spec.coef, dt)])
+            cos, sin = b.node("Cos", [phi]), b.node("Sin", [phi])
+        turned = b.node("Mul", [sin, turned])
+        if np.all(holds == 1):
+            return b.node("Add", [b.node("Mul", [cos, x]), turned])
+        change = b.node("Mul", [b.node("Sub", [cos, b.scalar(1, dt)]), scale(x, np.tile(holds, 2))])
+        return total([x, change, turned])
 
     angles = b.cast(n.inputs[0], n.in_dtypes[0], dt)
     if len(n.inputs) > 1:
@@ -75,39 +102,15 @@ def _lower_onnx(b: Any, n: Any) -> str:
     else:  # |0...0>, with the batch shape of the angles
         start = np.zeros(2 * size, dtype=dt)
         start[0] = 1
-        rank = n.in_ranks[0]
+        state = b.const(start)
         if rank > 1:
             lead = b.shape_slice(n.inputs[0], 0, rank - 1)
-            state = b.node("Expand", [b.const(start), b.node("Concat", [lead, axes(2 * size)], axis=0)])
-        else:
-            state = b.const(start)
+            state = b.node("Expand", [state, b.node("Concat", [lead, axes(2 * size)], axis=0)])
     for ins in program.instructions:
-        if ins.slot is None:
-            terms = _pauli_terms(ins)
-            parts = [word(state, t, part) for c, t in terms for part in (c.real, 1j * c.imag) if abs(part) > 1e-15]
-            state = total(parts)
-            continue
-        spec = rotation_spec(ins)
-        # exp(-i phi G) = 1 + (cos(phi) - 1) G^2 - i sin(phi) G, with projectors as sums of words
-        words = [(1.0, [])]
-        proj = [(1.0, [])]
-        for q, f in zip(ins.wires, spec.factors):
-            if f in "XYZ":
-                words = [(c, t + [(q, f)]) for c, t in words]
-            else:
-                half = 0.5 if f == "0" else -0.5
-                words = [(c * w, t + e) for c, t in words for w, e in ((0.5, []), (half, [(q, "Z")]))]
-                proj = [(c * w, t + e) for c, t in proj for w, e in ((0.5, []), (half, [(q, "Z")]))]
-        phi = b.node("Mul", [b.node("Slice", [angles, axes(ins.slot), axes(ins.slot + 1), axes(-1)]),
-                             b.scalar(spec.coef, dt)])
-        cos, sin = b.node("Cos", [phi]), b.node("Sin", [phi])
-        moved = b.node("Mul", [sin, total([word(state, t, -1j * c) for c, t in words])])
-        if len(proj) == 1:
-            state = b.node("Add", [b.node("Mul", [cos, state]), moved])
+        if ins.name in FIXED or ins.name == "unitary":
+            state = constant(state, fixed_matrix(ins), ins.wires)
         else:
-            inside = total([word(state, t, c) for c, t in proj])
-            change = b.node("Mul", [b.node("Sub", [cos, b.scalar(1, dt)]), inside])
-            state = total([state, change, moved])
+            state = rotation(state, ins)
     kind, _, rest = n.attrs["measure"].partition(" ")
     if kind == "probs":
         wires = [int(w) for w in rest.split()]

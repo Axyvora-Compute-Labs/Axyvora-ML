@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import subprocess
 import sys
 
@@ -261,7 +262,9 @@ def test_draw():
     (lambda: Circuit(1).unitary([[1, 1], [0, 1]], 0), "unitary"),
     (lambda: Circuit(1).channel("depolarize", 1.5, 0), "."),
     (lambda: Circuit(2).rx(Param("a", 1)[0], 0).to_qasm(), "values"),
-    (lambda: small().expval(Z(5)), "."),
+    (lambda: small().expval(Z(5)), "qubit 5"),
+    (lambda: Param("shots", 2), "none of"),
+    (lambda: Param("lambda"), "keyword"),
     (lambda: small().expval(Z(0))(x=np.zeros(3), w=np.zeros((3, 2))), "shape"),
 ])
 def test_errors_name_the_problem(build, message):
@@ -299,6 +302,18 @@ def test_shots_estimate_values_and_gradients():
     assert 0 < np.abs(out[0][1] - out[1][1]).max() < 0.12
 
 
+def test_shots_of_terms_that_share_a_measurement():
+    """Words measured in one setting were filed under another one, which gave wrong estimates without an error."""
+    from axyvora.quantum._shots import measurement_groups
+
+    qc = Circuit(2).ry(0.9, 0).ry(0.4, 1).cx(0, 1).rx(0.3, 1)
+    observables = [X(0) @ X(1), Z(0) @ Z(1), X(0), Z(1), X(1) + 0.5 * Z(0) - 0.25, Y(1)]
+    for bases, words in measurement_groups(observables):
+        assert all(bases[q] == p for word in words for q, p in word)
+    exact = qc.expval(observables)().numpy()
+    np.testing.assert_allclose(qc.expval(observables, shots=100_000, seed=0)().numpy(), exact, atol=0.015)
+
+
 def test_noise_model_and_extrapolation():
     v = {"x": [0.3, 0.4], "w": np.random.default_rng(0).normal(size=(3, 2))}
     ideal = small().expval(Z(0))(**v).item()
@@ -332,6 +347,49 @@ def test_grover_finds_the_marked_strings():
     assert next(iter(counts)) == "0110" and counts["0110"] > 360
 
 
+def test_controlled_phases_on_many_qubits():
+    qc = Circuit(4).h(range(4)).mcp(0.7, [0, 2, 3])
+    want = np.full(16, 0.25, complex)
+    want[[0b1011, 0b1111]] *= np.exp(0.7j)
+    np.testing.assert_allclose(qc.state(), want, atol=1e-14)
+    flipped = Circuit(4).x([0, 1, 2]).mcx([0, 1, 2], 3).probs()().numpy()
+    np.testing.assert_allclose(flipped, np.eye(16)[0b1111], atol=1e-6)
+    # without matrices: these gates on 14 qubits would need 4 GiB each
+    qc = library.grover(14, ["01" * 7], iterations=3)
+    p = qc.probs()().numpy()[int("01" * 7, 2)]
+    assert p == pytest.approx(math.sin(7 * math.asin(2 ** -7)) ** 2, rel=1e-3)
+    assert len(qc.probs().program) < 5000
+    with pytest.raises(CircuitError, match="at least one"):
+        qc.mcp(0.1, [])
+
+
+@pytest.mark.parametrize("engine", [sim.LayerEngine, sim.GateEngine])
+@pytest.mark.parametrize("noise", ["", "; amplitude_damp(0.3) 1; depolarize(0.2) 3"])
+def test_fixed_rotations_on_many_qubits(engine, noise, monkeypatch):
+    text = f"qubits 4; h 0; ry(a0) 1; sx 2; h 3; pauli[1Y0X](0.7) 0 1 2 3{noise}; pauli[ZY11](-1.3) 3 0 2 1; ry(a1) 2"
+    built = engine(P.parse(text), np.dtype("complex128"))
+    monkeypatch.setattr(sim, "engine", lambda *_: built)
+    angles, words = np.array([[0.4, -0.9]]), ["X0 Y1", "Z1 Z2", "Y3", "X2 Y0"]
+    measure = "expval " + "; ".join("1.0 " + w for w in words)
+    rho = reference(text, angles[0])
+    want = [np.trace(obs._parse_observable("1.0 " + w).matrix(4) @ rho).real for w in words]
+    np.testing.assert_allclose(sim.run(text, measure, angles)[0][0], want, atol=1e-12)
+    g, eps = np.ones((1, 4)), 1e-6
+    numeric = [(sim.run(text, measure, angles + e)[0] - sim.run(text, measure, angles - e)[0]).sum() / (2 * eps)
+               for e in eps * np.eye(2)]
+    np.testing.assert_allclose(sim.run_vjp(text, measure, angles, g)[0], numeric, atol=1e-8)
+
+
+def test_compiled_circuits_are_cached_within_a_memory_limit():
+    cache = P.SizedCache(100)
+    made = []
+    for key in (1, 2, 1, 3, 1, 2):  # 40 bytes each: two fit
+        assert cache.get(key, lambda key=key: made.append(key) or [key], lambda v: 40) == [key]
+    assert made == [1, 2, 3, 2] and cache.used == 80
+    assert cache.get("large", lambda: "x", lambda v: 1000) == "x" and cache.used == 1000  # kept until the next one
+    assert cache.get(5, lambda: 5, lambda v: 40) == 5 and cache.used == 40
+
+
 def test_hamiltonians():
     assert library.hydrogen().ground_state()[0] == pytest.approx(-1.857275, abs=1e-5)  # full CI, STO-3G
     assert library.heisenberg(2).ground_state()[0] == pytest.approx(-3)  # the singlet
@@ -346,7 +404,8 @@ def every_gate():
     qc.ryy(a[1], 1, 2).rzz(a[2], 0, 1).pauli_rot(a[0] * a[1], "XYZ", [0, 1, 2]).sx(1).iswap(0, 1).cp(a[1], 1, 2)
     qc.u(a[0], a[1], a[2], 1).ccz(0, 1, 2).swap(0, 2).compose(Circuit(3).sx(0).iswap(1, 2).inverse())
     u = np.linalg.qr(np.random.default_rng(0).normal(size=(2, 2, 2)) @ [1, 1j])[0]
-    return qc.unitary(u, 1).ccx(2, 0, 1).cswap(0, 1, 2).cy(0, 1).ch(1, 2).t(0).p(a[2], 0)
+    qc.unitary(u, 1).ccx(2, 0, 1).cswap(0, 1, 2).cy(0, 1).ch(1, 2).t(0).p(a[2], 0)
+    return qc.mcp(a[0] * a[2], [2, 0, 1]).mcx([1, 2], 0)._add("pauli", (1, 2, 0), a[1], word="0Y1")
 
 
 def test_qasm_round_trip():
@@ -437,6 +496,34 @@ def test_onnx_runtime_parity(tmp_path):
     np.testing.assert_allclose(got, model(ax.tensor(x)).numpy(), atol=1e-5)
 
 
+def test_onnx_runtime_matches_on_random_circuits(tmp_path):
+    ort = pytest.importorskip("onnxruntime")
+    from axyvora.quantum._ops import Measure
+
+    rng, path = np.random.default_rng(0), str(tmp_path / "circuit.onnx")
+    for trial in range(16):
+        n = int(rng.integers(1, 5))
+        text, slots = random_program(rng, n, 9, False)
+        k = int(rng.integers(1, n + 1))  # and a random unitary, for the general case
+        u = np.linalg.qr(rng.normal(size=(2 ** k, 2 ** k, 2)) @ [1, 1j])[0].reshape(-1)
+        text += f"; unitary({','.join(repr(float(v)) for z in u for v in (z.real, z.imag))}) "
+        text += " ".join(map(str, rng.permutation(n)[:k])) + f"; ry(a{slots}) 0"
+        measure = "probs 0" if trial % 4 == 0 else "expval " + random_observable(rng, n)
+        lead = [(), (3,), (2, 2)][trial % 3]
+        inputs = [rng.normal(size=lead + (slots + 1,)).astype("f")]
+        if trial % 5 == 1:
+            inputs.append(rng.normal(size=lead + (2 ** n,)).astype("f"))
+
+        def circuit(*z, text=text, measure=measure):
+            return Measure.apply(*z, program=text, measure=measure)
+
+        want = circuit(*map(ax.tensor, inputs)).numpy()
+        ax.onnx.export(circuit, tuple(map(ax.tensor, inputs)), path)
+        session = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+        got = session.run(None, {i.name: x for i, x in zip(session.get_inputs(), inputs)})[0]
+        np.testing.assert_allclose(got, want, atol=2e-4 * max(1, np.abs(want).max()), err_msg=text[:300])
+
+
 # -- algorithms ------------------------------------------------------------------------------------------- #
 def test_vqe_reaches_the_ground_state():
     h = library.hydrogen()
@@ -501,6 +588,9 @@ def test_cli(tmp_path, capsys):
     assert cli.main(["quantum", "run", str(path), "--shots", "100", "--seed", "0", "--json"]) == 0
     counts = json.loads(capsys.readouterr().out)
     assert set(counts) == {"00", "11"} and sum(counts.values()) == 100
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}  # a pipe on Windows cannot hold the box characters
+    run = subprocess.run([sys.executable, "-m", "axyvora", "quantum", "draw", str(path)], capture_output=True, env=env)
+    assert run.returncode == 0 and b"-H-*-" in run.stdout, run.stderr
     path.write_text("not qasm")
     assert cli.main(["quantum", "run", str(path)]) == 1
     assert "OpenQASM 2.0" in capsys.readouterr().err

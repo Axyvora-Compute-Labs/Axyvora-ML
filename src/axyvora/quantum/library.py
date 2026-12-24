@@ -13,8 +13,6 @@ from __future__ import annotations
 import math
 from typing import Any, Iterable, Optional, Sequence
 
-import numpy as np
-
 from ._program import CircuitError
 from .circuit import Circuit
 from .observables import I, Observable, X, Y, Z
@@ -107,21 +105,18 @@ def qft(n_qubits: int) -> Circuit:
 
 def grover(n_qubits: int, marked: Iterable[str], iterations: Optional[int] = None) -> Circuit:
     """Grover search for the ``marked`` bit strings; the default number of iterations is the best one."""
-    marked = sorted(set(marked))
-    size = 1 << n_qubits
-    if n_qubits > 8:
-        raise CircuitError("grover stores its oracle as a matrix: at most 8 qubits")
-    if not marked or len(marked) > size or any(len(m) != n_qubits or set(m) - {"0", "1"} for m in marked):
+    qc = Circuit(n_qubits)
+    marked = sorted({marked} if isinstance(marked, str) else set(marked))
+    if not marked or any(len(m) != n_qubits or set(m) - {"0", "1"} for m in marked):
         raise CircuitError(f"marked holds bit strings of length {n_qubits}, got {marked}")
     if iterations is None:
-        iterations = int(math.floor(math.pi / 4 / math.asin(math.sqrt(len(marked) / size))))
-    oracle = np.ones(size)
-    oracle[[int(m, 2) for m in marked]] = -1
+        iterations = int(math.floor(math.pi / 4 / math.asin(math.sqrt(len(marked) / 2 ** n_qubits))))
     wires = range(n_qubits)
-    qc = Circuit(n_qubits).h(wires)
+    qc.h(wires)
     for _ in range(iterations):
-        qc.unitary(np.diag(oracle), wires)
-        qc.unitary(np.full((size, size), 2 / size) - np.eye(size), wires)
+        for bits in marked:  # the oracle: a minus sign on every marked state
+            qc._projector(bits, wires, math.pi)
+        qc.h(wires)._projector("0" * n_qubits, wires, math.pi).h(wires)  # reflect about the average
     return qc
 
 
