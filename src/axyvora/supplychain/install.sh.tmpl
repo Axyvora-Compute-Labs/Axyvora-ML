@@ -50,12 +50,13 @@ EOF
 }
 
 # -- helpers ----------------------------------------------------------------------------------- #
-absolute() {  # absolute PATH: PATH from the folder the installer was started in
-  case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$START/$1" ;; esac
+absolute() {  # absolute PATH: PATH from the folder the installer was started in (C:/ is Git Bash on Windows)
+  case "$1" in /*|[A-Za-z]:[\\/]*) printf '%s\n' "$1" ;; *) printf '%s\n' "$START/$1" ;; esac
 }
 
+# Python's output is read without a line end, because on Windows that is "\r\n" and $() keeps the "\r".
 python_version() {  # python_version PYTHON: "3.12", or nothing if it does not run
-  "$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null </dev/null || true
+  "$1" -c 'import sys; sys.stdout.write("%d.%d" % sys.version_info[:2])' 2>/dev/null </dev/null || true
 }
 
 supported() { case "$1" in 3.9|3.[1-9][0-9]) return 0 ;; *) return 1 ;; esac; }
@@ -75,7 +76,7 @@ fetch() {  # fetch NAME DEST: a release file from BASE_URL (https://, file:// or
       fi ;;
     *)
       case "$BASE_URL" in file://*)  # %20 and other escapes
-        folder="$("$PYTHON" -c 'import sys, urllib.parse as u, urllib.request as r; print(r.url2pathname(u.urlsplit(sys.argv[1]).path))' "$BASE_URL")" ;;
+        folder="$("$PYTHON" -c 'import sys, urllib.parse as u, urllib.request as r; sys.stdout.write(r.url2pathname(u.urlsplit(sys.argv[1]).path))' "$BASE_URL")" ;;
       esac
       [ -f "$folder/$1" ] || die "there is no $1 in $folder: --base-url must name a folder with the files of release $VERSION (the wheel and SHA256SUMS)"
       cp "$folder/$1" "$2" || die "could not read $folder/$1" ;;
@@ -187,7 +188,7 @@ prepare_venv() {  # creates or repairs VENV; sets VPY
   if ! pip --version >/dev/null 2>&1; then  # made by uv, or cut short
     say "Adding pip to $VENV"
     # what is left of a damaged pip: with its metadata there, ensurepip takes it for installed
-    site="$("$VPY" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+    site="$("$VPY" -c 'import sys, sysconfig; sys.stdout.write(sysconfig.get_path("purelib"))')"
     rm -rf "${site:?}/pip" "$site"/pip-*.dist-info
     "$VPY" -m ensurepip --upgrade --default-pip >"$TMP/pip.log" 2>&1 || cat "$TMP/pip.log" >&2
     pip --version >/dev/null 2>&1 ||
@@ -364,9 +365,9 @@ check_install() {
     ""|"No broken requirements found.") ;;
     *) printf '%s\n' "$problems" >&2; warn "pip check found the problems above" ;;
   esac
-  summary="$("$VPY" -c 'import axyvora as ax; print(ax.__version__, ax.FLAVOR)')" ||
+  summary="$("$VPY" -c 'import sys, axyvora as ax; sys.stdout.write(ax.__version__ + " " + ax.FLAVOR)')" ||
     die "axyvora does not import in $VPY (the error is above): run the installer again with --reinstall, or with a new folder (--venv)"
-  say "Installed Axyvora ML $summary in $("$VPY" -c 'import sys; print(sys.prefix)')"
+  say "Installed Axyvora ML $summary in $("$VPY" -c 'import sys; sys.stdout.write(sys.prefix)')"
   if [ "$JUPYTER" = 1 ]; then
     "$VPY" -m ipykernel install --user --name axyvora --display-name "Python (axyvora)" >/dev/null ||
       die "Axyvora ML is installed, but its Jupyter kernel could not be registered (the error is above)"
