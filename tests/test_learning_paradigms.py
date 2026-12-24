@@ -495,3 +495,89 @@ def test_agents_refuse_observations_of_another_shape():
             rl.PPO(dim, 2, n_steps=4).learn(lambda i, env=env: env(), 8, n_envs=1)
         with pytest.raises(ValueError, match="obs_dim"):
             rl.DQN(dim, 2).learn(env(), 8)
+
+
+def _linear_clients(sizes, seed=0):
+    rng = np.random.default_rng(seed)
+    w = rng.normal(size=(4, 3))
+    x = [rng.normal(size=(n, 4)).astype(np.float32) for n in sizes]
+    return [fed.Client(i, (a, (a @ w).argmax(1))) for i, a in enumerate(x)]
+
+
+def _linear_server(aggregator="fedavg"):
+    def model():
+        ax.manual_seed(0)
+        return nn.Linear(4, 3)
+
+    return fed.FederatedServer(model, aggregator)
+
+
+def test_clients_without_data_do_not_take_part():
+    for aggregator in ("fedavg", "median"):
+        alone, joined = _linear_server(aggregator), _linear_server(aggregator)
+        alone.fit(_linear_clients([40, 40, 40]), rounds=2)
+        joined.fit(_linear_clients([40, 40, 40, 0, 0, 0, 0]), rounds=2)
+        np.testing.assert_array_equal(alone.global_state["weight"], joined.global_state["weight"])
+    for clients in ([], _linear_clients([0, 0])):  # the average of nothing made every weight NaN
+        with pytest.raises(ValueError, match="no clients with data"):
+            _linear_server().fit(clients)
+
+
+def test_a_masked_update_says_nothing_about_its_client(monkeypatch):
+    sent = []
+    pack = fed.pack
+    monkeypatch.setattr(fed, "pack", lambda arrays: (sent.append(arrays), pack(arrays))[1])
+    plain, secure = _linear_server(), _linear_server()
+    clients = _linear_clients([500, 2000, 3000])
+    plain.fit(clients, rounds=2, lr=0.2)
+    updates = sent[1:4]
+    del sent[:]
+    secure.fit(clients, rounds=2, lr=0.2, secure_aggregation=True)
+    for c, true, masked in zip(clients, updates, sent[1:4]):
+        weighted = true["weight"] * c.num_samples
+        assert np.abs(masked["weight"]).mean() > 1e5 * np.abs(weighted).mean()
+    np.testing.assert_allclose(secure.global_state["weight"], plain.global_state["weight"], atol=1e-6)
+    masks = [m["weight"] - u["weight"] * c.num_samples for c, u, m in zip(clients, updates, sent[1:4])]
+    del sent[:]
+    secure.fit(clients, rounds=1, secure_aggregation=True)  # another call does not use the same masks again
+    assert not np.allclose(sent[1]["weight"], masks[0], rtol=1e-3)
+    clients[1].client_id = 0
+    with pytest.raises(ValueError, match="same client_id"):
+        secure.fit(clients, secure_aggregation=True)
+
+
+@pytest.mark.parametrize("sizes", [[50] * 4, [970, 10, 10, 10]])
+def test_noise_of_private_averaging_covers_the_largest_client(sizes):
+    server = _linear_server()
+    before = server.global_state["weight"]
+    steps = []
+    for _ in range(200):
+        server.fit(_linear_clients(sizes), rounds=1, lr=0.0, dp_clip=1.0, dp_noise=1.0)
+        after = server.global_state["weight"]
+        steps.append(after - before)
+        before = after
+    assert np.std(steps) == pytest.approx(max(sizes) / sum(sizes), rel=0.06)
+
+
+def test_settings_that_would_only_look_private_are_refused():
+    clients = _linear_clients([20, 20, 20])
+    with pytest.raises(ValueError, match="needs dp_clip"):
+        _linear_server().fit(clients, dp_noise=1.0)
+    for aggregator in ("median", "trimmed_mean"):
+        with pytest.raises(ValueError, match="calibrated for an average"):
+            _linear_server(aggregator).fit(clients, dp_clip=1.0, dp_noise=1.0)
+
+
+def test_integer_buffers_and_snapshots_of_the_global_model():
+    def model():
+        ax.manual_seed(0)
+        return nn.Sequential(nn.BatchNorm1d(4), nn.Linear(4, 3))
+
+    for secure in (False, True):
+        server = fed.FederatedServer(model)
+        start = server.global_state
+        clients = [fed.Client(c.client_id, (c.data[0].tolist(), c.data[1].tolist())) for c in _linear_clients([70] * 7)]
+        server.fit(clients, rounds=3, batch_size=10, secure_aggregation=secure)
+        assert int(server.global_state["0.num_batches_tracked"]) == 21  # 7 batches in each of 3 rounds
+        assert int(start["0.num_batches_tracked"]) == 0 and not np.array_equal(start["1.weight"],
+                                                                               server.global_state["1.weight"])

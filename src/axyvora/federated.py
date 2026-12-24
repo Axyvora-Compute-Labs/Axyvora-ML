@@ -13,11 +13,16 @@
   the influence of malicious or broken clients.
 * **Secure aggregation** (simplified Bonawitz et al. 2017): every pair of clients derives a shared
   random mask; one adds it, the other subtracts it. The server only ever sees masked updates,
-  whose sum equals the true sum (masks cancel). Dropout recovery is not implemented: all
-  selected clients must report.
+  whose sum equals the true sum (masks cancel). The masks are about a million times larger than
+  the updates, so a single message says nothing about its client. Dropout recovery is not
+  implemented: all selected clients must report.
 * **Differential privacy** (DP-FedAvg, McMahan et al. 2018): client updates are clipped to
-  ``dp_clip`` (L2) and the aggregate gets Gaussian noise of std ``dp_noise * dp_clip / n``.
-  Account for the privacy budget with :mod:`axyvora.privacy`.
+  ``dp_clip`` (L2) and the aggregate gets Gaussian noise of std ``dp_noise * dp_clip * share``,
+  where ``share`` is the weight of the largest client in the average (``1 / n`` for ``n`` clients of
+  equal size), so ``dp_noise`` is the noise multiplier for any mix of sizes. Only for ``fedavg`` and
+  ``fedprox``. Account for the privacy budget with :mod:`axyvora.privacy`.
+
+Clients without data do not take part.
 
 Updates travel as serialised arrays (``bytes_sent`` is recorded per round), so communication
 cost is measured, not estimated.
@@ -109,7 +114,7 @@ class Client:
         params = dict(model.named_parameters())
         anchors = {k: _make(global_state[k]) for k in params} if mu > 0 else {}
         opt = SGD(model.parameters(), lr=lr)
-        x, y = self.data
+        x, y = (np.asarray(a) for a in self.data)
         n = len(x)
         for _ in range(epochs):
             order = rng.permutation(n)
@@ -143,7 +148,8 @@ class FederatedServer:
 
     @property
     def global_state(self) -> dict[str, np.ndarray]:
-        return _state(self.model)
+        """A copy of the global weights (later rounds do not change it)."""
+        return {k: v.copy() for k, v in _state(self.model).items()}
 
     def _aggregate(self, updates: list[dict], weights: np.ndarray) -> dict[str, np.ndarray]:
         keys = updates[0].keys()
@@ -167,14 +173,24 @@ class FederatedServer:
         """Run ``rounds`` of federated training; returns per-round metrics (also in ``self.history``)."""
         if secure_aggregation and self.aggregator in ("median", "trimmed_mean"):
             raise ValueError("secure aggregation only reveals the sum: use fedavg / fedprox with it")
+        if dp_noise > 0 and dp_clip is None:
+            raise ValueError("dp_noise needs dp_clip: without a bound on the updates, noise gives no privacy")
+        if dp_noise > 0 and self.aggregator in ("median", "trimmed_mean"):
+            raise ValueError("dp_noise is calibrated for an average: use fedavg / fedprox with it")
+        if secure_aggregation and len({c.client_id for c in clients}) != len(clients):
+            raise ValueError("two clients have the same client_id: their masks would not cancel")
+        clients = [c for c in clients if c.num_samples > 0]
+        if not clients:
+            raise ValueError("there are no clients with data")
         for r in range(rounds):
             k = max(1, int(round(fraction * len(clients))))
             chosen = [clients[i] for i in sorted(self.rng.choice(len(clients), size=k, replace=False))]
             g = self.global_state
             down = len(pack(g)) * len(chosen)
             updates, sizes, up = [], [], 0
+            total = sum(c.num_samples for c in chosen)  # the masks have to dwarf updates weighted by sample counts
             masks = pairwise_masks([c.client_id for c in chosen], {kk: v.shape for kk, v in g.items()},
-                                   round_seed=r, scale=1.0) if secure_aggregation else None
+                                   round_seed=len(self.history), scale=1e6 * total) if secure_aggregation else None
             for c in chosen:
                 u = c.local_update(self._worker, g, local_epochs, lr, batch_size, self.loss_fn, self.mu, self.rng)
                 if dp_clip is not None:  # clip the client's update to L2 norm dp_clip
@@ -193,8 +209,10 @@ class FederatedServer:
             else:
                 agg = self._aggregate(updates, weights)
             if dp_clip is not None and dp_noise > 0:
-                agg = {kk: v + self.rng.normal(0, dp_noise * dp_clip / len(chosen), v.shape) for kk, v in agg.items()}
-            new = {kk: (g[kk] + agg[kk]).astype(g[kk].dtype) for kk in g}
+                std = dp_noise * dp_clip * weights.max() / weights.sum()
+                agg = {kk: v + self.rng.normal(0, std, v.shape) for kk, v in agg.items()}
+            new = {kk: (np.rint(g[kk] + agg[kk]) if g[kk].dtype.kind in "iu" else g[kk] + agg[kk]).astype(g[kk].dtype)
+                   for kk in g}
             self.model.load_state_dict({kk: _make(v) for kk, v in new.items()})
             row = {"round": r, "clients": [c.client_id for c in chosen], "bytes_up": up, "bytes_down": down}
             if eval_data is not None:
