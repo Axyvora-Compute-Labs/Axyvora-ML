@@ -282,10 +282,15 @@ installing with Homebrew and from a git tag.
 ## Upgrade and uninstall
 
 - **Upgrade:** run step 2 again with the newer version number, then restart running notebook kernels.
-- **Reinstall the same version:** add `--force-reinstall`.
-- **Uninstall:** `python -m pip uninstall axyvora-ml` (or `axyvora-runtime`).
+- **Reinstall the same version** (for example after files were deleted): add `--force-reinstall --no-deps`.
+  Without `--no-deps`, pip also reinstalls every dependency (0.8 to 0.9 GB).
+- **Uninstall:** `python -m pip uninstall axyvora-ml` (or `axyvora-runtime`). The dependencies stay: to
+  remove them too, remove the whole environment.
 - **Remove the whole environment:** `rm -rf ~/venvs/axyvora`. On Windows:
   `Remove-Item -Recurse -Force $HOME\venvs\axyvora`.
+- **Outside the environment** there can be two more things: downloaded datasets and compiled kernels in
+  `~/.cache/axyvora` (delete the folder), and the notebook kernel of step 4
+  (`jupyter kernelspec uninstall axyvora`).
 
 ## Troubleshooting
 
@@ -307,6 +312,9 @@ installing with Homebrew and from a git tag.
 | `Directory cannot be installed in editable mode` (`editable mode currently requires a setuptools-based build`) | pip is older than 21.3 | `python -m pip install --upgrade pip`, then run the command again |
 | `No space left on device` while installing | the full install takes 0.8 to 0.9 GB | free some space, or use the small install (`--no-deps`, step 2) |
 | `does not match SHA256SUMS` (installer) | the downloaded file differs from the one the release published | download it again; if it keeps failing, report it (do not install the file) |
+| `is not empty and not a Python environment` (installer) | `--venv` names a folder with other files in it | choose a new folder; the installer changed nothing |
+| `does not work any more: its Python was removed or upgraded` (installer) | the environment was made with a Python that is gone, for example after a system upgrade | delete the environment (the message has the command) and run the installer again |
+| `this bundle is for Python 3.X` (installer) | the bundle was made for another Python version | pass that Python with `--python`, or make a bundle for yours: `axyvora bundle create DIR --python X.Y` |
 | `the bundle failed its checksums` | a file of the bundle changed or is missing after it was made | copy the bundle again, or make a new one; `axyvora bundle verify DIR` names the file |
 | `Failed building wheel for ...` (for example `grpcio` or `numba`) | a dependency has no ready-made wheel for this platform and Python, so pip tries to compile it | use the small install (`--no-deps`, step 2), or a Python version the package supports |
 | `requires a different Python` | Python is older than 3.9 | install a newer Python, then repeat from step 1 |
