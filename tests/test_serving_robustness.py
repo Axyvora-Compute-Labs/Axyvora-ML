@@ -231,6 +231,11 @@ def test_malformed_v2_requests_get_400_and_the_model_lives_on(server, body, capl
     assert _request(server, "POST", "/v1/models/m:predict", BODY)[0] == 200
 
 
+def test_asking_for_an_output_the_model_lacks_is_an_error(server):
+    status, data, _ = _request(server, "POST", "/v2/models/m/infer", {"inputs": [T], "outputs": [{"name": "typo"}]})
+    assert status == 400 and "no outputs ['typo']; it has ['" in json.loads(data)["error"]
+
+
 def test_replies_are_valid_json_even_for_nan(server):
     def strict(constant):
         raise AssertionError(constant)
@@ -247,6 +252,8 @@ def test_replies_are_valid_json_even_for_nan(server):
     (_post(b"Content-Length: +26\r\n"), 400),
     (_post(b"Content-Length: 2_6\r\n"), 400),
     (_post(b"Transfer-Encoding: chunked\r\n", b"zz\r\n"), 400),
+    (_post(b"Transfer-Encoding: chunked\r\n", b"%x\n%s\r\n0\r\n\r\n" % (len(BODY), BODY)), 400),
+    (_post(b"Transfer-Encoding: chunked\r\n", b"%x\r\n%s\n0\r\n\r\n" % (len(BODY), BODY)), 400),
     (_post(b"Transfer-Encoding: chunked\r\n", b"fffffff\r\n"), 413),
     (_post(b"Transfer-Encoding: gzip\r\n"), 400),
 ])

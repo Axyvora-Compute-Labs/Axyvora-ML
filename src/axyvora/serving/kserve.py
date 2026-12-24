@@ -151,9 +151,16 @@ def parse_rest_request(body: Any, binary: bytes = b"") -> tuple[dict[str, np.nda
     return feed, wanted, body.get("id")
 
 
+def _check_wanted(wanted: Any, outputs: dict) -> None:
+    unknown = [n for n in wanted or () if n != "*" and n not in outputs]
+    if unknown:
+        raise ProtocolError(f"the model has no outputs {unknown}; it has {list(outputs)}")
+
+
 def rest_response(model: str, version: str, outputs: dict[str, np.ndarray], wanted: Optional[dict],
                   request_id: Optional[str]) -> tuple[dict, bytes]:
     """-> (JSON header, binary payload). The payload is non-empty only for outputs requested as binary."""
+    _check_wanted(wanted, outputs)
     out, blobs = [], []
     for name, arr in outputs.items():
         if wanted is not None and "*" not in wanted and name not in wanted:
@@ -240,6 +247,7 @@ def decode_infer_request(msg: dict) -> tuple[dict[str, np.ndarray], Optional[lis
 
 def encode_infer_response(model: str, version: str, request_id: str, outputs: dict[str, np.ndarray],
                           wanted: Optional[list[str]]) -> dict:
+    _check_wanted(wanted, outputs)
     tensors, raw = [], []
     for name, arr in outputs.items():
         if wanted is not None and name not in wanted:

@@ -562,7 +562,7 @@ class _Handler(BaseHTTPRequestHandler):
         while True:
             line = self.rfile.readline(1024)
             size = line.split(b";", 1)[0].strip()
-            if not line.endswith(b"\n") or not re.fullmatch(rb"[0-9a-fA-F]{1,15}", size):
+            if not line.endswith(b"\r\n") or not re.fullmatch(rb"[0-9a-fA-F]{1,15}", size):
                 raise _Reply(400, "malformed chunked body")
             n = int(size, 16)
             total += n
@@ -571,11 +571,11 @@ class _Handler(BaseHTTPRequestHandler):
             if n == 0:
                 break
             yield from self._read_exactly(n)
-            if self.rfile.readline(3) not in (b"\r\n", b"\n"):
+            if self.rfile.read(2) != b"\r\n":  # a lone line feed would be read differently by some proxies
                 raise _Reply(400, "malformed chunked body")
         for _ in range(100):  # trailers
             line = self.rfile.readline(65537)
-            if line in (b"\r\n", b"\n"):
+            if line == b"\r\n":
                 return
             if not line.endswith(b"\n"):
                 break
@@ -854,7 +854,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._reject(name, 400)
             raise _Reply(400, str(e)) from None
         out, used = self._run(name, version, feed)
-        header, blob = rest_response(name, used, out, wanted, rid)
+        try:
+            header, blob = rest_response(name, used, out, wanted, rid)
+        except ProtocolError as e:
+            raise _Reply(400, str(e)) from None
         hdr = {"X-Model-Version": _header(used)}
         if not blob:
             return self._send(200, header, headers=hdr)
