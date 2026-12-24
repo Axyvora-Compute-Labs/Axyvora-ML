@@ -2,6 +2,8 @@
 
 import glob
 import os
+import tracemalloc
+import warnings
 
 import numpy as np
 import pytest
@@ -362,6 +364,70 @@ def test_gaussian_copula_fidelity_types_and_privacy(table):
     dcr = syn.distance_to_closest_record(tr, fake)
     assert dcr["exact_copies"] == 0 and dcr["ratio"] > 0.5
     assert syn.fidelity_report(tr, syn.GaussianCopula().fit(tr).sample(2000, seed=2))["mean_ks"] < 0.05
+
+
+def _customers(n=2500, seed=0):
+    rng = np.random.default_rng(seed)
+    return {"age": rng.integers(18, 90, n), "income": rng.lognormal(10, 1, n), "city": rng.choice(["a", "b", "c"], n)}
+
+
+def test_every_copied_record_is_counted():
+    real = _customers()
+    fake = {k: np.concatenate([v[:1500], w[:700]]) for (k, v), w in zip(real.items(), _customers(seed=1).values())}
+    report = syn.distance_to_closest_record(real, fake, max_rows=500)
+    assert report["exact_copies"] == 1500 and report["ratio"] < 1
+    copies = syn.distance_to_closest_record(real, {k: v[:300] for k, v in real.items()}, max_rows=2500)
+    assert copies["synthetic_to_real_median"] == 0 and copies["exact_copies"] == 300
+
+
+def test_tables_with_missing_values_and_other_containers():
+    rng = np.random.default_rng(2)
+    table = _customers()
+    table["income"] = np.where(rng.random(2500) < 0.1, np.nan, table["income"])
+    table["city"] = np.array([None if u < 0.1 else str(c) for u, c in zip(rng.random(2500), table["city"])], object)
+    table["paid"] = rng.random(2500) < 0.3
+    table["constant"] = np.ones(2500)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fake = syn.GaussianCopula().fit(table).sample(2000, seed=0)
+        report = syn.fidelity_report(table, fake)
+        closest = syn.distance_to_closest_record(table, fake)
+    assert set(fake["city"]) == {None, "a", "b", "c"} and fake["paid"].dtype == bool
+    assert np.isnan(fake["income"]).mean() == pytest.approx(0.1, abs=0.03)
+    assert report["mean_tvd"] < 0.03 and report["mean_ks"] < 0.04 and report["correlation_gap"] < 0.05
+    assert np.isfinite(list(closest.values())).all()
+
+    class Frame(dict):  # like a pandas DataFrame, where .values is an array
+        values = None
+
+    again = syn.GaussianCopula().fit(Frame(table)).sample(2000, seed=0)
+    np.testing.assert_array_equal(again["age"], fake["age"])
+    for bad, match in (({}, "at least one column"), ({"a": []}, "at least one column"),
+                       ({"a": [1, 2, 3], "b": [1]}, "differ in length")):
+        with pytest.raises(ValueError, match=match):
+            syn.GaussianCopula().fit(bad)
+    with pytest.raises(RuntimeError, match="fit"):
+        syn.GaussianCopula().sample(3)
+
+
+def test_smote_neighbours_without_all_distances_at_once():
+    rng = np.random.default_rng(0)
+    pts = 1e6 + rng.normal(size=(300, 5))
+    d = ((pts[:, None] - pts[None]) ** 2).sum(-1)
+    np.fill_diagonal(d, np.inf)
+    np.testing.assert_array_equal(syn._neighbours(pts, 4), np.argsort(d, axis=1)[:, :4])
+    same = syn._neighbours(np.ones((9, 2)), 3)
+    assert same.shape == (9, 3) and not (same == np.arange(9)[:, None]).any()
+    X = rng.normal(size=(8000, 20))
+    tracemalloc.start()
+    Xr, yr = syn.smote(X, np.arange(8000) >= 5000)  # 3000 x 3000 x 20 differences are 1.4 GB
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 300e6 and np.bincount(yr).tolist() == [5000, 5000] and len(Xr) == 10000
+    with pytest.raises(ValueError, match="NaN"):
+        syn.smote([[1.0], [np.nan], [2.0]], [0, 1, 0])
+    with pytest.raises(ValueError, match="k must be"):
+        syn.smote([[1.0], [3.0], [2.0]], [0, 1, 0], k=0)
 
 
 def test_smote_balances_with_interpolated_points():
