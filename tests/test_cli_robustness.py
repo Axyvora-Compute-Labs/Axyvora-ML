@@ -1,10 +1,13 @@
 """The command line as users mistype it: one line on stderr and an exit code, never a traceback."""
 
+import http.client
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
+import time
 
 import numpy as np
 import pytest
@@ -87,3 +90,48 @@ def test_closed_pipe_is_quiet(files):
     p.stdout.close()
     assert p.wait(60) == 141 and p.stderr.read() == b""
     p.stderr.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_ctrl_c_is_quiet(files):
+    code = ("import sys; from axyvora.cli import main; print('ready', flush=True); "
+            "sys.exit(main(['benchmark', sys.argv[1], '--iters', '1000000000']))")
+    p = subprocess.Popen([sys.executable, "-c", code, str(files / "m.axm")], stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True)
+    try:
+        assert p.stdout.readline() == "ready\n"
+        time.sleep(0.5)
+        p.send_signal(signal.SIGINT)
+        out, err = p.communicate(timeout=30)
+        assert p.returncode == 130 and out == err == ""
+    finally:
+        p.kill()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_second_signal_does_not_wait_for_requests(files):
+    p = subprocess.Popen([sys.executable, "-m", "axyvora", "serve", f"m={files / 'm.axm'}", "--port", "0",
+                          "--batch-timeout-ms", "20000"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        port = int(p.stdout.readline().split("http://127.0.0.1:")[1].split()[0])
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        conn.request("GET", "/healthz")
+        conn.getresponse().read()
+        conn.request("POST", "/v1/models/m:predict", json.dumps({"inputs": X.tolist()}))  # waits 20 s for a batch
+        time.sleep(0.5)
+        start = time.monotonic()
+        p.send_signal(signal.SIGTERM)
+        time.sleep(0.5)
+        assert p.poll() is None  # still answering the request
+        p.send_signal(signal.SIGTERM)
+        assert p.wait(10) == 128 + signal.SIGTERM and time.monotonic() - start < 10
+        conn.close()
+    finally:
+        p.kill()
+        p.communicate()
+
+
+def test_traceback_on_request(files, monkeypatch):
+    monkeypatch.setenv("AXYVORA_TRACEBACK", "1")
+    with pytest.raises(ValueError, match="not a valid .axm file"):
+        main(["inspect", str(files / "bad.axm")])
