@@ -93,12 +93,27 @@ class EvaluationReport:
 def evaluate_classification(y_true: Any, y_pred_or_probs: Any, class_names: Optional[Sequence[str]] = None,
                             name: str = "model") -> EvaluationReport:
     """Accuracy, macro/weighted precision-recall-F1, per-class table, confusion matrix; with probabilities
-    also log-loss, top-2 accuracy, expected calibration error and (binary) ROC-AUC."""
-    y = np.asarray(y_true).astype(np.int64)
+    also log-loss, top-2 accuracy, expected calibration error and (binary) ROC-AUC.
+
+    ``y_pred_or_probs``: labels ``(n,)``, probabilities or logits per class ``(n, classes)``, or those of class 1 for a
+    binary task, ``(n,)`` or ``(n, 1)``."""
+    y = M._class_ids(np.asarray(y_true).reshape(-1), "y_true")
     out = np.asarray(y_pred_or_probs)
+    if out.dtype.kind == "f" and np.isnan(out).any():
+        raise ValueError("the predictions contain NaN")
+    if out.dtype.kind == "f" and (out.ndim == 1 or out.shape[1] == 1):
+        out = out.reshape(-1).astype(np.float64)
+        cut = M._score_cut(y, out)
+        if cut is not None:  # not labels: the probability of class 1, or its logit
+            p1 = out if cut else 1 / (1 + np.exp(-out))
+            out = np.stack([1 - p1, p1], axis=1)
     probs = out if out.ndim == 2 else None
     pred = out.argmax(axis=1) if probs is not None else out.astype(np.int64)
     n_classes = int(max(y.max(), pred.max(), (probs.shape[1] - 1) if probs is not None else 0)) + 1
+    if class_names is not None:
+        if len(class_names) < n_classes:
+            raise ValueError(f"{len(class_names)} class names for {n_classes} classes")
+        n_classes = len(class_names)
     names = list(class_names) if class_names is not None else [str(i) for i in range(n_classes)]
     cm = M.confusion_matrix(y, pred, n_classes)
     tp = np.diag(cm).astype(np.float64)
@@ -107,8 +122,10 @@ def evaluate_classification(y_true: Any, y_pred_or_probs: Any, class_names: Opti
     f1 = np.divide(2 * prec * rec, prec + rec, out=np.zeros(n_classes), where=(prec + rec) > 0)
     support = cm.sum(1)
     w = support / max(support.sum(), 1)
-    metrics = {"accuracy": float((pred == y).mean()), "macro_precision": float(prec.mean()),
-               "macro_recall": float(rec.mean()), "macro_f1": float(f1.mean()), "weighted_f1": float((f1 * w).sum())}
+    occurs = cm.sum(0) + support > 0  # as M.f1_score and scikit-learn: classes without any sample are not averaged
+    metrics = {"accuracy": float((pred == y).mean()), "macro_precision": float(prec[occurs].mean()),
+               "macro_recall": float(rec[occurs].mean()), "macro_f1": float(f1[occurs].mean()),
+               "weighted_f1": float((f1 * w).sum())}
     if probs is not None:
         p = probs.astype(np.float64)
         if p.min() < 0 or not np.allclose(p.sum(1), 1, atol=1e-3):  # logits -> probabilities
