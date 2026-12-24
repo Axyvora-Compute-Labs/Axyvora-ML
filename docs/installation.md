@@ -138,6 +138,12 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
+To use a checkout without changing it, `pip install .` (or `uv pip install .`) installs a copy. After
+`git pull`, or `git checkout` of another version, run the same command again: it installs exactly the
+files of the version checked out, and never writes into the folder. Up to 0.3.0, pip left a `build`
+folder in the checkout, and files of the version built there went into the next one: before installing
+from a checkout of 0.3.0 or older, delete `build`.
+
 ## Upgrading and uninstalling
 
 | | pip | Homebrew |

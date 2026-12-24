@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import platform
+import shlex
 import signal
 import sys
 import threading
@@ -398,20 +399,25 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
             args.dir, python=args.python, target=args.platform, runtime=args.runtime, small=args.small,
             extras=args.extra or (), jupyter=args.jupyter, wheel=args.wheel, version=args.release,
             base_url=args.base_url, repo=args.repo, force=args.force)
-    except (supplychain.BundleError, ValueError) as e:
+    except (supplychain.BundleError, ValueError, OSError) as e:  # OSError: no permission, a full disk
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(bundle)
-    print(f"check it:   axyvora bundle verify {args.dir}")
-    print(f"install it: bash {os.path.join(args.dir, 'install.sh')} --offline {args.dir}   "
-          f"(Windows: install.ps1 -Offline {args.dir})")
+    folder = shlex.quote(args.dir)
+    print(f"check it:   axyvora bundle verify {folder}")
+    print(f"install it: bash {shlex.quote(os.path.join(args.dir, 'install.sh'))} --offline {folder}   "
+          f'(Windows: install.ps1 -Offline "{args.dir}")')
     return 0
 
 
 def _cmd_sbom(args: argparse.Namespace) -> int:
     from . import supplychain
 
-    doc = supplychain.sbom(bundle=args.bundle)
+    try:
+        doc = supplychain.sbom(bundle=args.bundle)
+    except supplychain.BundleError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     text = json.dumps(doc, indent=1)
     if args.output:
         with open(args.output, "w", encoding="utf-8", newline="\n") as f:

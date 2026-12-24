@@ -1,6 +1,7 @@
 [build-system]
 requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+build-backend = "axyvora_build"  # setuptools, building each wheel from a clean copy of the sources
+backend-path = ["tools"]
 
 [project]
 name = "axyvora-ml"
@@ -124,6 +125,15 @@ exclude = ["axyvora._templates*"]  # project templates are data (below), not pac
 
 [tool.setuptools.package-data]
 axyvora = ["py.typed", "_templates/**/*.tmpl", "numeric/_kernels.pyx", "supplychain/*.tmpl"]
+
+# What uv checks before it reuses a build of a checkout. By default that is pyproject.toml alone, so after
+# `git pull`, `uvx --from .`, `uv tool install .` and projects with a path dependency kept the old version.
+[tool.uv]
+cache-keys = [
+  { git = { commit = true } },
+  { file = "pyproject.toml" }, { file = "README.md" }, { file = "tools/axyvora_build.py" },
+  { file = "src/**/*.py" }, { file = "src/**/*.pyx" }, { file = "src/**/*.tmpl" },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -117,7 +117,9 @@ your own `import onnxruntime`: set the variable for the machine, the container o
 |---|---|
 | The installation | the virtual environment (`~/venvs/axyvora` by default; `--venv` chooses) |
 | Downloaded datasets | `$AXYVORA_DATA`, default `~/.cache/axyvora/datasets` |
+| Compiled kernels (Cython, Pythran, C++ operators) and autotuning results | `$AXYVORA_CACHE_DIR`, default `~/.cache/axyvora` |
 | The Jupyter kernel (with `--jupyter`) | the user's Jupyter data folder |
+| ONNX Runtime's device ID and telemetry database, once something imports it (seen with 1.32.0 on macOS) | `~/Library/Application Support/Microsoft/DeveloperTools/.onnxruntime`; `--small` and `--runtime` do not install ONNX Runtime |
 | Everything else | where your code or the command line says |
 
 ## Reporting a vulnerability
