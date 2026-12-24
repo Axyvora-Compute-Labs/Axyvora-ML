@@ -2,6 +2,7 @@
 federated and split learning."""
 
 import copy
+import warnings
 
 import numpy as np
 import pytest
@@ -339,6 +340,17 @@ def test_robust_aggregation_resists_malicious_clients(fed_data):
     assert accs["median"] > accs["fedavg"] + 0.2 and accs["trimmed_mean"] > accs["fedavg"] + 0.2
     with pytest.raises(ValueError, match="secure aggregation"):
         fed.FederatedServer(_model_fn, aggregator="median").fit(clients, rounds=1, secure_aggregation=True)
+
+
+def test_a_trimmed_mean_that_trims_nobody_says_so(fed_data):
+    clients, _ = fed_data
+    with pytest.warns(UserWarning, match="of 4 clients leaves out none"):
+        fed.FederatedServer(_model_fn, aggregator="trimmed_mean", seed=0).fit(clients[:4], rounds=1, lr=0.1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fed.FederatedServer(_model_fn, aggregator="trimmed_mean", trim_fraction=0.25).fit(clients[:4], rounds=1, lr=0.1)
+    with pytest.raises(ValueError, match="trim_fraction"):
+        fed.FederatedServer(_model_fn, aggregator="trimmed_mean", trim_fraction=-0.1)
 
 
 def test_fedprox_and_dp_run(fed_data):

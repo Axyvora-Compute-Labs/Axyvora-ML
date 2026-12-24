@@ -239,7 +239,9 @@ The one-shot search covers MLPs only.
 - Split learning exchanges activations and gradients as messages, and gives exactly the same
   gradients as central training.
 
-All of this is a simulation in one process, with real message serialisation.
+All of this is a simulation in one process, with real message serialisation. In particular the masks of
+secure aggregation come from the client ids and the round number: a deployment needs a key agreement
+between the clients instead, so that the server cannot compute them.
 
 ```mermaid
 sequenceDiagram

@@ -10,11 +10,14 @@
 * **FedProx** (Li et al. 2020) adds ``mu/2 * ||w - w_global||^2`` to local objectives for
   heterogeneous (non-IID) clients.
 * **Robust aggregation** — coordinate-wise ``median`` or ``trimmed_mean`` (Yin et al. 2018) bound
-  the influence of malicious or broken clients.
+  the influence of malicious or broken clients. ``trimmed_mean`` leaves out the ``int(trim_fraction * n)``
+  largest and smallest values of ``n`` clients: at the default of 0.2, nobody with fewer than 5 clients.
 * **Secure aggregation** (simplified Bonawitz et al. 2017): every pair of clients derives a shared
   random mask; one adds it, the other subtracts it. The server only ever sees masked updates,
   whose sum equals the true sum (masks cancel). The masks are about a million times larger than
-  the updates, so a single message says nothing about its client. Dropout recovery is not
+  the updates, so a single message says nothing about its client. This is a simulation: the masks
+  come from the client ids and the round, which a real server knows too, so a deployment has to give
+  every pair of clients a secret of its own (see :func:`pairwise_masks`). Dropout recovery is not
   implemented: all selected clients must report.
 * **Differential privacy** (DP-FedAvg, McMahan et al. 2018): client updates are clipped to
   ``dp_clip`` (L2) and the aggregate gets Gaussian noise of std ``dp_noise * dp_clip * share``,
@@ -45,6 +48,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import warnings
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
 
@@ -76,8 +80,9 @@ def pairwise_masks(client_ids: Sequence[int], shapes: dict[str, tuple], round_se
                    scale: float = 1.0) -> dict[int, dict[str, np.ndarray]]:
     """Masks that cancel in the sum: client ``i`` adds ``m_ij`` for ``j > i`` and subtracts ``m_ji`` for ``j < i``.
 
-    ``m_ij`` is derived from a seed both ``i`` and ``j`` can compute (in a deployment: a Diffie-Hellman
-    shared key); the server cannot reconstruct any individual mask.
+    ``m_ij`` is derived from a seed both ``i`` and ``j`` can compute. Here it is a hash of the round and the
+    two ids, which is enough to simulate the protocol but hides nothing from someone who knows them. In a
+    deployment the pair derives it from a key that only the two share (Diffie-Hellman).
     """
     out = {c: {k: np.zeros(s) for k, s in shapes.items()} for c in client_ids}
     ids = sorted(client_ids)
@@ -137,6 +142,8 @@ class FederatedServer:
                  trim_fraction: float = 0.2, loss_fn: Optional[Callable] = None, seed: int = 0) -> None:
         if aggregator not in ("fedavg", "fedprox", "median", "trimmed_mean"):
             raise ValueError("aggregator must be fedavg, fedprox, median or trimmed_mean")
+        if not 0 <= trim_fraction < 1:
+            raise ValueError(f"trim_fraction must be at least 0 and less than 1, got {trim_fraction}")
         from .nn import functional as F
 
         self.model = model_fn()
@@ -182,8 +189,11 @@ class FederatedServer:
         clients = [c for c in clients if c.num_samples > 0]
         if not clients:
             raise ValueError("there are no clients with data")
+        k = max(1, int(round(fraction * len(clients))))
+        if self.aggregator == "trimmed_mean" and self.trim > 0 and int(self.trim * k) == 0:
+            warnings.warn(f"trim_fraction={self.trim} of {k} clients leaves out none of them, so one corrupt client "
+                          f"can spoil the average: use at least 1/{k} or aggregator='median'", stacklevel=2)
         for r in range(rounds):
-            k = max(1, int(round(fraction * len(clients))))
             chosen = [clients[i] for i in sorted(self.rng.choice(len(clients), size=k, replace=False))]
             g = self.global_state
             down = len(pack(g)) * len(chosen)

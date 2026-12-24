@@ -886,14 +886,14 @@ Graph neural networks: GCN, GraphSAGE, GAT, pooling.
 
 | Name | Signature | Summary |
 |---|---|---|
-| `add_self_loops` | `add_self_loops(edge_index: np.ndarray, num_nodes: int, edge_weight: Optional[np.ndarray] = None, fill: float = 1.0) -> tu...)` |  |
+| `add_self_loops` | `add_self_loops(edge_index: np.ndarray, num_nodes: int, edge_weight: Optional[np.ndarray] = None, fill: float = 1.0) -> tu...)` | One self-loop per node, with weight ``fill``; a weighted loop that is already there keeps its weight. |
 | `batch_graphs` | `batch_graphs(graphs: Sequence[Graph]) -> Graph` | Disjoint union of several graphs; ``batch[i]`` is the graph of node ``i``. |
 | `GATConv` | `GATConv(in_features: int, out_features: int, heads: int = 1, concat: bool = True, negative_slope: float = 0.2, sel...)` | Base class for all neural-network modules. |
 | `gcn_norm` | `gcn_norm(g: Graph, self_loops: bool = True, dtype: Any = <class numpy.float32>) -> _sp.SparseTensor` | ``D^-1/2 (A [+ I]) D^-1/2`` as a sparse matrix (target rows, source columns); cached on the graph. |
 | `GCNConv` | `GCNConv(in_features: int, out_features: int, bias: bool = True, self_loops: bool = True) -> None` | Base class for all neural-network modules. |
-| `global_add_pool` | `global_add_pool(x: Tensor, batch: np.ndarray, num_graphs: Optional[int] = None) -> Tensor` |  |
-| `global_max_pool` | `global_max_pool(x: Tensor, batch: np.ndarray, num_graphs: Optional[int] = None) -> Tensor` |  |
-| `global_mean_pool` | `global_mean_pool(x: Tensor, batch: np.ndarray, num_graphs: Optional[int] = None) -> Tensor` |  |
+| `global_add_pool` | `global_add_pool(x: Tensor, batch: Optional[np.ndarray] = None, num_graphs: Optional[int] = None) -> Tensor` |  |
+| `global_max_pool` | `global_max_pool(x: Tensor, batch: Optional[np.ndarray] = None, num_graphs: Optional[int] = None) -> Tensor` |  |
+| `global_mean_pool` | `global_mean_pool(x: Tensor, batch: Optional[np.ndarray] = None, num_graphs: Optional[int] = None) -> Tensor` |  |
 | `Graph` | `Graph(edge_index: np.ndarray, num_nodes: int, x: Any = None, y: Any = None, edge_weight: Optional[np.ndarray] = ...)` | Graph(edge_index: 'np.ndarray', num_nodes: 'int', x: 'Any' = None, y: 'Any' = None, edge_weight: 'Optional[np.ndarray]' = None, batch: 'Optional[np.ndarray]' = None, num_graphs: 'int' = 1) |
 | `SAGEConv` | `SAGEConv(in_features: int, out_features: int, aggr: str = mean, root_weight: bool = True) -> None` | Base class for all neural-network modules. |
 | `segment_softmax` | `segment_softmax(scores: Tensor, index: np.ndarray, n: int) -> Tensor` | Softmax of ``scores`` (``(E, ...)``) over entries that share the same ``index`` (``(E,)``). |
@@ -1140,7 +1140,7 @@ LoRA adapters, freezing, pretrained loading.
 | `merge_lora` | `merge_lora(model: Module) -> None` |  |
 | `multi_adapter_batch` | `multi_adapter_batch(model: Module, rows: Sequence[Optional[str]]) -> None` | Serve several LoRA adapters in one batch: ``rows`` names the adapter of each input row. |
 | `save_adapter` | `save_adapter(model: Module, path: Union[str, os.PathLike], adapter_name: str = default) -> None` | Write ``adapter_config.json`` + ``adapter_model.safetensors`` to directory ``path``. |
-| `set_adapter` | `set_adapter(model: Module, adapter_name: Optional[str]) -> None` | Activate ``adapter_name`` in every LoRA layer (``None`` = base model only). |
+| `set_adapter` | `set_adapter(model: Module, adapter_name: Optional[str]) -> None` | Activate ``adapter_name`` (``None`` = base model only). Layers it does not target run the base weights. |
 | `trainable_parameters` | `trainable_parameters(model: Module) -> list` |  |
 | `unfreeze` | `unfreeze(model: Module, patterns: Patterns = None) -> int` |  |
 | `unmerge_lora` | `unmerge_lora(model: Module) -> None` |  |
@@ -1520,7 +1520,7 @@ Vector database: flat, IVF and HNSW indexes.
 | `HNSWIndex` | `HNSWIndex(dim: int, metric: str = cosine, M: int = 16, ef_construction: int = 100, ef_search: int = 64, seed: int = ...)` |  |
 | `IVFIndex` | `IVFIndex(dim: int, metric: str = cosine, nlist: int = 100, nprobe: int = 8, train_size: int = 50000, seed: int = 0)...)` |  |
 | `kmeans` | `kmeans(x: np.ndarray, k: int, iters: int = 20, seed: int = 0) -> np.ndarray` | Lloyd's k-means with k-means++ seeding; returns the centroids. |
-| `recall_at_k` | `recall_at_k(found: np.ndarray, truth: np.ndarray, k: int) -> float` | Mean fraction of the true ``k`` nearest neighbours that were returned. |
+| `recall_at_k` | `recall_at_k(found: np.ndarray, truth: np.ndarray, k: int) -> float` | Mean fraction of the true ``k`` nearest neighbours (all of them, if there are fewer) that were returned. |
 | `VectorStore` | `VectorStore(dim: int, metric: str = cosine, index: str = flat, **index_kwargs: Any) -> None` | Vectors + ids + metadata over one index (see module docstring). |
 
 ## axyvora.rag
@@ -1540,10 +1540,10 @@ Retrieval-augmented generation.
 | `evaluate_retrieval` | `evaluate_retrieval(retriever: Any, queries: Sequence[str], relevant: Sequence[set], k: int = 5, key: Callable[[int], Any] = <...)` | recall@k, MRR@k and nDCG@k; ``relevant[q]`` is the set of relevant ``key(chunk_index)`` values. |
 | `HashingEmbedder` | `HashingEmbedder(dim: int = 1024, ngrams: tuple[int, int] = (1, 2)) -> None` | Signed feature hashing of word n-grams with sub-linear TF, L2-normalised (lexical, not semantic). |
 | `HybridRetriever` | `HybridRetriever(chunks: Sequence[Chunk], embedder: Optional[Callable] = None, rrf_k: int = 60, weights: tuple[float, float...)` | BM25 + dense retrieval fused with reciprocal rank fusion: ``sum 1 / (rrf_k + rank)``. |
-| `llm_generator` | `llm_generator(model: Any, tokenizer: Any, **generate_kwargs: Any) -> Callable[[str], str]` | ``fn(prompt) -> completion`` using :func:`axyvora.llm.generate` (only the new tokens are returned). |
+| `llm_generator` | `llm_generator(model: Any, tokenizer: Any, **generate_kwargs: Any) -> Callable[[str], str]` | ``fn(prompt) -> completion`` using :func:`axyvora.llm.generate` (only the new tokens are returned, without the token that ended the text). |
 | `load_documents` | `load_documents(paths: Sequence[str], encoding: str = utf-8) -> list[Document]` | Read text / markdown files (one document each; metadata records the path). |
 | `RAGPipeline` | `RAGPipeline(retriever: Any, generator: Callable[[str], str], template: str = Answer the question using only the source...)` |  |
-| `tokenize` | `tokenize(text: str, stopwords: bool = True) -> list[str]` |  |
+| `tokenize` | `tokenize(text: str, stopwords: bool = True) -> list[str]` | The words of ``text`` in lower case; ``stopwords=True`` leaves the common English ones out. |
 
 ## axyvora.watermark
 

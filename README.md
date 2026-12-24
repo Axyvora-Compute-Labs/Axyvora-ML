@@ -404,7 +404,7 @@ them all with `python examples/run_all.py`.
 | 24 | [scientific_ml](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/24_scientific_ml.py) | ODE identification, neural ODE (adjoint) | parameters recovered to 0.01 |
 | 25 | [explain_and_robustness](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/25_explain_and_robustness.py) | saliency, integrated gradients, PGD | PGD accuracy 0.01 to 0.25 after adv. training |
 | 28 | [recommender_and_tabular](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/28_recommender_and_tabular.py) | two-tower retrieval, FM click prediction | hit rate@10 0.63 (random 0.04) |
-| 31 | [graphs_forecasting_rl](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/31_graphs_forecasting_rl.py) | GCN, DLinear / N-BEATS, PPO | GCN 0.99 vs MLP 0.45; cart-pole 435 |
+| 31 | [graphs_forecasting_rl](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/31_graphs_forecasting_rl.py) | GCN, DLinear / N-BEATS, PPO | GCN 0.99 vs MLP 0.45; cart-pole 425 |
 
 </details>
 

@@ -104,9 +104,10 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
                      "part without validating it there first.",
         data="Synthetic patients from axyvora.usecases.federated_agencies.agency: agencies differ in size and "
              "case mix but share the same risk relationships; each keeps a held-out test set.",
-        limitations="The data are synthetic. Secure aggregation hides individual updates from the server but not "
-                    "the final model; client-level differential privacy with this few agencies costs accuracy "
-                    "(see the DP-FedAvg metrics) and is not enabled in the shipped model.",
+        limitations="The data are synthetic. Secure aggregation is simulated in one process, without the key "
+                    "agreement between agencies that a deployment needs; it hides individual updates from the "
+                    "server but not the final model. Client-level differential privacy with this few agencies "
+                    "costs accuracy (see the DP-FedAvg metrics) and is not enabled in the shipped model.",
         ethics="Small agencies have the most to gain from a shared model; a gate checks that the smallest one "
                "benefits, and the membership-inference test measures what the model reveals about patients.")
     work = workdir_for("federated", workdir)

@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+This release adds quantum machine learning, verified and offline installation and model audits, and is the result
+of testing every part of 0.3.0 the way production uses it: hostile files and requests, concurrency, interrupted
+runs, repeated installs. Several entries under Fixed are wrong results that came without an error, so please read
+that list before upgrading.
+
+### Security
+
+- **Model files cannot run code any more.** Three ways are closed: an operation named after an importable module
+  made `load_model` import that module (names now only reach Axyvora's own modules, installed `axyvora.ops`
+  plugins and modules listed in `AXYVORA_OP_MODULES`); names in a model file could end a comment in the source that
+  `axyvora decompile` writes and continue as code; and damaged or malicious `.axm` and safetensors files are
+  refused with a clear `ValueError`, without using large amounts of time or memory.
+- **`axyvora serve` refuses to start with a key file or variable that contains no key.** It used to serve without
+  authentication.
+- **ONNX Runtime's telemetry is off wherever Axyvora uses ONNX Runtime.** The default install includes it, and its
+  official builds send usage events to Microsoft unless `ORT_DISABLE_TELEMETRY=1` is set before the import. For
+  your own `import onnxruntime`, set it yourself (`docs/enterprise.md`).
+
 ### Added
 
 - **Quantum machine learning (`axyvora.quantum`).** Parameterised circuits simulated exactly on the CPU, as one
@@ -67,6 +85,14 @@ All notable changes to this project are documented here. The format follows
   `axyvora.numeric` backend on Linux on ARM.
 - `benchmarks/run_benchmarks.py --only startup/import` measures start-up time.
 
+- **Installers that can be run again at any time.** `install.sh` and `install.ps1` check the download or the bundle
+  before they change anything, remove a half-made environment, add a missing pip, repair an Axyvora ML that lost
+  files, find a newer Python when the default one is too old, and never touch a folder that holds other files.
+- **Limits against overload in the model server**, on by default: `--max-queue` and `--max-connections` (503 with
+  `Retry-After`), time limits for slow clients (408), a memory budget for request bodies; `max_queue`,
+  `max_connections` and `drain_timeout_s` in `ModelServer`. `SIGTERM` and Ctrl-C let the requests in flight finish.
+- `axyvora predict` takes models with several inputs (a JSON object by input name).
+
 ### Changed
 
 - **`import axyvora` is 2.8 times faster:** 303 to 109 ms with the default install (Apple M2 in Low
@@ -87,8 +113,70 @@ All notable changes to this project are documented here. The format follows
   with the forward output it kept instead of pooling again, and builds its masks in place. Gradients
   are bitwise the same, ties and NaN included; double backward and traced graphs pool again as before.
 
+- **The Docker image installs what serving needs** (Axyvora ML, NumPy and grpcio) instead of 0.8 to 0.9 GB of
+  optional packages.
+- **The server batches a model only if its rows do not influence each other**, which it tests when it loads the
+  model. Models with in-batch similarities, batch statistics or a sequence-first layout are served one request at a
+  time: slower, but before they returned wrong numbers under load.
+- Command-line errors are one line on stderr with exit code 2 (`AXYVORA_TRACEBACK=1` shows the traceback).
+- `axyvora bundle create --force` replaces the bundle in the folder; it used to add to it.
+- `VectorStore` refuses NaN, repeated ids and lengths that do not match, and adds everything or nothing.
+- `FederatedServer.fit` refuses `dp_noise` without `dp_clip` (it had no effect) and with `median` or `trimmed_mean`
+  (the noise was not enough for them), and warns when `trimmed_mean` leaves out nobody, as it does by default with
+  fewer than 5 clients. The documentation says that secure aggregation is simulated and what a deployment needs.
+- `rag.tokenize` splits text that is not plain English differently, so `HashingEmbedder` vectors of such documents
+  have to be computed again. `rag.load_documents` uses the path as the id when several files have the same name.
+- `GaussianCopula.sample` returns the original objects for object columns (`None` stays `None`), not their text;
+  `smote`, `OnlineLearner.learn_one`, `ADWIN` and `PageHinkley` refuse NaN.
+- Project templates refuse the names of required packages and of standard-library modules.
+
 ### Fixed
 
+- **The model server gives a request the same answer whether it arrives alone or together with others.** Batched
+  requests could get wrong numbers, or rows of other clients' requests. A malformed request can no longer stop a
+  model, fail the other requests of its batch or produce a traceback; invalid input, including token ids outside
+  the vocabulary and outputs the model lacks, is answered 400. Chunked bodies, `HEAD` probes, IPv6 addresses and
+  model names with spaces or accents work; ambiguous or truncated bodies are refused; replies are valid JSON.
+- **Installing from a clone after `git pull` or `git checkout` installs exactly that version.** pip and uv also
+  installed modules an earlier build had left in `./build`: 0.3.0 installed after a newer version had 12 extra
+  files. Wheels are now built from a clean copy (`tools/axyvora_build.py`), which also makes read-only folders and
+  two installs at once work. Before installing from a checkout of 0.3.0 or older, delete `build`. `uvx --from CLONE`,
+  `uv tool install CLONE` and uv projects with a path dependency no longer keep the old version of a changed clone.
+- **Exports keep every output.** `ax.export` and `ax.onnx.export` dropped outputs when `output_names` had fewer names
+  than the model has outputs (the rest are called `output_<i>` now), and say which input, axis or name is wrong in
+  `dynamic_axes`, `input_names` and `output_names`. Recommender, language, CLIP, LoRA and graph models export to
+  `.axm` with dynamic batch and length, all but the graph models also to ONNX.
+- Saved models with operations of a part of the library that loads on first use (`axyvora.gnn`, `axyvora.sparse`, ...)
+  load in a fresh process.
+- **LLM checkpoints**: sliding-window attention (Mistral, Qwen2) and GPT-2's attention scaling options are applied;
+  they were ignored and gave wrong logits. GPT-2 models with an untied head load. Tokenizers apply the normaliser
+  and prefix space of `tokenizer.json`, and a saved Llama-3 style tokenizer gives the same ids after loading.
+- **`LLMEngine` keeps running** after a request with an invalid token or adapter and after a failed step, and threads
+  can share one engine.
+- **Vector search finds what is there.** `l2` search is exact far from the origin (coordinates, time stamps), a filter
+  or deletions no longer hide matches from IVF and HNSW, IVF finds the largest inner products with `metric="ip"`, and
+  equal scores come in the order in which the vectors were added. A failed `VectorStore.save` no longer destroys the
+  store that was there, NumPy and tuple ids can be loaded again, threads can search a store while others change it,
+  and deleted vectors leave memory. Stores written by 0.2 and 0.3 load.
+- **RAG works in any script.** BM25 and `HashingEmbedder` found nothing in Russian, Chinese, Japanese, Korean, Arabic,
+  Hindi or Thai text. Large overlaps no longer give thousands of near-identical chunks, an empty query returns
+  nothing instead of arbitrary sources, and `llm_generator` leaves out the token that ended the text.
+- **Federated privacy**: the masks of secure aggregation now hide the updates (a masked message correlated 0.98 with
+  the update), and the noise of `dp_noise` covers the largest client when clients differ in size. Clients without
+  data take no part instead of turning the model into NaN.
+- **`PPO.learn` can be called again**: it left a small learning rate behind. Episodes that end by a time limit are
+  valued by the state they reached.
+- **`OnlineLearner` learns regressions with a replay buffer** (it learned only the mean of the targets) and refuses an
+  example with NaN instead of losing its weights; `OnlineStandardScaler` leaves missing values out.
+- **Synthetic data**: `distance_to_closest_record` counts every copied row (it reported 630 of 1,000), tables with
+  missing values work throughout, and `smote` no longer needs memory for all pairwise differences.
+- `privacy.get_noise_multiplier` and `RDPAccountant` are far faster at large sample rates (45 s to 2.5 s at a sample
+  rate of 0.25), with identical results.
+- `axyvora audit --diff` reports weights that became NaN as changed.
+- An empty caption no longer turns the gradients of a CLIP batch into NaN; graph layers refuse a list of edge pairs
+  instead of reading another graph from it; forecasting metrics refuse different shapes.
+- `axyvora bundle create`: a failure left a folder that stopped the next try, and `--force` over an older bundle made
+  one that pip refused to install.
 - `axyvora.accel`: with PyTorch 2.16, which no longer has `torch.jit.trace`, the `torchscript`
   backend reported itself available and `optimize(..., "torchscript")` failed with an
   `AttributeError`. It now reports itself unavailable, with the reason and the backends to use
