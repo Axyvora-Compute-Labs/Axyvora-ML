@@ -20,6 +20,10 @@ that list before upgrading.
   refused with a clear `ValueError`, without using large amounts of time or memory.
 - **`axyvora serve` refuses to start with a key file or variable that contains no key.** It used to serve without
   authentication.
+- **`axyvora view` and `axyvora dashboard` answer only requests made for this machine.** Another web page open in the
+  browser could read the model or the runs through a name of its own (DNS rebinding), or replace the model shown.
+- **`firmware.verify_bundle` refuses bundles that other tools would unpack differently**: repeated entries, names
+  with folders, damaged or oversized entries. Bundles are written completely or not at all.
 - **ONNX Runtime's telemetry is off wherever Axyvora uses ONNX Runtime.** The default install includes it, and its
   official builds send usage events to Microsoft unless `ORT_DISABLE_TELEMETRY=1` is set before the import. For
   your own `import onnxruntime`, set it yourself (`docs/enterprise.md`).
@@ -124,6 +128,10 @@ that list before upgrading.
 - `FederatedServer.fit` refuses `dp_noise` without `dp_clip` (it had no effect) and with `median` or `trimmed_mean`
   (the noise was not enough for them), and warns when `trimmed_mean` leaves out nobody, as it does by default with
   fewer than 5 clients. The documentation says that secure aggregation is simulated and what a deployment needs.
+- Metrics follow scikit-learn: `r2_score` and `explained_variance_score` average over outputs, macro averages leave out
+  classes that never occur, and lengths that do not match, NaN scores and labels that are not class numbers are errors.
+- Drift reports count missing values, and a high PSI needs a chi-square test of the same bins to agree: with 200
+  reference and 100 live rows, 64% of the reports used to flag data that had not changed, now 12%.
 - `rag.tokenize` splits text that is not plain English differently, so `HashingEmbedder` vectors of such documents
   have to be computed again. `rag.load_documents` uses the path as the id when several files have the same name.
 - `GaussianCopula.sample` returns the original objects for object columns (`None` stays `None`), not their text;
@@ -148,6 +156,24 @@ that list before upgrading.
   `.axm` with dynamic batch and length, all but the graph models also to ONNX.
 - Saved models with operations of a part of the library that loads on first use (`axyvora.gnn`, `axyvora.sparse`, ...)
   load in a fresh process.
+- **`ax.compile` and optimised sessions compute what the model computes** for unusual masks, softmax axes, constants
+  and integer inputs, where some rewrites returned other numbers, and keep every dtype and shape. `ax.compile` takes
+  inputs with different first dimensions, unbatched inputs and models that depend on the batch size, and a compiled
+  model can be called from several threads.
+- **ONNX import follows the specification** in cases it got wrong: division of negative or very large integers, integer
+  powers and reductions, `TopK`, `Flatten` and old `Softmax` with a negative axis. 1,058 of the `onnx` package's own
+  operator tests now agree (34 did not). Training-mode `Dropout` and blocked quantisation are refused instead of
+  misread, damaged files raise `ValueError`, and `x[:, seq - 1]` stays dynamic on export.
+- **Firmware and `hft.FastPredictor` refuse models they computed wrongly**: a softmax or reshape that does not act on
+  one whole sample. A bias of one value for several outputs was read out of bounds by the generated C.
+- **float16**: normalisation layers, `std`, `norm`, `cosine_similarity`, `softmax` and `logsumexp` no longer overflow
+  for ordinary values. Gradients of `norm`, `std` and `F.normalize` are 0 for constant rows, not NaN.
+- `scaled_dot_product_attention` broadcasts leading axes like `matmul`, e.g. one set of learned queries for a batch.
+- **Metrics**: predictions of shape `(n, 1)` were compared with every target, one-unit outputs counted as class 0,
+  float labels as probabilities, and average precision depended on the order of equal scores.
+- **Experiment tracking**: `best_run` and `best_version` never return a run whose metric is NaN, one damaged line does
+  not make every run unreadable, two processes can register a model at once, and a registered model can be read by
+  other accounts (a model server).
 - **LLM checkpoints**: sliding-window attention (Mistral, Qwen2) and GPT-2's attention scaling options are applied;
   they were ignored and gave wrong logits. GPT-2 models with an untied head load. Tokenizers apply the normaliser
   and prefix space of `tokenizer.json`, and a saved Llama-3 style tokenizer gives the same ids after loading.

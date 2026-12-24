@@ -423,8 +423,13 @@ flowchart LR
   * a compiled order book for message rates beyond pure Python;
   * queue-position and partial-fill models in the backtest;
   * a market-data replay format (e.g. Parquet or ITCH-like files).
-* Enterprise: an audit log for the model server and role-based access beyond the two key roles.
+* Model server, in the order production would miss them: TLS without a proxy, limits per API key, changing keys
+  without a restart, an audit log of admin actions, role-based access beyond the two key roles, the standard gRPC
+  health service, OpenTelemetry traces.
 * Asymmetric (Ed25519) signatures for firmware bundles, so devices can verify updates without a
   shared secret.
-* Quantum: a compiled or grouped-gate engine for circuits above 8 qubits, where PennyLane's C++ simulator is 1.2 to
-  2.8 times faster; a run on real hardware through the exported OpenQASM.
+* Federated learning between real parties: secure aggregation with a key agreement and recovery when a client
+  drops out. Today both are simulated in one process.
+* `LLMEngine`: aborting a request, priorities and stop strings. Saving and loading for `rl.DQN`, `rl.PPO` and
+  `OnlineLearner`.
+* Quantum: a run on real hardware through the exported OpenQASM, mid-circuit measurement, and simulation on a GPU.

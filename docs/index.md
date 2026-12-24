@@ -75,7 +75,7 @@ flowchart TB
 | [Extending Axyvora](extending.md) | custom operators, entry-point plugins, CLI commands, adding a facet or template |
 | [CI/CD](ci-cd.md) | what every workflow checks, repository settings, running the checks locally |
 | [Compatibility](compatibility.md) | platforms, Python and NumPy versions, what stays stable between releases |
-| [Migration](migration.md) | what changed in 0.2.0 and how to move to it |
+| [Upgrading](migration.md) | what can behave differently after an upgrade, and what to do about it |
 | [Feature tracker](feature-tracker.md) | every feature, its status and its tests |
 | [Roadmap](roadmap.md) | what is next |
 

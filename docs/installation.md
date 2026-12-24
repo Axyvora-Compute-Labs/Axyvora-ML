@@ -151,7 +151,8 @@ from a checkout of 0.3.0 or older, delete `build`.
 | upgrade | run the `pip install` line again with the newer tag (`--upgrade` for an untagged URL) | `brew update && brew upgrade axyvora-ml` |
 | uninstall | `pip uninstall axyvora-ml` | `brew uninstall axyvora-ml`, then `brew untap vishwas1234567/tap` |
 
-Check what is installed with `axyvora --version` or `python -m axyvora info`.
+Check what is installed with `axyvora --version` or `python -m axyvora info`. [Upgrading](migration.md) lists what
+can behave differently in a new version.
 
 ## Troubleshooting
 
