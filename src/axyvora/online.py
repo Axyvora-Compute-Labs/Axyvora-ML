@@ -19,7 +19,8 @@
   buffer (``replay_size``) stabilise single-sample SGD; on drift it can reset the optimizer
   state, clear the replay buffer (stale data) or re-initialise the model.
 * :class:`RunningStats` / :class:`OnlineStandardScaler`: Welford mean / variance for normalising
-  streams whose statistics are not known in advance.
+  streams whose statistics are not known in advance. Missing (NaN) and infinite values are left out,
+  feature by feature; a feature that never changed is centred but not scaled.
 """
 
 from __future__ import annotations
@@ -35,6 +36,13 @@ from ._state import no_grad
 from ._tensor import _make
 
 __all__ = ["ADWIN", "PageHinkley", "RunningStats", "OnlineStandardScaler", "OnlineLearner", "prequential"]
+
+
+def _finite(value: float) -> float:
+    v = float(value)
+    if not math.isfinite(v):  # it would stay in the running sums and switch the detector off for good
+        raise ValueError(f"a drift detector needs finite values, got {v}")
+    return v
 
 
 class ADWIN:
@@ -66,7 +74,7 @@ class ADWIN:
 
     def update(self, value: float) -> bool:
         """Add a value; return True if a change was detected (and the window shrunk)."""
-        v = float(value)
+        v = _finite(value)
         self.window.append(v)
         self._sum += v
         self.n_seen += 1
@@ -113,6 +121,7 @@ class PageHinkley:
         self.mean, self.n, self.cum, self.min_cum = 0.0, 0, 0.0, 0.0
 
     def update(self, value: float) -> bool:
+        value = _finite(value)
         self.n += 1
         self.n_seen += 1
         self.mean += (value - self.mean) / self.n
@@ -132,19 +141,23 @@ class RunningStats:
         self.n = 0
         self.mean: Any = 0.0
         self._m2: Any = 0.0
+        self._count: Any = 0  # per feature: the values that were not missing
 
     def update(self, x: Any) -> None:
         x = np.asarray(x, dtype=np.float64)
         rows = x.reshape(-1, *x.shape[1:]) if x.ndim > 1 else x.reshape(1, -1) if x.ndim == 1 else x.reshape(1)
         for r in rows:
             self.n += 1
+            seen = np.isfinite(r)
+            r = np.where(seen, r, self.mean)
+            self._count = self._count + seen
             d = r - self.mean
-            self.mean = self.mean + d / self.n
-            self._m2 = self._m2 + d * (r - self.mean)
+            self.mean = self.mean + d / np.maximum(self._count, 1)
+            self._m2 = self._m2 + d * (r - self.mean) * seen
 
     @property
     def var(self) -> Any:
-        return self._m2 / max(self.n - 1, 1)
+        return self._m2 / np.maximum(self._count - 1, 1)
 
     @property
     def std(self) -> Any:
@@ -162,7 +175,9 @@ class OnlineStandardScaler:
     def transform(self, x: Any) -> np.ndarray:
         if self.stats.n < 2:
             return np.asarray(x, dtype=np.float32)
-        return ((np.asarray(x) - self.stats.mean) / (self.stats.std + self.eps)).astype(np.float32)
+        mean, std = self.stats.mean, self.stats.std
+        scale = np.where(std > 1e-12 * np.abs(mean), std + self.eps, 1.0)  # constant so far: do not divide by ~0
+        return ((np.asarray(x) - mean) / scale).astype(np.float32)
 
 
 class OnlineLearner:
@@ -207,8 +222,14 @@ class OnlineLearner:
         return float(min(1.0, np.mean(np.abs(pred - y))))
 
     def learn_one(self, x: Any, y: Any, prediction: Optional[np.ndarray] = None) -> bool:
-        """Update on one example; returns True if drift was detected at this example."""
+        """Update on one example; returns True if drift was detected at this example.
+
+        An example with NaN or infinite features, or whose loss is not finite, raises ``ValueError`` and
+        leaves the model as it was.
+        """
         x = np.asarray(x, dtype=np.float32)
+        if not np.isfinite(x).all():
+            raise ValueError("x contains NaN or infinite values: nothing was learned from this example")
         drift = False
         if self.detector is not None:
             pred = prediction if prediction is not None else self.predict_one(x)
@@ -223,9 +244,16 @@ class OnlineLearner:
         else:
             batch = [(x, y)]
         xb = _make(np.stack([b[0] for b in batch]))
-        yb = _make(np.asarray([b[1] for b in batch]))
+        out = self.model(xb)
+        targets = np.asarray([b[1] for b in batch])
+        if targets.ndim != out.ndim and targets.size == math.prod(out.shape):
+            targets = targets.reshape(out.shape)  # numbers for a model with one output: (n,) would broadcast to (n, n)
         self.optimizer.zero_grad()
-        loss = self.loss_fn(self.model(xb), yb)
+        loss = self.loss_fn(out, _make(targets))
+        if not np.isfinite(loss.item()):
+            self.replay.pop()
+            raise ValueError(f"the loss is {loss.item()}: nothing was learned from this example (check the target; "
+                             "a learning rate that is too high also ends here)")
         loss.backward()
         self.optimizer.step()
         self.n_seen += 1

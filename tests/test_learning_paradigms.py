@@ -371,3 +371,70 @@ def test_split_learning_equals_centralized_training(fed_data):
         np.testing.assert_allclose(a.numpy(), b.numpy(), rtol=1e-6, atol=1e-7)
     assert client.bytes_sent > 0 and client.bytes_received > 0
     assert fed.unpack(fed.pack({"a": np.arange(3)}))["a"].tolist() == [0, 1, 2]
+
+
+# --------------------------------------------------------------------------- #
+# what production data does to them
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("replay", [0, 64])
+def test_online_regression_with_plain_numbers_as_targets(replay):
+    """Targets of shape (n,) against outputs of shape (n, 1) broadcast to (n, n): only the mean was learned."""
+    ax.manual_seed(0)
+    model = nn.Linear(2, 1)
+    learner = online.OnlineLearner(model, ax.optim.SGD(model.parameters(), lr=0.05), nn.functional.mse_loss,
+                                   replay_size=replay)
+    rng = np.random.default_rng(1)
+    for _ in range(400):
+        x = rng.normal(size=2)
+        learner.learn_one(x, float(2 * x[0] - x[1]))
+    np.testing.assert_allclose(model.weight.numpy(), [[2, -1]], atol=0.02)
+
+
+def test_a_broken_example_does_not_reach_the_online_model():
+    ax.manual_seed(0)
+    model = nn.Sequential(nn.Linear(2, 4), nn.BatchNorm1d(4), nn.Linear(4, 1))
+    learner = online.OnlineLearner(model, ax.optim.SGD(model.parameters(), lr=0.01), nn.functional.mse_loss,
+                                   replay_size=8, detector=online.ADWIN())
+    rng = np.random.default_rng(0)
+    for _ in range(10):
+        learner.learn_one(rng.normal(size=2), 1.0)
+    before = {k: v.numpy().copy() for k, v in model.state_dict().items() if not k.startswith("1.")}
+    for x, y, match in (([np.nan, 1.0], 1.0, "x contains NaN"), ([1.0, np.inf], 1.0, "x contains NaN"),
+                        ([1.0, 1.0], np.nan, "the loss is nan")):
+        with pytest.raises(ValueError, match=match):
+            learner.learn_one(x, y)
+    for k, v in before.items():
+        np.testing.assert_array_equal(model.state_dict()[k].numpy(), v)
+    for _ in range(20):  # nor is it kept for the replay
+        learner.learn_one(rng.normal(size=2), 1.0)
+    assert all(np.isfinite(v.numpy()).all() for v in model.state_dict().values())
+
+
+def test_running_statistics_leave_missing_values_out():
+    rng = np.random.default_rng(0)
+    x = rng.normal(3, 2, (200, 3))
+    x[rng.random(x.shape) < 0.2] = np.nan
+    x[:, 2] = np.nan
+    x[5, 2] = 7
+    x[9, 0] = np.inf
+    stats = online.RunningStats()
+    stats.update(x[:50])
+    for row in x[50:]:
+        stats.update(row)
+    known = np.where(np.isfinite(x), x, np.nan)
+    np.testing.assert_allclose(stats.mean, np.nanmean(known, axis=0), rtol=1e-12)
+    np.testing.assert_allclose(stats.var[:2], np.nanvar(known[:, :2], axis=0, ddof=1), rtol=1e-12)
+    assert stats.n == 200 and stats.var[2] == 0
+    scaler = online.OnlineStandardScaler()
+    for v in ([0.1, 1.0], [0.1, 2.0], [0.1, 3.0]) * 10:
+        scaler.learn(v)
+    a, b = scaler.transform([0.101, 2.0])  # a feature that was constant so far
+    assert abs(a - 0.001) < 1e-6 and abs(b) < 1e-6
+
+
+def test_drift_detectors_refuse_values_that_would_disable_them():
+    for detector in (online.ADWIN(), online.PageHinkley(threshold=5)):
+        for v in (np.nan, np.inf):
+            with pytest.raises(ValueError, match="finite"):
+                detector.update(v)
+        assert any([detector.update(v) for v in [0.0] * 200 + [1.0] * 200])
