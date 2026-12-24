@@ -135,8 +135,10 @@ class Function:
     differentiable: bool = True
     op_name: str = "Function"
 
-    def __init_subclass__(cls, **kwargs: Any) -> None:
+    def __init_subclass__(cls, register: bool = True, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
+        if not register:  # a variant with another backward: graphs name (and re-execute) the op it derives from
+            return
         name = cls.__dict__.get("op_name")
         if name is None:
             if cls.__module__.startswith("axyvora."):

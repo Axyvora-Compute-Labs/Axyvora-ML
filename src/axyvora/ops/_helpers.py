@@ -147,6 +147,14 @@ _F16 = np.dtype(np.float16)
 _F32 = np.dtype(np.float32)
 
 
+def wide(x: Any) -> Any:
+    """A float16 array or tensor in float32, anything else as it is.
+
+    For statistics whose intermediate values need more than float16 has although the result does not: the square
+    of 256 is already infinite there, and 1 + 1e-4 is 1. PyTorch computes these ops in float32 too."""
+    return x.astype(_F32) if x.dtype == _F16 else x
+
+
 def matmul(a: Any, b: Any) -> Any:
     """``a @ b`` that keeps float16 NumPy products on the float32 BLAS.
 

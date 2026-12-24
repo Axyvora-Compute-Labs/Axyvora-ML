@@ -13,7 +13,7 @@ from .._tensor import Tensor
 from ..ops import elementwise as _E
 from ..ops import linalg as _L
 from ..ops import nn as _N
-from ..ops._helpers import to_tensor
+from ..ops._helpers import to_tensor, wide
 
 IntOrPair = Union[int, Sequence[int]]
 
@@ -442,6 +442,20 @@ def pixel_shuffle(x: Tensor, upscale_factor: int) -> Tensor:
 # --------------------------------------------------------------------------- #
 # normalisation
 # --------------------------------------------------------------------------- #
+def _as_inputs(out: Tensor, *inputs: Optional[Tensor]) -> Tensor:
+    """``out``, computed from a :func:`wide` input, in the common dtype of the op's ``inputs``."""
+    dtype = np.result_type(*[t.dtype for t in inputs if t is not None])
+    return out if out.dtype == dtype or dtype.kind != "f" else out.astype(dtype)
+
+
+def _affine(out: Tensor, weight: Optional[Tensor], bias: Optional[Tensor], shape: Any = None) -> Tensor:
+    if weight is not None:
+        out = out * (weight if shape is None else weight.reshape(shape))
+    if bias is not None:
+        out = out + (bias if shape is None else bias.reshape(shape))
+    return out
+
+
 def batch_norm(x: Tensor, running_mean: Optional[Tensor], running_var: Optional[Tensor],
                weight: Optional[Tensor] = None, bias: Optional[Tensor] = None, training: bool = False,
                momentum: float = 0.1, eps: float = 1e-5) -> Tensor:
@@ -449,9 +463,10 @@ def batch_norm(x: Tensor, running_mean: Optional[Tensor], running_var: Optional[
     x = to_tensor(x)
     axes = (0,) + tuple(range(2, x.ndim))
     shape = (1, -1) + (1,) * (x.ndim - 2)
+    h = wide(x)
     if training:
-        mean = x.mean(axis=axes, keepdims=True)
-        var = x.var(axis=axes, keepdims=True)
+        mean = h.mean(axis=axes, keepdims=True)
+        var = h.var(axis=axes, keepdims=True)
         if running_mean is not None and running_var is not None:
             n = x.numel() // x.shape[1]
             with no_grad():
@@ -459,17 +474,15 @@ def batch_norm(x: Tensor, running_mean: Optional[Tensor], running_var: Optional[
                 bv = var.detach().reshape(-1) * (n / max(n - 1, 1))
                 running_mean.mul_(1.0 - momentum).add_(bm.astype(running_mean.dtype), alpha=momentum)
                 running_var.mul_(1.0 - momentum).add_(bv.astype(running_var.dtype), alpha=momentum)
+        stats: tuple = ()
     else:
         if running_mean is None or running_var is None:
             raise ValueError("running statistics are required when training=False")
         mean = running_mean.reshape(shape)
         var = running_var.reshape(shape)
-    out = (x - mean) * _ops.rsqrt(var + eps)
-    if weight is not None:
-        out = out * weight.reshape(shape)
-    if bias is not None:
-        out = out + bias.reshape(shape)
-    return out
+        stats = (running_mean, running_var)
+    out = _affine((h - mean) * _ops.rsqrt(var + eps), weight, bias, shape)
+    return _as_inputs(out, x, weight, bias, *stats)
 
 
 def layer_norm(x: Tensor, normalized_shape: Union[int, Sequence[int]], weight: Optional[Tensor] = None,
@@ -477,14 +490,10 @@ def layer_norm(x: Tensor, normalized_shape: Union[int, Sequence[int]], weight: O
     x = to_tensor(x)
     k = 1 if isinstance(normalized_shape, int) else len(tuple(normalized_shape))
     axes = tuple(range(x.ndim - k, x.ndim))
-    mean = x.mean(axis=axes, keepdims=True)
-    var = x.var(axis=axes, keepdims=True)
-    out = (x - mean) * _ops.rsqrt(var + eps)
-    if weight is not None:
-        out = out * weight
-    if bias is not None:
-        out = out + bias
-    return out
+    h = wide(x)
+    mean = h.mean(axis=axes, keepdims=True)
+    var = h.var(axis=axes, keepdims=True)
+    return _as_inputs(_affine((h - mean) * _ops.rsqrt(var + eps), weight, bias), x, weight, bias)
 
 
 def rms_norm(x: Tensor, normalized_shape: Union[int, Sequence[int]], weight: Optional[Tensor] = None,
@@ -492,24 +501,22 @@ def rms_norm(x: Tensor, normalized_shape: Union[int, Sequence[int]], weight: Opt
     x = to_tensor(x)
     k = 1 if isinstance(normalized_shape, int) else len(tuple(normalized_shape))
     axes = tuple(range(x.ndim - k, x.ndim))
-    out = x * _ops.rsqrt((x * x).mean(axis=axes, keepdims=True) + eps)
-    return out if weight is None else out * weight
+    h = wide(x)
+    out = _affine(h * _ops.rsqrt((h * h).mean(axis=axes, keepdims=True) + eps), weight, None)
+    return _as_inputs(out, x, weight)
 
 
 def group_norm(x: Tensor, num_groups: int, weight: Optional[Tensor] = None, bias: Optional[Tensor] = None,
                eps: float = 1e-5) -> Tensor:
     x = to_tensor(x)
     n, c = x.shape[:2]
-    g = x.reshape((n, num_groups, -1))
+    if num_groups < 1 or c % num_groups:
+        raise ValueError(f"group_norm: {c} channels cannot be divided into {num_groups} groups")
+    g = wide(x).reshape((n, num_groups, math.prod(x.shape[1:]) // num_groups))
     mean = g.mean(axis=-1, keepdims=True)
     var = g.var(axis=-1, keepdims=True)
     out = ((g - mean) * _ops.rsqrt(var + eps)).reshape(x.shape)
-    shape = (1, -1) + (1,) * (x.ndim - 2)
-    if weight is not None:
-        out = out * weight.reshape(shape)
-    if bias is not None:
-        out = out + bias.reshape(shape)
-    return out
+    return _as_inputs(_affine(out, weight, bias, (1, c) + (1,) * (x.ndim - 2)), x, weight, bias)
 
 
 def instance_norm(x: Tensor, weight: Optional[Tensor] = None, bias: Optional[Tensor] = None,
@@ -518,8 +525,9 @@ def instance_norm(x: Tensor, weight: Optional[Tensor] = None, bias: Optional[Ten
 
 
 def normalize(x: Tensor, p: float = 2.0, dim: int = 1, eps: float = 1e-12) -> Tensor:
-    n = _ops.norm(x, p, axis=dim, keepdims=True)
-    return x / _ops.maximum(n, eps)
+    x = to_tensor(x)
+    h = wide(x)
+    return _as_inputs(h / _ops.maximum(_ops.norm(h, p, axis=dim, keepdims=True), eps), x)
 
 
 # --------------------------------------------------------------------------- #
@@ -562,9 +570,11 @@ def scaled_dot_product_attention(q: Tensor, k: Tensor, v: Tensor, attn_mask: Opt
 
 
 def cosine_similarity(a: Tensor, b: Tensor, dim: int = 1, eps: float = 1e-8) -> Tensor:
-    num = (a * b).sum(axis=dim)
-    den = _ops.maximum(_ops.norm(a, axis=dim) * _ops.norm(b, axis=dim), eps)
-    return num / den
+    a, b = to_tensor(a), to_tensor(b)
+    x, y = wide(a), wide(b)
+    num = (x * y).sum(axis=dim)
+    den = _ops.maximum(_ops.norm(x, axis=dim) * _ops.norm(y, axis=dim), eps)
+    return _as_inputs(num / den, a, b)
 
 
 def pairwise_distance(a: Tensor, b: Tensor, p: float = 2.0, eps: float = 1e-6) -> Tensor:

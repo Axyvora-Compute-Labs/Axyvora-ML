@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from .._tensor import Function
 from ._helpers import einsum, matmul, unbroadcast, xp_of
 
@@ -45,7 +47,7 @@ class Linear(Function):
     @staticmethod
     def forward(ctx, x, w, *b):
         if x.ndim > 2:
-            out = matmul(x.reshape(-1, x.shape[-1]), w.T).reshape(x.shape[:-1] + (w.shape[0],))
+            out = matmul(x.reshape(math.prod(x.shape[:-1]), x.shape[-1]), w.T).reshape(x.shape[:-1] + (w.shape[0],))
         else:
             out = matmul(x, w.T)
         if b:
@@ -63,7 +65,7 @@ class Linear(Function):
             x2 = x.reshape((-1, w.shape[1]))
             gw = MatMul.apply(g2.mT, x2)
         if b and b[0].requires_grad:
-            gb = g.sum(axis=tuple(range(g.ndim - 1))) if g.ndim > 1 else g
+            gb = unbroadcast(g, b[0].shape)  # a bias may also be one value for all outputs
         return (gx, gw, gb) if b else (gx, gw)
 
 

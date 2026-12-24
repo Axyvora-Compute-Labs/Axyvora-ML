@@ -35,6 +35,7 @@ from ._helpers import (
     pick_keepdims,
     scalar_like,
     to_tensor,
+    wide,
 )
 
 
@@ -526,7 +527,13 @@ def var(x: Any, axis: Any = None, keepdims: bool = False, ddof: int = 0, **kw: A
 
 
 def std(x: Any, axis: Any = None, keepdims: bool = False, ddof: int = 0, **kw: Any) -> Tensor:
-    return sqrt(var(x, axis, keepdims, ddof, **kw))
+    x = _as_float(x)
+    return _narrow(E.RootOfSquares.apply(var(wide(x), axis, keepdims, ddof, **kw)), x)
+
+
+def _narrow(out: Tensor, x: Tensor) -> Tensor:
+    """``out``, computed from ``wide(x)``, in the dtype of ``x``."""
+    return out if out.dtype == x.dtype else out.astype(x.dtype)
 
 
 def max(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor:  # noqa: A001
@@ -609,12 +616,13 @@ def all(x: Any, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor: 
 
 
 def norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor:  # noqa: A002
-    """Vector p-norms / Frobenius norm (differentiable)."""
+    """Vector p-norms / Frobenius norm (differentiable; the gradient of the norm of a zero vector is 0)."""
     axis = pick_axis(axis, kw)
     keepdims = pick_keepdims(keepdims, kw)
     x = _as_float(x)
     if ord is None or ord == 2 or ord == "fro":
-        return sqrt(sum(x * x, axis, keepdims))
+        h = wide(x)
+        return _narrow(E.RootOfSquares.apply(sum(h * h, axis, keepdims)), x)
     if ord == 1:
         return sum(abs(x), axis, keepdims)
     if ord in (np.inf, float("inf"), "inf"):
@@ -624,7 +632,9 @@ def norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False, **kw
     if ord == 0:
         return sum(cast(not_equal(x, 0), x.dtype), axis, keepdims)
     p = float(ord)
-    return pow(sum(pow(abs(x), p), axis, keepdims), 1.0 / p)
+    total = sum(pow(abs(wide(x)), p), axis, keepdims)
+    zero = total == 0  # as for p = 2: its root has no gradient
+    return _narrow(where(zero, 0.0 if p > 0 else _math.inf, pow(where(zero, 1.0, total), 1.0 / p)), x)
 
 
 def softmax(x: Any, axis: int = -1, **kw: Any) -> Tensor:
