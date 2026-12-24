@@ -23,8 +23,9 @@ and updates while it logs. The page has:
 Metrics and histograms are read incrementally: the browser asks for the bytes of
 ``metrics.jsonl`` / ``histograms.jsonl`` past the offset it has, so a long run costs only its new
 lines per poll. A NaN or infinite value (a diverged loss) is sent as a string and shown as such.
-The server only reads run directories under ``root``, and it binds to ``127.0.0.1`` unless told
-otherwise.
+The server only reads run directories under ``root``. It binds to ``127.0.0.1`` unless told
+otherwise, and there it only answers requests for ``localhost`` or an IP address, so that a web
+page open in the same browser cannot read the runs through a name of its own (DNS rebinding).
 """
 
 from __future__ import annotations
@@ -35,9 +36,10 @@ import os
 import threading
 import time
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
+
+from .._localserver import LocalHandler, LocalServer
 
 __all__ = ["DashboardServer", "serve_dashboard", "system_snapshot"]
 
@@ -93,16 +95,23 @@ def _read_lines(fpath: str, offset: int) -> tuple:
     return data[:end].splitlines(), offset + end, full, reset
 
 
+def _record(line: bytes) -> Optional[dict]:
+    """The JSON object on a line; ``None`` for a damaged line."""
+    try:
+        r = json.loads(line)
+    except ValueError:
+        return None
+    return r if isinstance(r, dict) else None
+
+
 def _read_metrics(path: str, offset: int) -> dict:
     """``metrics.jsonl`` records after byte ``offset``: ``[[key, step, value, time], ...]``."""
     lines, offset, more, reset = _read_lines(os.path.join(path, "metrics.jsonl"), offset)
     records = []
     for line in lines:
-        try:
-            r = json.loads(line)
-        except ValueError:
-            continue
-        records.append([r.get("key"), r.get("step"), r.get("value"), r.get("time")])
+        r = _record(line)
+        if r is not None:
+            records.append([r.get("key"), r.get("step"), r.get("value"), r.get("time")])
     return {"records": records, "offset": offset, "more": more, "reset": reset}
 
 
@@ -114,11 +123,8 @@ def _read_histograms(path: str, key: str, offset: int) -> dict:
     for line in lines:
         if needle not in line:
             continue
-        try:
-            r = json.loads(line)
-        except ValueError:
-            continue
-        if r.get("key") == key:
+        r = _record(line)
+        if r is not None and r.get("key") == key:
             records.append({"step": r.get("step"), "edges": r.get("edges"), "counts": r.get("counts")})
     return {"records": records, "offset": offset, "more": more, "reset": reset}
 
@@ -140,10 +146,9 @@ class _HistogramKeys:
                 if reset:
                     keys = {}
                 for line in lines:
-                    try:
-                        keys.setdefault(json.loads(line).get("key"), None)
-                    except ValueError:
-                        continue
+                    r = _record(line)
+                    if r is not None:
+                        keys.setdefault(r.get("key"), None)
             self._seen[path] = (offset, keys)
             return list(keys)
 
@@ -194,27 +199,15 @@ def system_snapshot() -> dict:
     return snap
 
 
-class _Handler(BaseHTTPRequestHandler):
+class _Handler(LocalHandler):
     server_version = "AxyvoraDashboard/1"
-
-    def log_message(self, fmt: str, *args: Any) -> None:  # quiet: the page polls every 2 s
-        pass
-
-    def _send(self, body: bytes, ctype: str, status: int = 200) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        self.wfile.write(body)
 
     def _json(self, obj: Any, status: int = 200) -> None:
         try:
             body = json.dumps(obj, allow_nan=False)
         except ValueError:  # NaN / inf somewhere (a diverged loss): send them as strings
             body = json.dumps(_finite_json(obj), allow_nan=False)
-        self._send(body.encode("utf-8"), "application/json", status)
+        self.send(body.encode("utf-8"), "application/json", status)
 
     def do_GET(self) -> None:  # noqa: N802 - http.server API
         url = urlparse(self.path)
@@ -224,7 +217,7 @@ class _Handler(BaseHTTPRequestHandler):
             if url.path in ("/", "/index.html"):
                 from ._dashboard_page import PAGE
 
-                self._send(PAGE.encode("utf-8"), "text/html; charset=utf-8")
+                self.send(PAGE.encode("utf-8"), "text/html; charset=utf-8")
             elif url.path == "/api/runs":
                 keys = self.server.histogram_keys  # type: ignore[attr-defined]
                 runs = [_run_summary(r, p, keys) for r, p in _runs(root).items()]
@@ -244,6 +237,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"error": "not found"}, 404)
         except ValueError as e:  # a malformed query (offset=abc)
             self._json({"error": str(e)}, 400)
+        except ConnectionError:  # the browser is gone: nobody to answer
+            raise
         except OSError as e:
             self._json({"error": str(e)}, 500)
 
@@ -252,8 +247,7 @@ class DashboardServer:
     """The HTTP server behind the dashboard (``serve_forever``/``start``/``shutdown``)."""
 
     def __init__(self, root: str = "experiments", host: str = "127.0.0.1", port: int = 6006) -> None:
-        self.httpd = ThreadingHTTPServer((host, int(port)), _Handler)
-        self.httpd.daemon_threads = True
+        self.httpd = LocalServer((host, int(port)), _Handler)
         self.httpd.root = os.path.abspath(root)  # type: ignore[attr-defined]
         self.httpd.histogram_keys = _HistogramKeys()  # type: ignore[attr-defined]
         self._thread: Optional[threading.Thread] = None
@@ -261,8 +255,7 @@ class DashboardServer:
 
     @property
     def url(self) -> str:
-        host, port = self.httpd.server_address[:2]
-        return f"http://{host}:{port}/"
+        return self.httpd.url
 
     def serve_forever(self) -> None:
         self._serving.set()
