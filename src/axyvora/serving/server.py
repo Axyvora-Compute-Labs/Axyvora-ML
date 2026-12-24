@@ -209,6 +209,9 @@ class ServedModel:
             }
             self._run = model.run_dict
             can_batch = max_batch_size > 1 and model.rows_independent()
+            if max_batch_size > 1 and model.dynamic_batch and not can_batch:
+                logger.info("model %s version %s: a row's result depends on the rows next to it, or could not be "
+                            "shown not to; requests run one at a time", name, version)
         else:
             self.input_names = list(input_names or ["input"])
             self.signature = {"inputs": [{"name": n} for n in self.input_names], "outputs": [], "metadata": {}}

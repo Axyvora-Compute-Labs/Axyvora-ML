@@ -123,6 +123,41 @@ def test_concurrent_requests_get_the_answers_they_get_alone(head):
         model.close()
 
 
+class _With(nn.Module):
+    def __init__(self, fn, **modules):
+        super().__init__()
+        self.fn = fn
+        for name, module in modules.items():
+            setattr(self, name, module)
+
+    def forward(self, *args):
+        return self.fn(self, *args)
+
+
+def _encoder(batch_first):
+    return nn.TransformerEncoder(nn.TransformerEncoderLayer(16, 2, 32, batch_first=batch_first), 1)
+
+
+ARCHITECTURES = {
+    "transformer": (lambda: _encoder(True), (2, 6, 16), True),
+    "transformer, sequence first": (lambda: _encoder(False), (2, 6, 16), False),  # axis 0 is not the batch
+    "cnn": (lambda: nn.Sequential(nn.Conv2d(3, 4, 3), nn.BatchNorm2d(4), nn.ReLU(), nn.MaxPool2d(2), nn.Flatten(),
+                                  nn.Linear(36, 5)), (2, 3, 8, 8), True),
+    "lstm": (lambda: _With(lambda s, x: s.rnn(x)[0], rnn=nn.LSTM(4, 6, batch_first=True)), (2, 5, 4), True),
+    "class index": (lambda: _With(lambda s, x: s.lin(x).argmax(-1), lin=nn.Linear(4, 5)), (2, 4), True),
+    "running total": (lambda: _With(lambda s, x: ax.cumsum(x, axis=0)), (2, 4), False),
+}
+
+
+@pytest.mark.parametrize("name", ARCHITECTURES)
+@pytest.mark.parametrize("optimize", [False, True])
+def test_batching_is_kept_for_ordinary_architectures(name, optimize):
+    build, shape, independent = ARCHITECTURES[name]
+    x = np.random.default_rng(0).normal(size=shape).astype(np.float32)
+    sess = InferenceSession(export(build().eval(), x, dynamic_batch=True), optimize=optimize)
+    assert sess.rows_independent() is independent
+
+
 def test_batchable_model_is_still_batched():
     model = ServedModel("m", _session(), batch_timeout_ms=100)
     x = np.ones((1, 4), np.float32)
@@ -148,6 +183,8 @@ def test_a_bad_request_fails_alone(server):
     want = c.predict("ids", good)["output"]
     out = _parallel([lambda x=x: c.predict("ids", x) for x in (good, bad, good, good)])
     assert out[1].status == 400 and "99" in str(out[1])
+    tensor = {"name": "input", "shape": [1, 5], "datatype": "INT64", "data": bad[0]}
+    assert _request(server, "POST", "/v2/models/ids/infer", {"inputs": [tensor]})[0] == 400
     for i in (0, 2, 3):
         np.testing.assert_allclose(out[i]["output"], want, rtol=1e-5)
 
@@ -431,3 +468,72 @@ def test_broken_repository_files_do_not_stop_the_others(tmp_path, caplog):
         assert srv.reload(retry_failed=False)["loaded"] == ["a/2"]
     finally:
         srv.shutdown()
+
+
+# -- authentication ---------------------------------------------------------------- #
+def test_every_route_checks_the_role():
+    from axyvora.serving import APIKeyAuth
+
+    auth = APIKeyAuth({"predict-key": ["predict"], "admin-key-1": ["predict", "admin"]})
+    predict = [("GET", "/"), ("GET", "/v1/models"), ("GET", "/v1/models/m"), ("GET", "/v1/models/m/versions/1"),
+               ("GET", "/v1/models/m/monitoring"), ("GET", "/v2"), ("GET", "/v2/models/m"), ("HEAD", "/v1/models"),
+               ("GET", "/v2/models/m/ready"), ("POST", "/v1/models/m:predict"), ("POST", "/v2/models/m/infer"),
+               ("POST", "/v1/models/%6d:predict"), ("GET", "/nothing")]
+    admin = [("PUT", "/v1/models/m/traffic"), ("PUT", "/v1/models/m/default"), ("DELETE", "/v1/models/m/versions/7"),
+             ("POST", "/v1/models/m:reload"), ("POST", "/v1/repository:reload")]
+    with ModelServer({"m": lambda f: f}, port=0, auth=auth, access_log=False) as srv:
+        def code(key, method, path):
+            headers = {"X-API-Key": key} if key else {}
+            return _request(srv, method, path, b"{}" if method in ("POST", "PUT") else None, headers)[0]
+
+        for method, path in predict + admin:
+            assert code(None, method, path) == 401 and code("wrong-key-1", method, path) == 401, (method, path)
+        for method, path in predict:
+            assert code("predict-key", method, path) not in (401, 403), (method, path)
+        for method, path in admin:
+            assert code("predict-key", method, path) == 403, (method, path)
+            assert code("admin-key-1", method, path) not in (401, 403), (method, path)
+        assert b"key-1" not in _request(srv, "GET", "/metrics")[1]
+
+
+@pytest.mark.parametrize("option", ["--api-keys-file", "--admin-keys-file"])
+def test_key_file_without_keys_does_not_disable_authentication(option, tmp_path, capsys):
+    from axyvora.cli import main
+
+    path = str(tmp_path / "m.axm")
+    export(lambda x: x + 1, np.zeros((2, 4), np.float32), path=path)
+    keys = tmp_path / "keys"
+    keys.write_text("# to be filled in\n  # later\n\n")
+    assert main(["serve", path, "--port", "0", option, str(keys)]) == 2
+    assert "contains no API key" in capsys.readouterr().err
+
+
+# -- gRPC ---------------------------------------------------------------------------- #
+def test_grpc_errors_are_the_clients_or_the_servers():
+    grpc = pytest.importorskip("grpc")
+    from axyvora.serving import GrpcClient
+
+    def broken(feed):
+        raise RuntimeError("secret detail")
+
+    ids = InferenceSession(export(_Ids().eval(), np.zeros((2, 5), np.int64), dynamic_batch=True))
+    with ModelServer({"m": _session(), "ids": ids, "broken": broken}, port=0, grpc_port=0, access_log=False) as srv:
+        c = GrpcClient(srv.grpc.address)
+        x = np.ones((1, 4), np.float32)
+
+        def failure(call):
+            with pytest.raises(grpc.RpcError) as e:
+                call()
+            return e.value.code().name, e.value.details()
+
+        assert failure(lambda: c.infer("nope", {"input": x}))[0] == "NOT_FOUND"
+        assert failure(lambda: c.infer("m", {"input": x}, version="9"))[0] == "NOT_FOUND"
+        assert failure(lambda: c.infer("m", {"wrong": x}))[0] == "INVALID_ARGUMENT"
+        assert failure(lambda: c.infer("m", {"input": x[:, :3]}))[0] == "INVALID_ARGUMENT"
+        assert failure(lambda: c.infer("ids", {"input": np.full((1, 5), 99)}))[0] == "INVALID_ARGUMENT"
+        assert failure(lambda: c.infer("broken", {"input": x})) == ("INTERNAL", "internal server error")
+        for raw in (b"\xff" * 20, b"\x0a\xff\xff\xff\xff\x0f", b"\x0a\x01m\x2a\x03\x0a\x01x"):
+            call = c.channel.unary_unary("/inference.GRPCInferenceService/ModelInfer")
+            assert failure(lambda raw=raw, call=call: call(raw, timeout=5))[0] in ("INVALID_ARGUMENT", "NOT_FOUND")
+        assert c.infer("m", {"input": x})["output"].shape == (1, 3)
+        c.close()
