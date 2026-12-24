@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime as _dt
 import io
 import json
+import math
 import os
 import struct
 import tempfile
@@ -34,6 +35,15 @@ __all__ = ["save", "load", "save_safetensors", "load_safetensors", "safetensors_
            "load_safetensors_bytes", "save_checkpoint", "load_checkpoint"]
 
 _FORMAT = "axyvora.npz/1"
+
+
+def finite_json(v: Any) -> Any:
+    """``v`` ready for ``json.dumps(..., allow_nan=False)``: NaN and infinities, which JSON lacks, become null."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: finite_json(x) for k, x in v.items()}
+    return [finite_json(x) for x in v] if isinstance(v, (list, tuple)) else v
 
 
 def _new_file_mode() -> int:

@@ -35,7 +35,6 @@ import contextlib
 import io
 import json
 import logging
-import math
 import re
 import socket
 import threading
@@ -51,6 +50,7 @@ import numpy as np
 
 from .._version import __version__
 from ..deploy import InferenceSession, load_model
+from ..serialization import finite_json
 from ._http import (
     HEADER_TIMEOUT_S,
     IDLE,
@@ -347,18 +347,10 @@ def _to_jsonable(v: np.ndarray) -> Any:
 
 
 def _dumps(payload: Any) -> bytes:
-    """Strict JSON: NaN and infinities, which JSON cannot express, become null."""
-    def clean(v: Any) -> Any:
-        if isinstance(v, float):
-            return v if math.isfinite(v) else None
-        if isinstance(v, dict):
-            return {k: clean(x) for k, x in v.items()}
-        return [clean(x) for x in v] if isinstance(v, (list, tuple)) else v
-
     try:
         return json.dumps(payload, allow_nan=False).encode()
-    except ValueError:
-        return json.dumps(clean(payload), allow_nan=False).encode()
+    except ValueError:  # it holds a NaN or an infinity
+        return json.dumps(finite_json(payload), allow_nan=False).encode()
 
 
 def _parse_inputs(body: Any, model: ServedModel) -> tuple[dict[str, np.ndarray], bool]:

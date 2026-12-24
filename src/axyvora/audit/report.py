@@ -4,25 +4,14 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
-import math
 from typing import Any, Optional
 
 from .._version import __version__
+from ..serialization import finite_json
 from ._page import PAGE
 from .params import ParameterDiff, ParameterReport, stats
 
 __all__ = ["to_html"]
-
-
-def _clean(v: Any) -> Any:
-    """JSON-ready: non-finite floats become null (JSON has no NaN)."""
-    if isinstance(v, float) and not math.isfinite(v):
-        return None
-    if isinstance(v, dict):
-        return {k: _clean(x) for k, x in v.items()}
-    if isinstance(v, (list, tuple)):
-        return [_clean(x) for x in v]
-    return v
 
 
 def to_html(report: Any, path: Optional[str] = None, *, diff: Optional[ParameterDiff] = None) -> str:
@@ -40,7 +29,7 @@ def to_html(report: Any, path: Optional[str] = None, *, diff: Optional[Parameter
                "groups": doc["groups"], "findings": doc["findings"], "tensors": doc["tensors"],
                "diff": diff.to_dict() if diff is not None else None}
     # <, > and & as JSON escapes: model names can never be read as markup by the HTML parser
-    data = json.dumps(_clean(payload), separators=(",", ":"), allow_nan=False)
+    data = json.dumps(finite_json(payload), separators=(",", ":"), allow_nan=False)
     data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     text = PAGE.replace("__DATA__", data)
     if path:
