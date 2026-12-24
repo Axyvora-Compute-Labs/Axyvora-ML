@@ -94,7 +94,10 @@ def test_closed_pipe_is_quiet(files):
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
 def test_ctrl_c_is_quiet(files):
-    code = ("import sys; from axyvora.cli import main; print('ready', flush=True); "
+    # A script's background job (`pytest ... &`) starts with SIGINT ignored, and child processes inherit
+    # that: set what a terminal gives.
+    code = ("import signal, sys; signal.signal(signal.SIGINT, signal.default_int_handler); "
+            "from axyvora.cli import main; print('ready', flush=True); "
             "sys.exit(main(['benchmark', sys.argv[1], '--iters', '1000000000']))")
     p = subprocess.Popen([sys.executable, "-c", code, str(files / "m.axm")], stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True)
