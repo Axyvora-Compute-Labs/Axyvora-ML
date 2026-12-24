@@ -63,6 +63,8 @@ def make_windows(series: Any, input_len: int, horizon: int, stride: int = 1) -> 
 # --------------------------------------------------------------------------- #
 def naive_forecast(history: np.ndarray, horizon: int) -> np.ndarray:
     h = np.asarray(history)
+    if h.shape[-1] == 0:
+        raise ValueError("the history is empty")
     return np.repeat(h[..., -1:], horizon, axis=-1)
 
 
@@ -149,6 +151,8 @@ class HoltWinters:
 
     def fit(self, y: Any) -> "HoltWinters":
         y = np.asarray(y, dtype=np.float64)
+        if y.ndim != 1:
+            raise ValueError(f"fit takes one series, got an array of shape {y.shape}: fit each column on its own")
         if not np.isfinite(y).all():
             raise ValueError("the series contains NaN or infinite values; fill or drop them first")
         vals = np.linspace(0.05, 0.95, self.grid)

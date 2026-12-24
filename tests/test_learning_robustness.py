@@ -176,3 +176,10 @@ def test_time_series_mistakes_are_errors_not_wrong_numbers():
     with pytest.raises(ValueError, match="NaN"):
         ts.HoltWinters().fit([1.0, np.nan, 3.0])
     assert ts.NBeats(8, 2, 1, 4, 1)(_f32(2, 8)).shape == (2, 2)  # plain arrays, like DLinear
+
+
+def test_forecasts_without_a_usable_history():
+    with pytest.raises(ValueError, match="history is empty"):  # was an empty forecast
+        ts.naive_forecast([], 2)
+    with pytest.raises(ValueError, match="takes one series"):  # e.g. a data frame with one column
+        ts.HoltWinters(4).fit(np.ones((24, 1)))
