@@ -6,8 +6,8 @@ models are: an MLP over a flat feature vector. Anything else is rejected with an
 explanation instead of being compiled wrongly.
 
 Supported graph ops: ``Linear`` (with or without bias), ``Relu``, ``LeakyRelu``, ``Tanh``,
-``Sigmoid``, ``Silu``, ``Gelu`` (exact and tanh), ``Softmax`` over the last axis, and
-``Flatten`` / ``Reshape`` that only flatten the per-sample dimensions.
+``Sigmoid``, ``Silu``, ``Gelu`` (exact and tanh), ``Softmax`` over all of a sample's values,
+and ``Flatten`` / ``Reshape`` that keep the batch dimension.
 """
 
 from __future__ import annotations
@@ -73,6 +73,29 @@ def _program(model: Any, example_inputs: Any = None):
     return deploy.export(model, example_inputs)
 
 
+def _reshaped(node: Any, batch: Any, sample: tuple) -> tuple:
+    """The per-sample shape after a ``Flatten`` or ``Reshape``, which must not mix samples."""
+    rank = len(sample) + 1
+    if node.op == "Flatten":
+        start, end = (node.attrs.get(k, d) % rank for k, d in (("start_dim", 1), ("end_dim", -1)))
+        if start == 0:
+            raise ChainError("Flatten must keep the batch dimension (start_dim=1)")
+        return sample[:start - 1] + (math.prod(sample[start - 1:end]),) + sample[end:]
+    target = tuple(node.attrs.get("shape") or ())
+    first, rest = target[:1], target[1:]
+    known = [d for d in rest if isinstance(d, int) and d >= 0]
+    size = math.prod(sample)
+    if len(rest) - len(known) == 1 and rest.count(-1) == 1:
+        # the open dimension is a sample's own only if the first one is the batch size, not just any number
+        ok = str(first[0]) == str(batch) and math.prod(known) > 0 and size % math.prod(known) == 0
+        rest = tuple(size // math.prod(known) if d == -1 else d for d in rest) if ok else rest
+    else:
+        ok = len(known) == len(rest) > 0 and math.prod(known) == size
+    if not ok:
+        raise ChainError(f"Reshape to {target} is not a reshape of the per-sample dimensions {sample}")
+    return rest
+
+
 def lower(model: Any, example_inputs: Any = None) -> Chain:
     """The :class:`Chain` of ``model``: an ``.axm`` path or bytes, an ``ExportedProgram``, or a model
     plus ``example_inputs`` (exported first)."""
@@ -88,7 +111,8 @@ def lower(model: Any, example_inputs: Any = None) -> Chain:
         raise ChainError(f"only the batch dimension may be dynamic; input shape is {shape}")
     consts = g.constants
     current = g.inputs[0]
-    width = int(np.prod(sample_shape))
+    # a chain works on flat vectors, so ops that care about the axes are checked against the graph's own shape
+    sample = sample_shape
     layers = []
     for node in g.nodes:
         if not node.inputs or node.inputs[0] != current:
@@ -99,25 +123,29 @@ def lower(model: Any, example_inputs: Any = None) -> Chain:
             raise ChainError(f"{node.op} takes a second runtime input: only weights may be extra inputs")
         if node.op == "Linear":
             w = np.asarray(consts[extra[0]], dtype=np.float32)
-            b = np.asarray(consts[extra[1]], dtype=np.float32).reshape(-1) if len(extra) > 1 else None
-            if w.ndim != 2 or w.shape[1] != width:
-                raise ChainError(f"Linear weight {w.shape} does not fit an input of width {width}")
+            if w.ndim != 2 or w.shape[1] != math.prod(sample) or w.shape[1] != sample[-1]:
+                raise ChainError(f"Linear weight {w.shape} does not fit an input of shape {sample} per sample: only "
+                                 "one flat vector per sample can be lowered")
+            b = None
+            if len(extra) > 1:
+                b = np.asarray(consts[extra[1]], dtype=np.float32)
+                if b.size not in (1, w.shape[0]) or (b.ndim and b.shape[-1] != b.size):
+                    raise ChainError(f"Linear bias {b.shape} does not fit an output of width {w.shape[0]}")
+                b = np.broadcast_to(b.reshape(-1), (w.shape[0],)).copy()  # one value per output, as the C code reads it
             layers.append(Layer("dense", np.ascontiguousarray(w), b))
-            width = w.shape[0]
+            sample = sample[:-1] + (w.shape[0],)
         elif node.op in ("Flatten", "Reshape"):
             if extra:
                 raise ChainError(f"{node.op} with a runtime shape is not supported")
-            if node.op == "Flatten" and node.attrs.get("start_dim", 1) not in (1, -len(shape) + 1):
-                raise ChainError("Flatten must keep the batch dimension (start_dim=1)")
-            if node.op == "Reshape":
-                target = node.attrs.get("shape")
-                if target is None or len(tuple(target)) != 2:
-                    raise ChainError(f"Reshape to {target} is not a flatten of the per-sample dimensions")
+            sample = _reshaped(node, shape[0], sample)
         elif node.op == "Gelu":
             layers.append(Layer("gelu_tanh" if node.attrs.get("approximate") == "tanh" else "gelu"))
         elif node.op in _OPS:
-            if node.op == "Softmax" and node.attrs.get("axis", -1) not in (-1, 1):
-                raise ChainError("Softmax must run over the last axis")
+            if node.op == "Softmax":
+                axis = node.attrs.get("axis", -1) % (len(sample) + 1)
+                if axis == 0 or sample[axis - 1] != math.prod(sample):
+                    raise ChainError(f"Softmax over axis {axis} of (batch, {', '.join(map(str, sample))}) does not run "
+                                     "over all of a sample's values: flatten first")
             layers.append(Layer(_OPS[node.op], alpha=float(node.attrs.get("negative_slope", 0.0))))
         elif node.op == "Identity":
             pass
@@ -129,7 +157,7 @@ def lower(model: Any, example_inputs: Any = None) -> Chain:
         raise ChainError("the graph's output is not the last layer of the chain")
     if not any(lay.kind == "dense" for lay in layers):
         raise ChainError("the model has no Linear layer")
-    return Chain(tuple(layers), int(np.prod(sample_shape)), width, sample_shape)
+    return Chain(tuple(layers), math.prod(sample_shape), math.prod(sample), sample_shape)
 
 
 def quantize_rows(w: np.ndarray) -> tuple:
