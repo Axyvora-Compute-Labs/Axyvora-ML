@@ -40,17 +40,26 @@ flowchart LR
 
 * Firmware: `Conv1d` and folded `BatchNorm`, int8 activations, latency measured on real boards.
 * HFT: a compiled order book, queue-position and partial-fill models in the backtest, a replay format.
-* Ed25519-signed firmware bundles; a model-server audit log for enterprise deployments.
+* Ed25519-signed firmware bundles.
+* Quantum: a run on real hardware through OpenQASM, mid-circuit measurement, simulation on a GPU.
+
+## Serving
+
+* TLS without a proxy, limits per API key, changing keys without a restart, an audit log of admin actions.
+* The standard gRPC health service and OpenTelemetry traces.
+* `LLMEngine`: aborting a request, priorities and stop strings.
 
 ## Algorithms
 
 * Expert parallelism across processes.
 * Continuous-action reinforcement learning; one-shot NAS beyond MLPs.
-* Differentially private synthetic data; dropout recovery for secure aggregation.
+* Differentially private synthetic data; key agreement and dropout recovery for secure aggregation.
 * Differentiable `svd`, `qr` and `eigh` (today they are eager and return constants).
 
 ## Done recently
 
+* ✅ [Quantum machine learning](quantum.md): differentiable circuits, hybrid models, VQE, QAOA, noise, OpenQASM.
+* ✅ [Verified and offline installation](supplychain.md) with checksums and SBOMs, and [model audits](audit.md).
 * ✅ Suites for research, production, enterprise, HFT, edge and GenAI teams ([Suites](suite.md)); the
   [HFT toolkit](hft.md); compiling models to [microcontroller firmware](firmware.md); `hft` and `edge`
   project templates.

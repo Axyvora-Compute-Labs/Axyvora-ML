@@ -1,7 +1,7 @@
 """Release helper: bump the version, check a release is consistent, print its notes.
 
     python tools/release.py version                      # print the current version
-    python tools/release.py bump 0.2.0                   # _version.py, CHANGELOG, CITATION.cff, SECURITY.md
+    python tools/release.py bump 0.2.0                   # _version.py, CHANGELOG, CITATION.cff, SECURITY.md, docs
     python tools/release.py check                        # version, changelog and citation agree
     python tools/release.py check --tag v0.2.0           # ... and the git tag matches (CI does this)
     python tools/release.py notes 0.2.0                  # the CHANGELOG section, for the GitHub release
@@ -25,6 +25,12 @@ VERSION_FILE = "src/axyvora/_version.py"  # "/"-separated on every OS: these pat
 #: public PEP 440 versions this project uses: 1.2.3, 1.2.3rc1, 1.2.3.post1, 1.2.3.dev4
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?$")
 PLACEHOLDERS = {"CODE_OF_CONDUCT.md": "[INSERT CONTACT EMAIL]"}
+#: pages with install commands for the current release
+INSTALL_PAGES = ("README.md", "INSTALL.md", "requirements/README.md", "docs/getting-started.md", "docs/index.md",
+                 "docs/installation.md", "docs/project-templates.md")
+#: a release named in one of their commands or links
+_INSTALLS_RE = re.compile(r"Axyvora-ML(?:\.git@|/releases/download/|/releases/tag/|/archive/refs/tags/)v"
+                          r"(\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?)")
 
 
 class ReleaseError(Exception):
@@ -86,6 +92,11 @@ def changelog_section(version: str, root: str = ROOT) -> Optional[str]:
     return body.strip()
 
 
+def _install_pages(root: str) -> dict:
+    """``{page: text}`` of the pages in ``INSTALL_PAGES`` that exist."""
+    return {rel: _read(root, rel) for rel in INSTALL_PAGES if os.path.exists(_path(root, rel))}
+
+
 def check(root: str = ROOT, tag: Optional[str] = None, strict: bool = False) -> list:
     """Problems that block a release (raises :class:`ReleaseError` listing them); returns warnings."""
     errors, warnings = [], []
@@ -110,6 +121,11 @@ def check(root: str = ROOT, tag: Optional[str] = None, strict: bool = False) -> 
     series = ".".join(base.split(".")[:2]) + ".x"
     if os.path.exists(_path(root, "SECURITY.md")) and series not in _read(root, "SECURITY.md"):
         (errors if strict else warnings).append(f"SECURITY.md: the supported-versions table does not list {series}")
+    if is_final(version):  # the docs keep naming the last final release while a candidate is out
+        for rel, text in _install_pages(root).items():
+            others = sorted(set(_INSTALLS_RE.findall(text)) - {version})
+            if others:
+                errors.append(f"{rel}: installs {', '.join(others)} instead of {version}")
     if errors:
         raise ReleaseError("\n".join(errors))
     return warnings
@@ -154,6 +170,16 @@ def bump(new: str, root: str = ROOT, date: Optional[str] = None) -> list:
             sec = sec[:table.start()] + rows + sec[table.end():]
             _write(root, "SECURITY.md", sec)
             changed.append("SECURITY.md")
+
+    if is_final(new):
+        # Commands, file names and output (v1.2.3, name-1.2.3, `1.2.3`, "Axyvora ML 1.2.3") move to the new release;
+        # a version in a sentence ("since 1.2.3") is history and stays.
+        for rel, text in _install_pages(root).items():
+            for shown in set(_INSTALLS_RE.findall(text)) or {old}:
+                text = re.sub(rf"(?:(?<=[v`=-])|(?<=Axyvora ML )){re.escape(shown)}(?![\w])", new, text)
+            if text != _read(root, rel):
+                _write(root, rel, text)
+                changed.append(rel)
     return changed
 
 
