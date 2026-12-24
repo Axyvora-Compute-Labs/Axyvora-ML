@@ -14,7 +14,7 @@ flowchart LR
     axm --> server["axyvora serve<br/>HTTP, gRPC, batching,<br/>versions, auth, metrics"]
     onnx --> ort["ONNX Runtime, TensorRT,<br/>OpenVINO, browsers"]
     onnx --> server
-    runtime["axyvora-runtime<br/>258 kB wheel"] -. "runs" .-> sess & server
+    runtime["axyvora-runtime<br/>362 kB wheel"] -. "runs" .-> sess & server
 ```
 
 ## Export
@@ -26,11 +26,13 @@ prog = ax.export(
     "model.axm",                 # optional: write the file
     input_names=["image"], output_names=["probs"],
     dynamic_batch=True,          # axis 0 of every input becomes the dynamic dimension "batch"
-    dynamic_axes={"tokens": {1: "seq"}},   # more dynamic dimensions
-    metadata={"labels": [...], "version": "2026-12-01"},
+    metadata={"labels": ["cat", "dog", "bird"], "version": "2026-12-01"},
 )
 print(prog.summary())
 ```
+
+`dynamic_axes` names further dynamic dimensions by input and axis: `dynamic_axes={"tokens": {1: "seq"}}`
+for an input called `tokens`.
 
 What happens:
 
@@ -250,16 +252,16 @@ header, which takes 0.7 s to generate. It compiles in 4.3 s with clang (6 s with
 To run or serve exported models on a machine that never trains, build the inference-only wheel:
 
 ```bash
-python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (258 kB)
+python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (362 kB)
 pip install dist/axyvora_runtime-*.whl           # depends on numpy only; extras: [grpc], [cuda]
 axyvora serve m=model.axm                         # same CLI
 ```
 
 It installs the same `axyvora` import package with: tensors and op kernels (including int8), `load_model` /
 `InferenceSession` / the graph compiler, the HTTP and gRPC servers and client, the CLI, and ONNX *export* of
-`.axm` files. It omits `nn`, `optim`, `data`, `train`, `ml`, `metrics`, `quantization`, `llm`, `finetune`,
-`tracking`, `distributions`, `ode`, `explain`, `privacy`, `distributed`, `recommender`, `amp` and the ONNX
-*importer*. Importing one of them raises `ModuleNotFoundError` naming the full package. To serve an `.onnx`
+`.axm` files. It omits everything for training and model development (`nn`, `optim`, `data`, `train`, `ml`,
+`quantization`, `llm`, `numeric`, `accel`, `firmware`, `audit` and the like) and the ONNX *importer*;
+`axyvora info --facets` lists what is there. Importing one of them raises `ModuleNotFoundError` naming the full package. To serve an `.onnx`
 file, convert it once with the full package: `axyvora convert model.onnx model.axm`.
 `axyvora.FLAVOR` is `"runtime"` or `"full"`. Install one of the two packages per environment, not both.
 

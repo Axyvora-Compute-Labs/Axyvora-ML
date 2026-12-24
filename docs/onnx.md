@@ -157,7 +157,7 @@ axyvora serve classifier=model.onnx --port 8080
 
 ### Export (Axyvora op → ONNX)
 
-All 102 inference ops are supported — everything a model built from `axyvora.nn` produces in eval mode:
+Every inference op is supported (`ax.onnx.supported_ops()` lists them) — everything a model built from `axyvora.nn` produces in eval mode:
 
 element-wise math and activations (`Abs` … `Tanh`, `Gelu` exact and tanh, `Silu`, `Softplus`, `LogSigmoid`,
 `Elu`, `LeakyRelu`, `Expm1`, `Log1p`, `Round` with decimals, `Clip`, `NanToNum`, `IsNan`/`IsInf`/`IsFinite`),

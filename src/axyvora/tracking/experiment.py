@@ -15,7 +15,7 @@ Example::
 
     tracker = Tracker("experiments")
     with tracker.start_run("mnist", params={"lr": 1e-3}) as run:
-        trainer.fit(loader, epochs=5, callbacks=[TrackingCallback(run)])
+        ax.Trainer(model, opt, callbacks=[TrackingCallback(run)]).fit(loader, epochs=5)
         run.log_model(model, x[:1])
     best = tracker.best_run("mnist", "val_accuracy", mode="max")
 """

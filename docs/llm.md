@@ -82,6 +82,10 @@ sequenceDiagram
 per-token reallocation; the buffer doubles if the capacity is exceeded. With grouped-query attention the cache
 holds only the key/value heads (e.g. 4× smaller for 32 query / 8 key-value heads).
 
+For many requests at once, `llm.LLMEngine` adds a paged cache, prefix caching, continuous batching and a LoRA
+adapter per request; `llm.speculative_generate` decodes with a draft model. Both are in
+[Advanced capabilities](advanced.md#2-llm-serving-axyvorallm).
+
 ### Fused attention
 
 `F.scaled_dot_product_attention` (and `nn.MultiheadAttention` when attention weights are not requested) runs as
@@ -139,7 +143,7 @@ emulated by NumPy: it halves the memory of weights and caches but runs *slower* 
   keys/values. Train without a cache (full sequences).
 * GPT-2 models are limited to `n_positions`; rotary models extend beyond `max_position_embeddings`, with the
   usual quality loss unless RoPE scaling is configured.
-* No speculative decoding, beam search or paged/continuous-batching cache yet.
+* No beam search.
 * Sliding-window attention (Mistral's `sliding_window`) is not applied: generation is exact up to the window
   length and differs beyond it.
 * SentencePiece tokenizers are not supported (see above).

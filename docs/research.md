@@ -118,7 +118,9 @@ MedianStopping ran 266, and all three found the same best trial.
 * With a `tracker`, each trial becomes a run with its parameters, its intermediate values and
   `final_<metric>`.
 
-Trials run one after another in the current process.
+Trials run one after another by default. `n_jobs=4` runs four at a time in threads: NumPy releases the
+GIL inside BLAS and most array kernels, so trials overlap there. The sampler is still seeded, but the
+threads share the global random generator, so seed inside the objective for reproducible trials.
 
 ## Weight averaging: EMA and SWA
 

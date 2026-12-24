@@ -1,5 +1,7 @@
 """Explainability, adversarial robustness and differential privacy."""
 
+import time
+
 import numpy as np
 import pytest
 
@@ -136,7 +138,7 @@ def test_robustness_curve_decreases_and_targeted_attack():
 # --------------------------------------------------------------------------- #
 def test_accountant_matches_opacus():
     rdp_ref = pytest.importorskip("opacus.accountants.analysis.rdp", reason="opacus is the reference accountant")
-    for q, sigma, steps in ((0.01, 1.1, 1000), (0.004, 0.8, 5000), (0.1, 2.0, 50), (1.0, 1.0, 3)):
+    for q, sigma, steps in ((0.01, 1.1, 1000), (0.004, 0.8, 5000), (0.1, 2.0, 50), (0.25, 1.5, 8), (1.0, 1.0, 3)):
         ours = privacy.compute_rdp(q, sigma, steps)
         ref = np.array(rdp_ref.compute_rdp(q=q, noise_multiplier=sigma, steps=steps, orders=privacy.DEFAULT_ORDERS))
         np.testing.assert_allclose(ours, ref, rtol=1e-8)
@@ -163,6 +165,15 @@ def test_accountant_properties():
     assert acc2.get_epsilon(1e-5) == acc.get_epsilon(1e-5)
     with pytest.raises(ValueError):
         privacy.rdp_to_epsilon([1.0], 0.0)
+
+
+def test_accountant_is_fast_at_large_sample_rates():
+    """The series for a fractional order near 1 has thousands of terms when the sample rate is large; each term
+    must cost the same (a binomial recomputed per term made `get_noise_multiplier(3, 1e-5, 0.25, 8)` take 45 s)."""
+    start = time.perf_counter()
+    rdp = privacy.compute_rdp(0.5, 5.0, 1, orders=[1.05, 1.1])
+    assert time.perf_counter() - start < 1.5  # 0.05 s, and 7.3 s with the recomputed binomial
+    np.testing.assert_allclose(rdp, [0.0052787, 0.0055328], rtol=1e-4)
 
 
 def test_per_sample_gradients_and_clipping():

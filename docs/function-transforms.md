@@ -40,8 +40,9 @@ per_example_grads = ax.vmap(ax.grad(loss), in_axes=(None, 0, 0))(params, xs, ys)
 ```
 
 `in_axes` gives the mapped axis per argument (`None` = broadcast), `out_axes` where to stack results.
-The current implementation maps with a loop (correct, differentiable and jit-traceable, but not vectorised);
-vectorised batching rules are on the roadmap.
+`vmap` traces the function on one example and replays the graph on the whole batch with batching rules. A
+function it cannot trace runs in a loop over the examples, with the same results.
+[Batched `vmap`](scientific-and-probabilistic.md#batched-vmap) lists the rules and measures the difference.
 
 ## jit
 
@@ -56,8 +57,11 @@ subsequent calls replay the graph without Python-level model code or autograd bo
 
 Rules, enforced with clear errors:
 
-* **No data-dependent Python control flow** on traced values (`if x.sum() > 0:` raises
-  `ConcretizationError`). Use `ax.where` or keep that logic outside.
+* **Python control flow on traced values** (`if x.sum() > 0:`, `while err > tol:`) works through guards:
+  every value Python reads while tracing is recorded, and the graph replays only while those values
+  repeat. Each new outcome traces its own graph; after `max_specializations` (8) of them the call runs
+  eagerly, with a warning. `ax.where` keeps a single graph. `ax.export` cannot fall back on Python, so it
+  raises `ConcretizationError` for such code.
 * **No side effects**: in-place updates, `.backward()` and `optimizer.step()` raise `TracingError`.
   Use `ax.value_and_grad` and `axyvora.optim.functional` inside compiled functions.
 * Tensors captured from closures or modules (e.g. parameters) are read **live** on every call, so

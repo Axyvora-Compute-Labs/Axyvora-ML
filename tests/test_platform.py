@@ -167,15 +167,19 @@ def test_python_dash_m_axyvora_runs_the_cli():
 # --------------------------------------------------------------------------- #
 # scaffold
 # --------------------------------------------------------------------------- #
-def test_project_names_and_validation():
+def test_project_names_and_validation(tmp_path):
     assert scaffold.project_names("My-Search") == {"project": "my-search", "package": "my_search",
                                                    "title": "My Search"}
     assert scaffold.project_names("acme.ops_v2")["package"] == "acme_ops_v2"
-    for bad in ("", "9lives", "has space", "trailing-", "axyvora", "class", "tests"):
+    for bad in ("", "9lives", "has space", "trailing-", "axyvora", "class", "tests", "json", "sys",
+                "Axyvora_ML", "numpy", "pytest"):
         with pytest.raises(scaffold.ScaffoldError):
             scaffold.project_names(bad)
     with pytest.raises(scaffold.ScaffoldError, match="unknown template"):
         scaffold.create("nope", "somewhere")
+    with pytest.raises(scaffold.ScaffoldError, match="--name"):  # a folder name with a space needs an explicit name
+        scaffold.create("classifier", str(tmp_path / "my project"))
+    assert "README.md" in scaffold.create("classifier", str(tmp_path / "my project"), name="my-project")
     assert "src/__PACKAGE__/train.py" in scaffold.template_files("classifier")
     assert ".github/workflows/ci.yml" in scaffold.template_files("rag")
 

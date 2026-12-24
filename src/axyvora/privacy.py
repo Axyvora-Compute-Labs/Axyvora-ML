@@ -71,13 +71,6 @@ def _log_erfc(x: float) -> float:
     return -x2 - math.log(x * math.sqrt(math.pi)) + math.log1p(-1 / (2 * x2) + 3 / (4 * x2 * x2) - 15 / (8 * x2 ** 3))
 
 
-def _binom(a: float, i: int) -> float:
-    out = 1.0
-    for k in range(i):
-        out *= (a - k) / (k + 1)
-    return out
-
-
 def _log_a_int(q: float, sigma: float, alpha: int) -> float:
     log_a = -math.inf
     for i in range(alpha + 1):
@@ -89,9 +82,8 @@ def _log_a_int(q: float, sigma: float, alpha: int) -> float:
 def _log_a_frac(q: float, sigma: float, alpha: float) -> float:
     log_a0 = log_a1 = -math.inf
     z0 = sigma ** 2 * math.log(1 / q - 1) + 0.5
-    i = 0
+    i, coef = 0, 1.0  # coef is (alpha over i), kept from term to term: a large q takes thousands of them
     while True:
-        coef = _binom(alpha, i)
         log_coef = math.log(abs(coef))
         j = alpha - i
         log_t0 = log_coef + i * math.log(q) + j * math.log(1 - q)
@@ -104,6 +96,7 @@ def _log_a_frac(q: float, sigma: float, alpha: float) -> float:
             log_a0, log_a1 = _log_add(log_a0, log_s0), _log_add(log_a1, log_s1)
         else:
             log_a0, log_a1 = _log_sub(log_a0, log_s0), _log_sub(log_a1, log_s1)
+        coef *= (alpha - i) / (i + 1)
         i += 1
         if max(log_s0, log_s1) < -30:
             return _log_add(log_a0, log_a1)
