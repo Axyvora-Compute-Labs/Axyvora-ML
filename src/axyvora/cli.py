@@ -16,7 +16,8 @@ import signal
 import sys
 import threading
 import time
-from typing import Optional, Sequence
+import zipfile
+from typing import Any, Optional, Sequence
 
 import numpy as np
 
@@ -102,6 +103,24 @@ def _cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_dims(specs: Optional[Sequence[str]]) -> dict:
+    """``["seq=128", ...]`` -> ``{"seq": 128}``."""
+    dims = {}
+    for spec in specs or []:
+        name, _, size = spec.partition("=")
+        if not name or not size.isdecimal() or int(size) < 1:
+            raise ValueError(f"--dim takes NAME=SIZE with a size of at least 1, got {spec!r}")
+        dims[name] = int(size)
+    return dims
+
+
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def _parse_models(specs: Sequence[str]) -> dict:
     """``path``, ``name=path`` or ``name:version=path`` -> ``{name: {version: path}}``."""
     models: dict = {}
@@ -114,16 +133,27 @@ def _parse_models(specs: Sequence[str]) -> dict:
         version = "1"
         if ":" in name:
             name, version = name.split(":", 1)
-        models.setdefault(name, {})[version] = path
+        if version in models.setdefault(name, {}):
+            raise ValueError(f"{models[name][version]} and {path} would both be model {name!r} version {version!r}; "
+                             "name them: name=path or name:version=path")
+        models[name][version] = path
     return models
 
 
 def _load_keys(env_var: str, file_arg: Optional[str]) -> list:
-    """API keys from an environment variable (comma-separated) or a file (one per line)."""
-    keys = [k.strip() for k in os.environ.get(env_var, "").split(",") if k.strip()]
+    """API keys from an environment variable (comma-separated) or a file (one per line).
+
+    A source that was given but holds no key is an error: going on would serve without authentication."""
+    value = os.environ.get(env_var, "")
+    keys = [k.strip() for k in value.split(",") if k.strip()]
+    if value and not keys:
+        raise ValueError(f"${env_var} is set but contains no API key")
     if file_arg:
         with open(file_arg, encoding="utf-8") as f:
-            keys += [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+            found = [ln.strip() for ln in f if ln.strip() and not ln.strip().startswith("#")]
+        if not found:
+            raise ValueError(f"{file_arg} contains no API key")
+        keys += found
     return keys
 
 
@@ -147,9 +177,15 @@ def _cmd_serve(args: argparse.Namespace) -> int:
                          max_batch_size=args.max_batch_size, batch_timeout_ms=args.batch_timeout_ms,
                          max_body_bytes=args.max_body_mb * 1024 * 1024, repository=args.repository,
                          poll_interval=args.poll_interval if args.repository else None, auth=auth,
-                         grpc_port=args.grpc_port, access_log=not args.no_access_log, cors_origins=args.cors_origin)
+                         grpc_port=args.grpc_port, access_log=not args.no_access_log, cors_origins=args.cors_origin,
+                         max_queue=args.max_queue, max_connections=args.max_connections)
+
+    signals: list = []
 
     def stop(signum: int, frame: object) -> None:
+        if signals:  # asked twice: don't wait for requests in flight
+            os._exit(128 + signum)
+        signals.append(signum)
         logging.getLogger("axyvora.serving").info("received signal %s, shutting down", signum)
         threading.Thread(target=server.shutdown, daemon=True).start()
 
@@ -201,7 +237,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
 def _cmd_view(args: argparse.Namespace) -> int:
     from .viewer import load_graph, save_html, serve
 
-    dims = {k: int(v) for k, v in (d.split("=") for d in args.dim or [])}
+    dims = _parse_dims(args.dim)
     try:
         graph = load_graph(args.model, optimize=args.optimize, profile=args.profile or 0, dims=dims or None)
     except (ValueError, OSError) as e:
@@ -227,31 +263,36 @@ def _cmd_view(args: argparse.Namespace) -> int:
     return 0
 
 
-def _load_input(path: str) -> np.ndarray:
+def _load_input(path: str) -> Any:
+    """An array, or ``{input name: array}`` when the JSON holds an object."""
     if path.endswith(".npy"):
         return np.load(path, allow_pickle=False)
     with open(path, encoding="utf-8") if path != "-" else sys.stdin as f:
         data = json.load(f)
     if isinstance(data, dict) and "inputs" in data:
         data = data["inputs"]
-    return np.asarray(data)
+    return {k: np.asarray(v) for k, v in data.items()} if isinstance(data, dict) else np.asarray(data)
 
 
 def _cmd_predict(args: argparse.Namespace) -> int:
     from .deploy import load_model
+    from .serialization import finite_json
 
     sess = load_model(args.model)
     x = _load_input(args.input)
-    outs = sess.run_flat([x])
-    result = {name: o for name, o in zip(sess.output_names, outs)}
+    result = sess.run_dict(x) if isinstance(x, dict) else dict(zip(sess.output_names, sess.run_flat([x])))
+    if args.output and args.output.endswith(".npy"):
+        if len(result) != 1:
+            raise ValueError(f"a .npy file holds one array but the model has the outputs {list(result)}; "
+                             "write to a .json file")
+        np.save(args.output, next(iter(result.values())))
+        return 0
+    text = json.dumps(finite_json({k: v.tolist() for k, v in result.items()}), allow_nan=False)
     if args.output:
-        if args.output.endswith(".npy") and len(result) == 1:
-            np.save(args.output, next(iter(result.values())))
-        else:
-            with open(args.output, "w", encoding="utf-8") as f:
-                json.dump({k: v.tolist() for k, v in result.items()}, f)
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(text)
     else:
-        print(json.dumps({k: v.tolist() for k, v in result.items()}))
+        print(text)
     return 0
 
 
@@ -259,10 +300,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
     from .deploy import load_model
 
     sess = load_model(args.model)
-    dims = {"batch": args.batch_size}
-    for d in args.dim or []:
-        k, v = d.split("=")
-        dims[k] = int(v)
+    dims = {"batch": args.batch_size, **_parse_dims(args.dim)}
     rng = np.random.default_rng(0)
     feeds = []
     for s in sess.inputs:
@@ -301,7 +339,7 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     elif (s_ext, d_ext) == (".onnx", ".axm"):
         from .onnx import load_program
 
-        dims = {k: int(v) for k, v in (d.split("=") for d in args.dim or [])}
+        dims = _parse_dims(args.dim)
         load_program(src, dim_sizes=dims).save(dst)
     else:
         print(f"error: can convert .axm -> .onnx or .onnx -> .axm, not {s_ext} -> {d_ext}", file=sys.stderr)
@@ -312,6 +350,7 @@ def _cmd_convert(args: argparse.Namespace) -> int:
 
 def _cmd_audit(args: argparse.Namespace) -> int:
     from . import audit
+    from .serialization import finite_json
 
     try:
         rep = audit.stats(args.model)
@@ -325,8 +364,9 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         print(change.summary(top=args.top))
     if args.json:
         doc = {"report": rep.to_dict(), **({"diff": change.to_dict()} if change is not None else {})}
+        text = json.dumps(finite_json(doc), indent=1, allow_nan=False, default=lambda v: None)
         with open(args.json, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(doc, f, indent=1, allow_nan=False, default=lambda v: None)
+            f.write(text)
         print(f"wrote {args.json}")
     if args.html:
         audit.to_html(rep, args.html, diff=change)
@@ -718,7 +758,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--max-batch-size", type=int, default=32)
     s.add_argument("--batch-timeout-ms", type=float, default=2.0)
     s.add_argument("--max-body-mb", type=int, default=16)
-    s.add_argument("--log-level", default="info")
+    s.add_argument("--max-queue", type=int, default=1024,
+                   help="requests that may wait per model version; more get HTTP 503 (default: 1024)")
+    s.add_argument("--max-connections", type=int, default=2048, help="open HTTP connections (default: 2048)")
+    s.add_argument("--log-level", default="info", type=str.lower,
+                   choices=("debug", "info", "warning", "error", "critical"))
 
     j = sub.add_parser("js-client", help="write the JavaScript client for `axyvora serve` (browsers, Node, Deno, Bun)")
     j.add_argument("out", nargs="?", help="output file (default axyvora-client.mjs; '-' prints it)")
@@ -749,9 +793,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     b = sub.add_parser("benchmark", help="measure inference latency")
     b.add_argument("model")
-    b.add_argument("--batch-size", type=int, default=1)
+    b.add_argument("--batch-size", type=_positive, default=1)
     b.add_argument("--dim", action="append", help="size for other dynamic dims, e.g. --dim seq=128")
-    b.add_argument("--iters", type=int, default=100)
+    b.add_argument("--iters", type=_positive, default=100)
     b.add_argument("--warmup", type=int, default=10)
     b.add_argument("--int-high", type=int, default=2, help="exclusive upper bound for random integer inputs")
 
@@ -792,7 +836,7 @@ def build_parser() -> argparse.ArgumentParser:
     hs = h.add_subparsers(dest="action", required=True)
     hl = hs.add_parser("latency", help="per-call latency percentiles of an .axm MLP (FastPredictor vs session)")
     hl.add_argument("model", help=".axm file")
-    hl.add_argument("--iters", type=int, default=5000)
+    hl.add_argument("--iters", type=_positive, default=5000)
     hl.add_argument("--warmup", type=int, default=500)
     hd = hs.add_parser("demo", help="simulate an order book, compute features and backtest a simple signal")
     hd.add_argument("--steps", type=int, default=20000)
@@ -848,6 +892,30 @@ def _add_plugin_commands(sub: argparse._SubParsersAction) -> dict:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run the command line; returns the exit code. Problems with files, options or the network are one
+    line on stderr and exit code 2 (``AXYVORA_TRACEBACK=1`` shows where they came from)."""
+    try:
+        code = _main(argv)
+        sys.stdout.flush()  # a closed pipe shows here rather than at interpreter exit
+        return code
+    except BrokenPipeError:  # e.g. `axyvora inspect m.axm | head`
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # nothing more to flush at exit
+        except (OSError, ValueError):  # stdout is not a file (tests, notebooks)
+            pass
+        return 141
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError, ImportError, RuntimeError, OverflowError, EOFError, zipfile.BadZipFile,
+            LookupError) as e:
+        text = str(e.args[0]) if isinstance(e, KeyError) and e.args else str(e)
+        if os.environ.get("AXYVORA_TRACEBACK") or (isinstance(e, KeyError) and " " not in text):
+            raise  # a bare key is a bug, not a message
+        print(f"error: {text or type(e).__name__}", file=sys.stderr)
+        return 2
+
+
+def _main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.version:

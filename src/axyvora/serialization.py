@@ -18,6 +18,8 @@ from __future__ import annotations
 import datetime as _dt
 import io
 import json
+import math
+import operator
 import os
 import struct
 import tempfile
@@ -34,6 +36,15 @@ __all__ = ["save", "load", "save_safetensors", "load_safetensors", "safetensors_
            "load_safetensors_bytes", "save_checkpoint", "load_checkpoint"]
 
 _FORMAT = "axyvora.npz/1"
+
+
+def finite_json(v: Any) -> Any:
+    """``v`` ready for ``json.dumps(..., allow_nan=False)``: NaN and infinities, which JSON lacks, become null."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: finite_json(x) for k, x in v.items()}
+    return [finite_json(x) for x in v] if isinstance(v, (list, tuple)) else v
 
 
 def _new_file_mode() -> int:
@@ -242,27 +253,42 @@ def save_safetensors(tensors: dict[str, Any], path: str, metadata: Optional[dict
 
 
 def _parse_safetensors(buf: Any, size: int) -> tuple[dict[str, np.ndarray], dict]:
+    if size < 8:
+        raise ValueError("not a safetensors file: too short")
     (hlen,) = struct.unpack("<Q", bytes(buf[:8]))
     if hlen > min(size - 8, 100 * 1024 * 1024):
         raise ValueError("invalid safetensors header length")
-    header = json.loads(bytes(buf[8:8 + hlen]).decode("utf-8"))
+    try:
+        header = json.loads(bytes(buf[8:8 + hlen]).decode("utf-8"))
+    except (ValueError, RecursionError) as e:
+        raise ValueError(f"invalid safetensors header: {e}") from None
+    if not isinstance(header, dict):
+        raise ValueError("invalid safetensors header: not a JSON object")
     base = 8 + hlen
     metadata = header.pop("__metadata__", {})
     out: dict[str, np.ndarray] = {}
+    total = 0
     for name, info in header.items():
-        start, end = info["data_offsets"]
-        shape = tuple(info["shape"])
+        try:
+            start, end = (operator.index(v) for v in info["data_offsets"])
+            shape = tuple(operator.index(v) for v in info["shape"])
+            dtype = info["dtype"]
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"invalid safetensors header: bad entry for tensor {name!r}") from None
         if not 0 <= start <= end <= size - base:
             raise ValueError(f"invalid offsets for tensor {name!r}")
+        total += end - start
+        if total > size - base:  # the format does not allow overlaps, which could demand any amount of memory
+            raise ValueError(f"tensor {name!r} overlaps other tensors")
         raw = bytes(buf[base + start: base + end])
-        if info["dtype"] == "BF16":
+        if dtype == "BF16":
             arr = (np.frombuffer(raw, dtype="<u2").astype(np.uint32) << 16).view(np.float32)
         else:
-            if info["dtype"] not in _ST_DTYPES:
-                raise ValueError(f"unsupported safetensors dtype {info['dtype']!r}")
-            dt = np.dtype(_ST_DTYPES[info["dtype"]]).newbyteorder("<")
+            if not isinstance(dtype, str) or dtype not in _ST_DTYPES:
+                raise ValueError(f"unsupported safetensors dtype {dtype!r}")
+            dt = np.dtype(_ST_DTYPES[dtype]).newbyteorder("<")
             arr = np.frombuffer(raw, dtype=dt).astype(dt.newbyteorder("="), copy=False)
-        if arr.size != int(np.prod(shape)):
+        if min(shape, default=0) < 0 or arr.size != math.prod(shape):
             raise ValueError(f"size mismatch for tensor {name!r}")
         out[name] = np.array(arr.reshape(shape))
     return out, metadata

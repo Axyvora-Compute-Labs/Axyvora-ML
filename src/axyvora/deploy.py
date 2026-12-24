@@ -28,6 +28,7 @@ import json
 import os
 import tempfile
 import zipfile
+import zlib
 from typing import Any, Optional, Sequence, Union
 
 import numpy as np
@@ -256,9 +257,9 @@ class ExportedProgram:
         return path
 
     @classmethod
-    def from_bytes(cls, data: bytes) -> "ExportedProgram":
-        """Parse the contents of an ``.axm`` file."""
-        manifest, weights = _read_axm(data)
+    def from_bytes(cls, data: bytes, path: str = "") -> "ExportedProgram":
+        """Parse the contents of an ``.axm`` file (``path`` is only used in error messages)."""
+        manifest, weights = _read_axm(data, path)
         g = manifest["graph"]
         nodes = _nodes_from_json(g["nodes"])
         const_names = {int(v): name for v, name in g["constants"].items()}
@@ -271,7 +272,7 @@ class ExportedProgram:
     def load(cls, path: str) -> "ExportedProgram":
         """Read an ``.axm`` file back into an :class:`ExportedProgram` (e.g. to convert it to ONNX)."""
         with open(path, "rb") as f:
-            return cls.from_bytes(f.read())
+            return cls.from_bytes(f.read(), os.fspath(path))
 
     def session(self, **kwargs: Any) -> "InferenceSession":
         return InferenceSession(self, **kwargs)
@@ -403,13 +404,77 @@ class _module_scopes:
         del scope_stack()[self.depth:]
 
 
-def _read_axm(data: bytes) -> tuple[dict, dict[str, np.ndarray]]:
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        manifest = json.loads(zf.read("graph.json").decode("utf-8"))
-        weights, _ = load_safetensors_bytes(zf.read("weights.safetensors"))
-    if manifest.get("format") != FORMAT:
-        raise ValueError(f"unsupported model format {manifest.get('format')!r}")
+def _read_entry(zf: zipfile.ZipFile, name: str) -> bytes:
+    info = zf.getinfo(name)
+    if info.file_size > max(64 << 20, 200 * info.compress_size):
+        raise ValueError(f"{name} would unpack from {info.compress_size:,} to {info.file_size:,} bytes")
+    return zf.read(info)
+
+
+def _read_axm(data: bytes, path: str = "") -> tuple[dict, dict[str, np.ndarray]]:
+    """Read and check an ``.axm`` file; a damaged or malformed one raises ValueError, whatever is wrong with it."""
+    where = f"{path}: " if path else ""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            manifest = json.loads(_read_entry(zf, "graph.json").decode("utf-8"))
+            weights, _ = load_safetensors_bytes(_read_entry(zf, "weights.safetensors"))
+    except (zipfile.BadZipFile, zlib.error, KeyError, ValueError, RuntimeError, RecursionError, EOFError) as e:
+        raise ValueError(f"{where}not a valid .axm file, or a damaged one ({e.args[0] if e.args else e})") from e
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
+        found = manifest.get("format") if isinstance(manifest, dict) else manifest
+        raise ValueError(f"{where}unsupported model format {found!r}")
+    try:
+        _check_manifest(manifest, weights)
+    except ValueError as e:
+        raise ValueError(f"{where}malformed model graph: {e}") from None
+    except (KeyError, TypeError, AttributeError, IndexError, RecursionError) as e:
+        raise ValueError(f"{where}malformed model graph ({type(e).__name__}: {e})") from None
     return manifest, weights
+
+
+def _check_manifest(manifest: dict, weights: dict[str, np.ndarray]) -> None:
+    """Raise if the graph cannot be executed as written: values must be defined once and before their use."""
+    g = manifest["graph"]
+    specs = [[TensorSpec.from_json(d) for d in manifest[k]] for k in ("inputs", "outputs")]
+    for spec in specs[0] + specs[1]:
+        if spec.dtype.kind not in "biufc":
+            raise ValueError(f"{spec.name!r} has dtype {spec.dtype}")
+        if not all(isinstance(d, str) or (type(d) is int and d >= 0) for d in spec.shape):
+            raise ValueError(f"{spec.name!r} has shape {list(spec.shape)}")
+    if len(specs[0]) != len(g["inputs"]) or len(specs[1]) != len(g["outputs"]):
+        raise ValueError("the numbers of named and of graph inputs or outputs differ")
+    tree = decode_tree(manifest["output_tree"])
+    if tree.num_leaves != len(g["outputs"]):
+        raise ValueError(f"{len(g['outputs'])} outputs do not fit the output structure")
+    nodes, constants = g["nodes"], {int(v): name for v, name in g["constants"].items()}
+    limit = 1_000_000 + 1000 * (len(nodes) + len(constants) + len(g["inputs"]))  # ids size the value table
+    defined: set = set()
+
+    def define(v: Any, what: str) -> None:
+        if type(v) is not int or not 0 <= v < limit:
+            raise ValueError(f"{what} has the value id {v!r}")
+        if v in defined:
+            raise ValueError(f"value {v} is defined twice")
+        defined.add(v)
+
+    for v in g["inputs"]:
+        define(v, "an input")
+    for v, name in constants.items():
+        define(v, "a constant")
+        if name not in weights:
+            raise ValueError(f"the weights lack {name!r}")
+    for i, n in enumerate(nodes):
+        what = f"node {i} ({n['op']})"
+        for v in n["inputs"]:
+            if type(v) is not int or v not in defined:
+                raise ValueError(f"{what} uses value {v!r} before it is defined")
+        attrs = decode_attr(n["attrs"])
+        if not isinstance(attrs, dict):
+            raise ValueError(f"{what} has no attribute dictionary")
+        define(n["out"], what)
+    for v in g["outputs"]:
+        if type(v) is not int or v not in defined:
+            raise ValueError(f"output value {v!r} is not defined")
 
 
 def _as_array(x: Any) -> np.ndarray:
@@ -541,6 +606,9 @@ def export(model: Any, example_inputs: Any, path: Optional[str] = None, *,
                 sym = _fit([(d, s[ax]) for d, s in obs], sorted(base_sizes))
                 shape.append(repr(sym) if sym is not None else "?")
         out_specs.append(TensorSpec(nm, t.dtype, shape))
+    for kind, specs in (("input", in_specs), ("output", out_specs)):
+        if len({s.name for s in specs}) != len(specs):  # run_dict and the server would drop all but one
+            raise ValueError(f"{kind}_names must be different, got {[s.name for s in specs]}")
 
     used = {n.scope for n in graph.nodes if n.scope}
     modules = {k: v for k, v in (scopes.types if scopes else {}).items()
@@ -627,7 +695,7 @@ class InferenceSession:
             else:
                 with open(source, "rb") as f:
                     data = f.read()
-            manifest, weights = _read_axm(data)
+            manifest, weights = _read_axm(data, "" if isinstance(source, bytes) else os.fspath(source))
         if manifest.get("format") != FORMAT:
             raise ValueError(f"unsupported model format {manifest.get('format')!r}")
         self.manifest = manifest
@@ -672,6 +740,12 @@ class InferenceSession:
                 if spec.dtype.kind in "iu" and arr.dtype.kind == "f" and not np.all(np.mod(arr, 1) == 0):
                     raise TypeError(
                         f"input {spec.name!r}: expected integers ({spec.dtype.name}), got fractional values")
+                if spec.dtype.kind in "iu" and arr.dtype.kind != "b" and arr.size \
+                        and not np.can_cast(arr.dtype, spec.dtype):  # astype would wrap around silently
+                    lo, hi, info = arr.min().item(), arr.max().item(), np.iinfo(spec.dtype)
+                    if lo < info.min or hi > info.max:
+                        raise ValueError(f"input {spec.name!r}: values from {lo:g} to {hi:g} do not fit "
+                                         f"{spec.dtype.name}")
                 arr = arr.astype(spec.dtype)
             if arr.ndim != len(spec.shape):
                 raise ValueError(f"input {spec.name!r}: expected rank {len(spec.shape)} {list(spec.shape)}, "
@@ -685,6 +759,12 @@ class InferenceSession:
             arrays.append(np.asarray(arr, order="C"))
         return arrays, dims
 
+    def _by_name(self, feed: dict[str, Any]) -> list[Any]:
+        missing = [n for n in self.input_names if n not in feed]
+        if missing:
+            raise ValueError(f"missing inputs {missing}; the model takes {self.input_names}")
+        return [feed[n] for n in self.input_names]
+
     def run_flat(self, values: Sequence[Any]) -> list[np.ndarray]:
         """Run with positional inputs; returns the flat list of output arrays."""
         arrays, dims = self._prepare(values)
@@ -695,9 +775,9 @@ class InferenceSession:
         if kwargs:
             if args:
                 raise TypeError("pass inputs either positionally or by name, not both")
-            values = [kwargs[n] for n in self.input_names]
+            values = self._by_name(kwargs)
         elif len(args) == 1 and isinstance(args[0], dict):
-            values = [args[0][n] for n in self.input_names]
+            values = self._by_name(args[0])
         else:
             values = list(args)
         return tree_unflatten(self.out_tree, self.run_flat(values))
@@ -718,12 +798,57 @@ class InferenceSession:
 
     def run_dict(self, feed: dict[str, Any]) -> dict[str, np.ndarray]:
         """``{input_name: array} -> {output_name: array}`` (used by the model server)."""
-        outs = self.run_flat([feed[n] for n in self.input_names])
+        outs = self.run_flat(self._by_name(feed))
         return dict(zip(self.output_names, outs))
 
     @property
     def dynamic_batch(self) -> bool:
         return all(s.shape and s.shape[0] == "batch" for s in self.inputs)
+
+    def rows_independent(self) -> bool:
+        """True if rows of different callers can share a batch: every input and output has the batch as
+        its first axis (and only there), and running the model shows that a row's result does not depend
+        on the other rows, as it does for in-batch similarities or statistics over the batch."""
+        for s in self.inputs + self.outputs:
+            if not s.shape or s.shape[0] != "batch" or any("batch" in d for d in s.shape[1:] if isinstance(d, str)):
+                return False
+        if not self.inputs:
+            return False
+        from .random import get_rng_state, set_rng_state
+
+        example = self.manifest.get("example_dims") or {}
+        rng = np.random.default_rng(0)
+
+        def rows(spec: TensorSpec) -> np.ndarray:
+            shape = [3] + [example.get(d, 2) if isinstance(d, str) else d for d in spec.shape[1:]]
+            if spec.dtype.kind in "biu":  # 0 and 1 are valid as token ids, masks and class indices
+                return rng.integers(0, 2, size=shape).astype(spec.dtype)
+            return rng.uniform(-1, 1, size=shape).astype(spec.dtype)
+
+        def same(a: list, b: list, tol: float) -> bool:
+            return all(np.allclose(np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64), rtol=tol,
+                                   atol=tol * max(1e-6, float(np.nanmax(np.abs(y), initial=0))), equal_nan=True)
+                       for x, y in zip(a, b))
+
+        rng_state = get_rng_state()  # random ops in the graph must not advance the global generator
+        try:
+            with np.errstate(all="ignore"):
+                for _ in range(2):
+                    x, other = [rows(s) for s in self.inputs], [rows(s) for s in self.inputs]
+                    full = self.run_flat(x)
+                    mixed = self.run_flat([np.concatenate([a[:1], b[1:]]) for a, b in zip(x, other)])
+                    if any(np.ndim(v) == 0 or v.shape[0] != 3 for v in full):
+                        return False
+                    if not same([v[:1] for v in mixed], [v[:1] for v in full], 1e-4):  # other rows changed row 0
+                        return False
+                    # position or batch size; loose, because BLAS rounds differently for other sizes
+                    if not same(self.run_flat([a[2:] for a in x]), [v[2:] for v in full], 1e-2):
+                        return False
+        except Exception:  # noqa: BLE001 - cannot be shown for these inputs, so requests run one at a time
+            return False
+        finally:
+            set_rng_state(rng_state)
+        return True
 
     def __repr__(self) -> str:
         ins = ", ".join(repr(s) for s in self.inputs)

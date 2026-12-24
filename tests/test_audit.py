@@ -247,3 +247,67 @@ def test_cli_audit_decompile_compile(tmp_path, capsys):
                      "--onnx", str(tmp_path / "c.onnx")]) == 0
     assert audit.diff(a, str(tmp_path / "c.axm")).identical and os.path.exists(tmp_path / "c.onnx")
     assert cli.main(["audit", str(tmp_path / "missing.axm")]) == 2
+
+
+# -- untrusted files and broken weights ------------------------------------------ #
+def _edited_axm(tmp_path, edit):
+    import io
+    import zipfile
+
+    x = np.zeros((2, 4), np.float32)
+    data = ax.export(ax.nn.Sequential(ax.nn.Flatten(), ax.nn.Linear(4, 3)), x, dynamic_batch=True).to_bytes()
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        manifest, weights = json.loads(zf.read("graph.json")), zf.read("weights.safetensors")
+    edit(manifest)
+    path = tmp_path / "edited.axm"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("graph.json", json.dumps(manifest))
+        zf.writestr("weights.safetensors", weights)
+    return str(path)
+
+
+def _rename_dim(manifest, name):
+    manifest["example_dims"] = {name: 2}
+    for spec in manifest["inputs"] + manifest["outputs"]:
+        spec["shape"][0] = name
+
+
+@pytest.mark.parametrize("place", ["input", "output", "scope", "class", "dim", "metadata"])
+@pytest.mark.parametrize("quote", ['"""\n{}\n"""', "x\n{}\n#", 'x"]\n{}\n#', "\\\n{}\n#"])
+def test_decompiling_never_runs_text_from_the_model_file(tmp_path, place, quote):
+    from axyvora.audit import decompile
+
+    mark = tmp_path / "executed"
+    text = quote.format(f"open({str(mark)!r}, 'w').close()")
+    edits = {
+        "input": lambda m: m["inputs"][0].update(name=text), "output": lambda m: m["outputs"][0].update(name=text),
+        "scope": lambda m: [n.update(scope=text) for n in m["graph"]["nodes"]],
+        "class": lambda m: m["graph"].update(modules={n["scope"]: text for n in m["graph"]["nodes"] if "scope" in n}),
+        "dim": lambda m: _rename_dim(m, text), "metadata": lambda m: m.update(metadata={"producer": text, text: text}),
+    }
+    decompile(_edited_axm(tmp_path, edits[place]), str(tmp_path / "out"))  # imports and checks what it wrote
+    assert not mark.exists()
+
+
+def test_diff_sees_weights_that_became_nan(tmp_path):
+    a, b = {"w": np.ones(4, np.float32), "zero": np.zeros(3, np.float32)}, {}
+    b["w"] = np.array([1, 1, np.nan, 1], np.float32)
+    b["zero"] = np.array([0, 1, 0], np.float32)
+    paths = [str(tmp_path / n) for n in ("a.safetensors", "b.safetensors")]
+    ax.save_safetensors(a, paths[0])
+    ax.save_safetensors(b, paths[1])
+    d = audit.diff(*paths)
+    assert not d.identical and d["w"].status == "changed" and d["w"].changed_fraction == 0.25
+    assert audit.diff(paths[1], paths[1]).identical  # NaN in the same place is no change
+
+
+def test_audit_json_of_infinite_relative_change(tmp_path):
+
+    from axyvora.cli import main
+
+    paths = [str(tmp_path / n) for n in ("a.safetensors", "b.safetensors")]
+    ax.save_safetensors({"bias": np.zeros(3, np.float32)}, paths[0])
+    ax.save_safetensors({"bias": np.ones(3, np.float32)}, paths[1])
+    out = tmp_path / "report.json"
+    assert main(["audit", paths[0], "--diff", paths[1], "--json", str(out)]) == 0
+    assert json.loads(out.read_text())["diff"]["changes"][0]["status"] == "changed"

@@ -19,6 +19,8 @@ every v2 client accepts. ``BYTES`` (string) tensors are not supported.
 
 from __future__ import annotations
 
+import json
+import math
 from typing import Any, Optional
 
 import numpy as np
@@ -56,20 +58,59 @@ def tensor_metadata(spec: dict) -> dict:
     return {"name": spec["name"], "datatype": DTYPE_TO_V2.get(np.dtype(spec["dtype"]), "FP32"), "shape": shape}
 
 
+def _tensor(name: Any, dt: np.dtype, shape: Any, values: Any) -> np.ndarray:
+    """Build a request tensor from raw little-endian bytes or a (nested) list; ProtocolError if it is malformed."""
+    if not isinstance(shape, (list, tuple)) or not all(type(s) is int and s >= 0 for s in shape):
+        raise ProtocolError(f"input {name!r}: 'shape' must be a list of integers >= 0, got {shape!r}")
+    if isinstance(values, (bytes, memoryview)):
+        if len(values) % dt.itemsize:
+            raise ProtocolError(f"input {name!r}: {len(values)} bytes are not a whole number of {dt.name} values")
+        arr = np.frombuffer(values, dtype=dt.newbyteorder("<")).astype(dt)
+    else:
+        try:
+            arr = np.asarray(values)
+            if arr.dtype.kind == "O" and dt.kind == "f":
+                arr = np.asarray(values, dtype=dt)  # null is NaN, which JSON cannot write
+            if arr.dtype.kind not in "biuf" and arr.size:
+                raise ValueError("not numbers of one type")
+            if dt.kind in "iu" and arr.size:
+                info = np.iinfo(dt)
+                if arr.dtype.kind == "f" and not np.all(np.mod(arr, 1) == 0):
+                    raise ValueError("fractional values")
+                if arr.min().item() < info.min or arr.max().item() > info.max:
+                    raise ValueError("values out of range")
+            arr = arr.astype(dt)
+        except (ValueError, TypeError, OverflowError, RecursionError) as e:
+            raise ProtocolError(f"input {name!r}: 'data' is not a valid {DTYPE_TO_V2[dt]} array ({e})") from None
+    if arr.size != math.prod(shape):
+        raise ProtocolError(f"input {name!r}: {arr.size} values do not match shape {list(shape)}")
+    return arr.reshape(shape)
+
+
 # --------------------------------------------------------------------------- #
 # REST (JSON)
 # --------------------------------------------------------------------------- #
 def split_binary_body(raw: bytes, header_length: Optional[str]) -> tuple[Any, bytes]:
     """Triton's binary tensor extension: ``Inference-Header-Content-Length`` bytes of JSON, then tensor bytes."""
-    import json
-
-    n = len(raw) if header_length is None else int(header_length)
-    if not 0 <= n <= len(raw):
-        raise ProtocolError("invalid Inference-Header-Content-Length")
+    n = len(raw)
+    if header_length is not None:
+        text = header_length.strip()
+        if not (text.isascii() and text.isdigit() and len(text) < 19 and int(text) <= n):
+            raise ProtocolError("invalid Inference-Header-Content-Length")
+        n = int(text)
     try:
         return json.loads(raw[:n] or b"{}"), raw[n:]
     except (ValueError, UnicodeDecodeError):
         raise ProtocolError("invalid JSON inference header") from None
+    except RecursionError:
+        raise ProtocolError("the JSON inference header is nested too deeply") from None
+
+
+def _parameters(obj: dict) -> dict:
+    params = obj.get("parameters") or {}
+    if not isinstance(params, dict):
+        raise ProtocolError("'parameters' must be an object")
+    return params
 
 
 def parse_rest_request(body: Any, binary: bytes = b"") -> tuple[dict[str, np.ndarray], Optional[dict], Optional[str]]:
@@ -79,31 +120,32 @@ def parse_rest_request(body: Any, binary: bytes = b"") -> tuple[dict[str, np.nda
     feed = {}
     offset = 0
     for t in body["inputs"]:
-        try:
-            name, shape = t["name"], [int(s) for s in t["shape"]]
-        except (KeyError, TypeError, ValueError):
-            raise ProtocolError("each input needs 'name', 'shape', 'datatype' and 'data'") from None
+        if not isinstance(t, dict) or not isinstance(t.get("name"), str) or "shape" not in t:
+            raise ProtocolError("each input needs 'name', 'shape', 'datatype' and 'data'")
+        name = t["name"]
+        if name in feed:
+            raise ProtocolError(f"input {name!r} is given twice")
         dt = _dtype(t.get("datatype", "FP32"))
-        size = (t.get("parameters") or {}).get("binary_data_size")
+        size = _parameters(t).get("binary_data_size")
         if size is not None:
-            chunk = binary[offset:offset + int(size)]
-            if len(chunk) != int(size):
+            if type(size) is not int or size < 0:
+                raise ProtocolError(f"input {name!r}: binary_data_size must be an integer >= 0")
+            values: Any = memoryview(binary)[offset:offset + size]
+            if len(values) != size:
                 raise ProtocolError(f"input {name!r}: binary data is shorter than binary_data_size")
-            offset += int(size)
-            arr = np.frombuffer(chunk, dtype=dt.newbyteorder("<")).astype(dt)
+            offset += size
         elif "data" in t:
-            arr = np.asarray(t["data"], dtype=dt)
+            values = t["data"]
         else:
             raise ProtocolError(f"input {name!r} has neither 'data' nor binary data")
-        if arr.size != int(np.prod(shape, dtype=np.int64)):
-            raise ProtocolError(f"input {name!r}: {arr.size} values do not match shape {shape}")
-        feed[name] = arr.reshape(shape)
-    params = body.get("parameters") or {}
-    default_binary = bool(params.get("binary_data_output", False))
+        feed[name] = _tensor(name, dt, t["shape"], values)
+    default_binary = bool(_parameters(body).get("binary_data_output", False))
     outs = body.get("outputs")
     wanted = None
-    if isinstance(outs, list) and outs:
-        wanted = {o["name"]: bool((o.get("parameters") or {}).get("binary_data", default_binary)) for o in outs}
+    if outs:
+        if not isinstance(outs, list) or not all(isinstance(o, dict) and isinstance(o.get("name"), str) for o in outs):
+            raise ProtocolError("'outputs' must be a list of objects with a 'name'")
+        wanted = {o["name"]: bool(_parameters(o).get("binary_data", default_binary)) for o in outs}
     elif default_binary:
         wanted = {"*": True}
     return feed, wanted, body.get("id")
@@ -175,25 +217,24 @@ _TYPED_FIELD = {"BOOL": "bool_contents", "INT8": "int_contents", "INT16": "int_c
 def decode_infer_request(msg: dict) -> tuple[dict[str, np.ndarray], Optional[list[str]]]:
     feed = {}
     raw = msg.get("raw_input_contents", [])
-    if raw and len(raw) != len(msg["inputs"]):
+    if raw and len(raw) != len(msg.get("inputs", [])):
         raise ProtocolError("raw_input_contents must have one entry per input")
     for i, t in enumerate(msg.get("inputs", [])):
         dt = _dtype(t.get("datatype", ""))
-        shape = [int(s) for s in t.get("shape", [])]
-        n = int(np.prod(shape, dtype=np.int64))
+        name = t.get("name", "")
+        if name in feed:
+            raise ProtocolError(f"input {name!r} is given twice")
         if raw:
-            arr = np.frombuffer(raw[i], dtype=dt.newbyteorder("<"))
+            values: Any = raw[i]
         else:
             field = _TYPED_FIELD.get(DTYPE_TO_V2[dt])
             if field is None:
                 raise ProtocolError(f"{DTYPE_TO_V2[dt]} tensors must be sent as raw_input_contents")
-            arr = np.asarray(t.get("contents", {}).get(field, []), dtype=dt)
-        if arr.size != n:
-            raise ProtocolError(f"input {t.get('name')!r}: {arr.size} values do not match shape {shape}")
-        feed[t["name"]] = arr.astype(dt).reshape(shape)
+            values = t.get("contents", {}).get(field, [])
+        feed[name] = _tensor(name, dt, [int(d) for d in t.get("shape", [])], values)
     if not feed:
         raise ProtocolError("ModelInferRequest has no inputs")
-    wanted = [o["name"] for o in msg.get("outputs", [])] or None
+    wanted = [o.get("name", "") for o in msg.get("outputs", [])] or None
     return feed, wanted
 
 

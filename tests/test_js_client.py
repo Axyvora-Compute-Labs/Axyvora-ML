@@ -349,7 +349,8 @@ out.badVersion = await failure(c.infer("clf", cfg.x, { version: "9" }));
 out.inferBadShape = await failure(c.infer("clf", tensor(new Float32Array(3), [1, 3])));  // v2 error body format
 out.ragged = await failure(c.infer("echo", { x: [[1, 2], [3]] }));
 out.unnamed = await failure(c.infer("pair", [[1, 2]]));
-out.jsonNaN = await failure(c.infer("echo", { x: new Float32Array([NaN]) }, { binary: false }));
+const nan = await c.infer("echo", { x: new Float32Array([NaN, 2]) }, { binary: false });
+out.jsonNaN = Array.from(nan.outputs.x.data, Number.isNaN);
 out.stillInSync = await c.health();  // the keep-alive connection survived the error responses
 out.timeout = await failure(c.predict("slow", [[1]], { timeout: 150 }));
 const ctrl = new AbortController();
@@ -366,7 +367,7 @@ out.metrics = (await c.metrics()).includes("axyvora_requests_total");
         assert e["message"].startswith(f"HTTP {status}: ") and text in e["message"] and e["requestId"], (key, e)
     assert out["ragged"]["name"] == "TypeError" and "ragged" in out["ragged"]["message"]
     assert out["unnamed"]["name"] == "TypeError" and "[a, b]" in out["unnamed"]["message"]
-    assert "NaN" in out["jsonNaN"]["message"] and not out["jsonNaN"]["isServerError"]
+    assert out["jsonNaN"] == [True, False]  # null in JSON, in both directions
     assert out["stillInSync"] is True
     assert out["timeout"]["name"] == "TimeoutError" and "150 ms" in out["timeout"]["message"]
     assert out["aborted"]["name"] == "AbortError"
