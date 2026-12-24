@@ -277,8 +277,10 @@ def opcheck(op: CustomOp, *inputs: Any, rtol: float = 1e-4, atol: float = 1e-5,
         if custom:
             report["onnx"] = f"ok (custom domain {op.onnx_domain!r}; needs a runtime kernel to execute)"
         else:
+            from ._onnxruntime import load
+
             try:
-                import onnxruntime as ort
+                ort = load()
             except ImportError:
                 report["onnx"] = "ok (export only: onnxruntime not installed)"
             else:

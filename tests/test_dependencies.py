@@ -1,6 +1,8 @@
 """What ``pip install axyvora-ml`` installs (pyproject.toml), and that the code still needs only NumPy."""
 
 import os
+import pathlib
+import re
 import subprocess
 import sys
 
@@ -118,3 +120,17 @@ def test_the_code_runs_with_numpy_alone():
                          timeout=300)
     assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-3000:]
     assert run.stdout.strip().startswith("ok"), run.stdout
+
+
+def test_onnx_runtime_is_used_without_its_telemetry(tmp_path):
+    (tmp_path / "onnxruntime.py").write_text("import os\nSEEN = os.environ.get('ORT_DISABLE_TELEMETRY')\n")
+    env = {k: v for k, v in os.environ.items() if k != "ORT_DISABLE_TELEMETRY"}
+    env["PYTHONPATH"] = os.pathsep.join([str(tmp_path), os.path.join(ROOT, "src")])
+    code = "from axyvora._onnxruntime import load; print(load().SEEN)"
+    for setting, want in (({}, "1"), ({"ORT_DISABLE_TELEMETRY": "0"}, "0")):  # what the user sets is kept
+        run = subprocess.run([sys.executable, "-c", code], env={**env, **setting}, capture_output=True, text=True)
+        assert run.stdout.strip() == want, run.stderr
+    package = pathlib.Path(ROOT, "src", "axyvora")
+    statement = re.compile(r"^\s*(import|from) onnxruntime", re.MULTILINE)
+    direct = [p.name for p in package.rglob("*.py") if statement.search(p.read_text(encoding="utf-8"))]
+    assert direct == ["_onnxruntime.py"]

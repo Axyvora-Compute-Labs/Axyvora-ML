@@ -27,6 +27,7 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
+from .. import _onnxruntime
 from .base import Backend, Runner, flat_outputs, register_backend, to_numpy
 
 __all__ = ["TorchEagerBackend", "TorchCompileBackend", "TorchScriptBackend", "TorchOnnxRuntimeBackend",
@@ -210,8 +211,7 @@ class TorchOnnxRuntimeBackend(_TorchBackend):
 
     def build(self, model: Any, example: Optional[tuple], *, mode: str, dynamic: bool, precision: str,
               device: str) -> Runner:
-        import onnxruntime as ort
-
+        ort = _onnxruntime.load()
         torch = _torch()
         m = _torch_model(model, precision, device)
         args = _TorchRunner(m, device, precision).prepare(example or ())

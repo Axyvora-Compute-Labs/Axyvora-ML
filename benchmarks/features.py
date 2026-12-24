@@ -837,7 +837,7 @@ def bench_quantum(results):
     except ImportError:
         qml = None
     rng = np.random.default_rng(0)
-    for n, batch in ((4, 1), (4, 32), (8, 1), (8, 32), (12, 1), (12, 8), (16, 1)):
+    for n, batch in ((4, 1), (4, 32), (8, 1), (8, 32), (12, 1), (12, 8), (16, 1), (20, 1)):
         x, w = rng.normal(size=(batch, n)), rng.normal(size=(2, n, 3))
         qc = strongly_entangling(angle_encoding(Circuit(n), Param("x", n)), Param("w", (2, n, 3)))
         f = qc.expval([Z(q) for q in range(n)])

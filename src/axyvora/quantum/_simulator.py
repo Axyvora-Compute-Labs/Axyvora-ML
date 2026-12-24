@@ -6,19 +6,21 @@ The batch comes last, so that every kernel works on contiguous runs.
 
 Two engines give the same results and check each other in the tests:
 
-* :class:`LayerEngine` (small states) merges gates. Between two groups of commuting rotations everything
+* :class:`LayerEngine` (few qubits) merges gates. Between two groups of commuting rotations everything
   is one constant matrix, and a group of rotations is one elementwise product with
   ``exp(-i * W @ angles)``, so a whole layer costs a handful of NumPy calls.
-* :class:`GateEngine` (any size) applies one gate at a time, in place, on strided views.
+* :class:`BlockEngine` (any size) splits the circuit into blocks of gates on a few qubits. A LayerEngine
+  computes the matrix of each block, for all blocks with the same gates at once, and one matrix product
+  applies it to the state. Gates on many qubits are applied in place, on strided views.
 
 Gradients use the adjoint method: one reverse sweep gives the derivative with respect to every angle, for
-any number of outputs, at a small multiple of the cost of the forward run and without storing
-intermediate state vectors in :class:`GateEngine`.
+any number of outputs, at a small multiple of the cost of the forward run.
 """
 
 from __future__ import annotations
 
 import functools
+import math
 import os
 from typing import Any, NamedTuple, Optional
 
@@ -39,12 +41,14 @@ from .observables import _signs, measurement
 
 __all__ = ["run", "run_vjp", "final_state", "Run"]
 
-#: largest state (amplitudes) :class:`LayerEngine` handles: its matrices have ``dim**2`` entries
+#: largest state (amplitudes) :class:`LayerEngine` handles alone: its matrices have ``dim**2`` entries
 LAYER_DIM = 1 << 8
 #: bound on the total entries of one LayerEngine's matrices (128 MiB in complex64)
 LAYER_ENTRIES = 1 << 24
 #: amplitudes simulated at once: larger batches run in pieces that stay in the CPU's cache
 CHUNK = 1 << 17
+#: bytes of intermediate results a forward run may keep for its reverse sweep, which else computes them again
+KEEP = 1 << 27
 
 _H = np.array([[1, 1], [1, -1]]) * np.sqrt(0.5)
 #: V with P = V Z V^dagger: the basis in which a rotation about P is diagonal
@@ -194,6 +198,18 @@ def _steps(program: Program) -> list:
     return out
 
 
+def _is_real(st: _Step) -> bool:
+    """Whether a gate has a real matrix: a rotation has one if its generator contains an odd number of Y."""
+    return sum(f == "Y" for f in st.factors.values()) % 2 == 1 if st.matrix is None else not np.any(st.matrix.imag)
+
+
+def block_qubits(n: int, density: bool) -> int:
+    """Qubits per block: the matrix of a block should have fewer entries than the state."""
+    if density:
+        return 2 if n < 9 else 3
+    return 4 if n < 14 else 5
+
+
 class _Engine:
     def __init__(self, program: Program, cdtype: np.dtype) -> None:
         self.n = program.n_qubits
@@ -250,56 +266,14 @@ class _Engine:
         return 2 * np.einsum("jkb,kb->jb", lam.real.reshape(size, size, -1), amplitudes)
 
 
-class GateEngine(_Engine):
-    """One gate at a time, in place."""
-
-    def __init__(self, program: Program, cdtype: np.dtype) -> None:
-        super().__init__(program, cdtype)
-        self.steps = []
-        for st in _steps(program):
-            if st.slot is None:
-                self.steps.append((None, self._kernels(st), self._kernels(st, inverse=True), st.channel))
-            else:
-                self.steps.append((st.slot, self._rotations(st), None, False))
-        self.first = next((i for i, st in enumerate(self.steps) if st[0] is not None), len(self.steps))
-
-    def forward(self, theta: np.ndarray, amplitudes: Optional[np.ndarray], keep: bool) -> tuple:
-        a = self.initial(theta.shape[1], amplitudes)
-        before = []  # states before each channel: channels cannot be undone
-        for i, (slot, kernels, _, channel) in enumerate(self.steps):
-            if channel and keep and i > self.first:
-                before.append(a.copy())
-            for k in kernels:
-                k(a) if slot is None else k(a, theta[slot])
-        return a, before
-
-    def backward(self, theta: np.ndarray, final: np.ndarray, tape: list, lam: np.ndarray, to_start: bool) -> tuple:
-        batch = theta.shape[1]
-        grads = np.zeros_like(theta)
-        both = np.concatenate([final, lam], axis=1)  # undo gates on the state and on lambda together
-        state, lam = both[:, :batch], both[:, batch:]
-        tape = list(tape)
-        for i in range(len(self.steps) - 1, -1 if to_start else self.first - 1, -1):
-            slot, kernels, inverse, channel = self.steps[i]
-            if slot is None:
-                for k in inverse:
-                    k(both)
-                if channel and i > self.first:
-                    state[...] = tape.pop()
-                continue
-            grads[slot] = 2 * kernels[0].gradient(state, lam)  # with density matrices: rows and columns, 1 each
-            back = np.tile(-theta[slot], 2)
-            for k in kernels:
-                k(both, back)
-        return grads, lam
-
-
 class LayerEngine(_Engine):
     """Whole layers at a time: ``state = M_L D_L ... M_1 D_1 M_0 |start>`` with diagonal ``D_l(angles)``."""
 
     def __init__(self, program: Program, cdtype: np.dtype) -> None:
         super().__init__(program, cdtype)
-        bases, rotations, constants = self._schedule(_steps(program))
+        steps = _steps(program)
+        self.channels = any(st.channel for st in steps)
+        bases, rotations, constants = self._schedule(steps)
         index = np.arange(1 << self.n)
         bit = [(index >> (self.n - 1 - q) & 1).astype(np.float64) for q in range(self.n)]
         self.layers = []
@@ -361,23 +335,24 @@ class LayerEngine(_Engine):
 
     @staticmethod
     def _apply(m: np.ndarray, a: np.ndarray, adjoint: bool = False) -> np.ndarray:
+        flat = a.reshape(len(a), -1)
         if m.dtype.kind == "f":
-            return ((m.T if adjoint else m) @ a.view(m.dtype)).view(a.dtype)
-        return (m.conj().T if adjoint else m) @ a
+            out = ((m.T if adjoint else m) @ flat.view(m.dtype)).view(a.dtype)
+        else:
+            out = (m.conj().T if adjoint else m) @ flat
+        return out.reshape(a.shape)
 
     def _phases(self, theta: np.ndarray, layer: tuple) -> np.ndarray:
         slots, w = layer
-        phi = w @ theta[slots]
+        angles = theta[slots]
+        phi = (w @ angles.reshape(len(slots), -1)).reshape((self.dim, 1) + angles.shape[1:])
         out = np.empty(phi.shape, dtype=self.cdtype)
         out.real = np.cos(phi)
         out.imag = -np.sin(phi)
         return out
 
-    def forward(self, theta: np.ndarray, amplitudes: Optional[np.ndarray], keep: bool) -> tuple:
-        if amplitudes is None:  # the first column of M_0, the same for the whole batch
-            a = np.repeat(self.matrices[0][:, :1].astype(self.cdtype), theta.shape[1], axis=1)
-        else:
-            a = self._apply(self.matrices[0], self.initial(theta.shape[1], amplitudes))
+    def sweep(self, theta: np.ndarray, a: np.ndarray, keep: bool = True) -> tuple:
+        """Everything after ``M_0``, for vectors ``(dim, columns, *batch)`` and angles ``(P, *batch)``."""
         tape = []
         for layer, m in zip(self.layers, self.matrices[1:]):
             phases = self._phases(theta, layer)
@@ -387,16 +362,324 @@ class LayerEngine(_Engine):
             a = self._apply(m, a)
         return a, tape
 
-    def backward(self, theta: np.ndarray, final: np.ndarray, tape: list, lam: np.ndarray, to_start: bool) -> tuple:
-        grads = np.zeros_like(theta)
+    def sweep_back(self, tape: list, lam: np.ndarray) -> tuple:
+        """Gradients ``(P, *batch)``, summed over the columns, and ``lam`` before the first rotation."""
+        grads = np.zeros((self.n_angles,) + lam.shape[2:], dtype=self.rdtype)
         for (slots, w), m, (phases, state) in zip(reversed(self.layers), reversed(self.matrices), reversed(tape)):
             lam = self._apply(m, lam, adjoint=True)
-            overlap = lam.real * state.imag - lam.imag * state.real  # Im(conj(lam) * state)
-            grads[slots] = (1 if self.density else 2) * (w.T @ overlap)
+            overlap = (lam.real * state.imag - lam.imag * state.real).sum(axis=1)  # Im(conj(lam) * state)
+            overlap = overlap.reshape(self.dim, -1)
+            grads[slots] = (1 if self.density else 2) * (w.T @ overlap).reshape((len(slots),) + lam.shape[2:])
             lam = lam * np.conj(phases)
-        if to_start:
-            lam = self._apply(self.matrices[0], lam, adjoint=True)
         return grads, lam
+
+    def block(self, theta: np.ndarray, keep: bool) -> tuple:
+        """The matrix of the whole circuit, ``(dim, dim, *batch)``, and the tape of :meth:`sweep`."""
+        a = self.matrices[0].astype(self.cdtype).reshape((self.dim, self.dim) + (1,) * (theta.ndim - 1))
+        return self.sweep(theta, np.broadcast_to(a, (self.dim, self.dim) + theta.shape[1:]).copy(), keep)
+
+    def forward(self, theta: np.ndarray, amplitudes: Optional[np.ndarray], keep: Optional[float]) -> tuple:
+        if amplitudes is None:  # the first column of M_0, the same for the whole batch
+            a = np.repeat(self.matrices[0][:, :1].astype(self.cdtype), theta.shape[1], axis=1)
+        else:
+            a = self._apply(self.matrices[0], self.initial(theta.shape[1], amplitudes))
+        fits = keep is not None and 2 * len(self.layers) * a.nbytes <= keep
+        a, tape = self.sweep(theta, a[:, None], fits)
+        return a[:, 0], tape if fits else None
+
+    def backward(self, theta: np.ndarray, final: np.ndarray, tape: list, lam: np.ndarray, to_start: bool) -> tuple:
+        grads, lam = self.sweep_back(tape, lam[:, None])
+        return grads, self._apply(self.matrices[0], lam, adjoint=True)[:, 0] if to_start else None
+
+
+# --------------------------------------------------------------------------- #
+# blocks of gates
+# --------------------------------------------------------------------------- #
+def _blocks(instructions: tuple, limit: int) -> list:
+    """Split a circuit into blocks ``(qubits, instructions)`` that give the same circuit one after the other.
+
+    A block has up to ``limit`` qubits, or is one gate on more. Each gate joins a block that needs few
+    new qubits for it, if no later block uses its qubits. Gates on one qubit alone wait for the first gate
+    that connects it to others.
+    """
+    blocks: list = []
+    last: dict = {}  # qubit -> the last block that uses it
+    waiting: dict = {}
+
+    def pack(qubits: Any) -> None:
+        alone = [q for q in qubits if q in waiting]
+        for i in range(0, len(alone), limit):
+            some = alone[i:i + limit]
+            last.update({q: len(blocks) for q in some})
+            blocks.append((set(some), [ins for q in some for ins in waiting.pop(q)]))
+
+    for ins in instructions:
+        qubits = set(ins.wires)
+        if len(qubits) > limit:
+            pack(ins.wires)
+            last.update({q: len(blocks) for q in qubits})
+            blocks.append((qubits, [ins]))
+            continue
+        after = max(last.get(q, 0) for q in qubits)
+        if len(qubits) == 1 and (ins.wires[0] not in last or len(blocks[after][0]) > limit):
+            waiting.setdefault(ins.wires[0], []).append(ins)
+            continue
+        found = [(len(qubits - have), i) for i, (have, _) in enumerate(blocks[after:], after)
+                 if len(qubits | have) <= limit]
+        at = min(found)[1] if found else len(blocks)
+        if not found:
+            blocks.append((set(), []))
+        blocks[at][0].update(qubits)
+        for q in ins.wires:
+            blocks[at][1].extend(waiting.pop(q, ()))
+            last[q] = at
+        blocks[at][1].append(ins)
+    pack(sorted(waiting))
+    return blocks
+
+
+def _regroup(order: list, target: list) -> tuple:
+    """``(shape, axes)``: ``a.reshape(shape).transpose(axes)`` reorders the qubits of ``a``, whose first axis
+    is the batch and whose index bits are the qubits in ``order``. Qubits that stay neighbours share an axis."""
+    at = {q: i for i, q in enumerate(order)}
+    runs: list = []
+    for q in target:
+        if runs and at[runs[-1][-1]] + 1 == at[q]:
+            runs[-1].append(q)
+        else:
+            runs.append([q])
+    stored = sorted(range(len(runs)), key=lambda r: at[runs[r][0]])
+    axes = [0] * len(runs)
+    for i, r in enumerate(stored):
+        axes[r] = i + 1
+    return (-1,) + tuple(1 << len(runs[r]) for r in stored), (0,) + tuple(axes)
+
+
+def _indices(axes: list, order: list) -> np.ndarray:
+    """Index in an array over the qubits ``axes`` of each index over ``order``; qubits not in ``order`` are 0."""
+    bits = np.arange(1 << len(order))
+    out = np.zeros_like(bits)
+    for i, q in enumerate(reversed(order)):
+        out |= (bits >> i & 1) << (len(axes) - 1 - axes.index(q))
+    return out
+
+
+class _Kind(NamedTuple):
+    """Blocks with the same gates, up to the names of qubits and angles."""
+
+    engine: LayerEngine
+    slots: np.ndarray  #: ``(angles of a block, blocks)``: their columns in the program's angles
+    real: bool  #: the matrix is real whatever the angles
+
+
+class _Op(NamedTuple):
+    """One block in the sweep over the state, whose qubits are stored in a different order after each block."""
+
+    kind: Optional[int]  #: None: a gate on many qubits, applied by kernels
+    member: int  #: which block of its kind
+    size: int  #: rows of the state the block's matrix acts on
+    enter: tuple  #: brings the qubits of the block to the front
+    leave: tuple  #: the inverse of ``enter``
+    index: Any  #: entries of the block's matrix to use, for the order of the qubits before and after
+    step: Any = None
+
+
+class BlockEngine(_Engine):
+    """Blocks of gates on a few qubits, each one matrix product with the state.
+
+    States are ``(batch, amplitudes)`` here. A qubit joins the state with its first gate, so the state of
+    ``n`` qubits starts small and the first gates cost little.
+    """
+
+    def __init__(self, program: Program, cdtype: np.dtype) -> None:
+        super().__init__(program, cdtype)
+        limit = block_qubits(self.n, self.density)
+        kinds: dict = {}
+        self._parts: list = []  # (qubits in the order of the block's matrix, kind, member, step)
+        for _, instructions in _blocks(program.instructions, limit):
+            wires = list(dict.fromkeys(w for ins in instructions for w in ins.wires))
+            if len(wires) > limit:
+                self._parts.append((wires, None, 0, _steps(program._replace(instructions=tuple(instructions)))[0]))
+                continue
+            slots, local = [], []
+            for ins in instructions:
+                local.append(ins._replace(wires=tuple(wires.index(w) for w in ins.wires)))
+                if ins.slot is not None:
+                    local[-1] = local[-1]._replace(slot=len(slots))
+                    slots.append(ins.slot)
+            kind, members = kinds.setdefault((len(wires), tuple(local)), (len(kinds), []))
+            self._parts.append((wires, kind, len(members), None))
+            members.append(slots)
+        self.kinds = []
+        for (k, local), (_, members) in kinds.items():
+            sub = Program("", k, local, len(members[0]), self.density)
+            slots = np.array(members, dtype=np.intp).reshape(len(members), -1).T
+            self.kinds.append(_Kind(LayerEngine(sub, cdtype), slots, all(map(_is_real, _steps(sub)))))
+        self._plans = {False: self._plan(False), True: self._plan(True)}
+
+    @property
+    def nbytes(self) -> int:
+        indices = sum(op.index.nbytes for plan in self._plans.values() for op in plan[0] if op.index is not None)
+        return 1024 * (1 + len(self._parts)) + indices + sum(k.engine.nbytes for k in self.kinds)
+
+    def _plan(self, full: bool) -> tuple:
+        """The sweep, starting with all qubits (given amplitudes) or with none (all are ``|0>``)."""
+        everything = list(range(self.n_axes))
+        axes = [w + ([q + self.n for q in w] if self.density else []) for w, *_ in self._parts]
+        following: dict = dict.fromkeys(everything, len(axes))  # the next block that uses a qubit
+        after = []
+        for i in range(len(axes) - 1, -1, -1):
+            after.append({q: following[q] for q in axes[i]})
+            following.update(dict.fromkeys(axes[i], i))
+        after.reverse()
+        order, ops = list(everything) if full else [], []
+        for mine, (_, kind, member, step), later in zip(axes, self._parts, after):
+            if step is not None:  # kernels work on the whole state, qubits in their natural order
+                target = [q for q in everything if q in order]
+                have = _indices(everything, target)
+                ops.append(_Op(None, 0, 1 << len(target), _regroup(order, target), _regroup(target, order),
+                               None if len(target) == self.n_axes else have, step))
+                order = list(everything)
+                continue
+            old = [q for q in order if q in mine]
+            target = old + [q for q in order if q not in mine]
+            out = sorted(mine, key=lambda q: (-later[q], q))  # those needed next are next to the others
+            index = _indices(mine, out)[:, None] * (1 << len(mine)) + _indices(mine, old)
+            ops.append(_Op(kind, member, 1 << len(old), _regroup(order, target), _regroup(target, order), index))
+            order = out + target[len(old):]
+        natural = [q for q in everything if q in order]
+        have = None if len(natural) == self.n_axes else _indices(everything, natural)
+        return ops, _regroup(order, natural), _regroup(natural, order), have
+
+    @staticmethod
+    def _move(a: np.ndarray, how: tuple, *shape: int) -> np.ndarray:
+        return np.ascontiguousarray(a.reshape(how[0]).transpose(how[1]).reshape((len(a),) + (shape or (-1,))))
+
+    def _matrices(self, theta: np.ndarray, keep: bool) -> list:
+        """``(matrices (block, batch or 1, dim * dim), tape)`` of every kind of block."""
+        same = (theta == theta[:, :1]).all(axis=1)
+        out = []
+        for kind in self.kinds:
+            angles = theta[kind.slots]
+            if same[kind.slots].all():  # the weights of a layer: one matrix for the whole batch
+                angles = angles[..., :1]
+            u, tape = kind.engine.block(angles, keep)
+            u = (u.real if kind.real else u).reshape((-1,) + angles.shape[1:]).transpose(1, 2, 0)
+            out.append((np.ascontiguousarray(u), tape))
+        return out
+
+    @staticmethod
+    def _times(u: np.ndarray, a: np.ndarray) -> np.ndarray:
+        return (u @ a.view(u.dtype)).view(a.dtype) if u.dtype.kind == "f" else u @ a
+
+    def _by_kernels(self, kernels: list, a: np.ndarray, *angle: Any) -> np.ndarray:
+        """Apply kernels, which want the batch last, to ``(batch, amplitudes)``."""
+        b = a.reshape(-1, 1) if len(a) == 1 else np.ascontiguousarray(a.T)
+        for k in kernels:
+            k(b, *angle)
+        return a if len(a) == 1 else np.ascontiguousarray(b.T)
+
+    def _wide(self, step: _Step, a: np.ndarray, theta: np.ndarray, inverse: bool) -> np.ndarray:
+        if step.slot is None:
+            return self._by_kernels(self._kernels(step, inverse), a)
+        return self._by_kernels(self._rotations(step), a, -theta[step.slot] if inverse else theta[step.slot])
+
+    def _whole(self, a: np.ndarray, have: Optional[np.ndarray]) -> np.ndarray:
+        """Add the qubits that have been ``|0>`` so far."""
+        if have is None:
+            return a
+        out = np.zeros((len(a), self.dim), dtype=a.dtype)
+        out[:, have] = a
+        return out
+
+    def _has_channel(self, op: _Op) -> bool:
+        return op.step.channel if op.kind is None else self.kinds[op.kind].engine.channels
+
+    def forward(self, theta: np.ndarray, amplitudes: Optional[np.ndarray], keep: Optional[float]) -> tuple:
+        batch = theta.shape[1]
+        ops, finish, _, have = self._plans[amplitudes is not None]
+        if amplitudes is None:
+            a = np.ones((batch, 1), dtype=self.cdtype)
+        else:
+            a = np.ascontiguousarray(self.initial(batch, amplitudes).T)
+        matrices = self._matrices(theta, keep is not None)
+        store = [False] * len(ops)  # the states before these blocks
+        if keep is not None:
+            small = sum(u.nbytes + sum(p.nbytes + v.nbytes for p, v in tape) for u, tape in matrices)
+            state = batch * self.dim * self.cdtype.itemsize
+            channels = [self._has_channel(op) for op in ops]  # they cannot be undone
+            if small + sum(channels) * state > keep:
+                keep = None
+            elif small + len(ops) * state <= min(keep, KEEP):
+                store = [True] * len(ops)
+            else:
+                store = channels
+        states = []
+        for op, wanted in zip(ops, store):
+            a = self._move(a, op.enter, op.size, -1)
+            states.append(a if wanted else None)
+            if op.kind is None:
+                a = self._whole(a.reshape(batch, -1), op.index)
+                a = self._wide(op.step, a.copy() if op.index is None else a, theta, False)
+            else:
+                a = self._times(matrices[op.kind][0][op.member][:, op.index], a)
+        a = self._whole(self._move(a.reshape(batch, -1), finish), have)
+        return np.ascontiguousarray(a.T), None if keep is None else (matrices, states)
+
+    def backward(self, theta: np.ndarray, final: np.ndarray, tape: tuple, lam: np.ndarray, to_start: bool) -> tuple:
+        batch = theta.shape[1]
+        grads = np.zeros_like(theta)
+        matrices, states = tape
+        ops, _, start, have = self._plans[to_start]
+        first = 0 if to_start else next((i for i, op in enumerate(ops) if self._has_angles(op)), len(ops))
+
+        def begin(a: np.ndarray) -> np.ndarray:
+            a = np.ascontiguousarray(a.T)
+            return self._move(a if have is None else a[:, have], start)
+
+        lam = begin(lam)
+        state = begin(final) if any(s is None for s in states[first:]) else None
+        wanted = [np.zeros((k.slots.shape[1], batch, k.engine.dim ** 2), dtype=self.cdtype) if len(k.slots) else None
+                  for k in self.kinds]
+        for op, before in zip(reversed(ops[first:]), reversed(states[first:])):
+            if op.kind is None:
+                lam, before = self._wide_back(op, theta, lam, state, before, grads)
+            else:
+                u = matrices[op.kind][0][op.member][:, op.index].conj().swapaxes(1, 2)
+                rows = u.shape[2]
+                if before is None:
+                    before = self._times(np.ascontiguousarray(u), state.reshape(batch, rows, -1))
+                lam = lam.reshape(batch, rows, -1)
+                if wanted[op.kind] is not None:  # the gradient with respect to the block's matrix
+                    wanted[op.kind][op.member][:, op.index] = lam @ before.conj().swapaxes(1, 2)
+                lam = self._times(np.ascontiguousarray(u), lam)
+            lam = self._move(lam.reshape(batch, -1), op.leave)
+            if state is not None:
+                state = self._move(before.reshape(batch, -1), op.leave)
+        for kind, want, (_, small) in zip(self.kinds, wanted, matrices):
+            if want is not None:
+                dim = kind.engine.dim
+                want = np.ascontiguousarray(want.transpose(2, 0, 1)).reshape((dim, dim) + want.shape[:2])
+                grads[kind.slots] = kind.engine.sweep_back(small, want)[0]
+        return grads, lam.T if to_start else None
+
+    def _has_angles(self, op: _Op) -> bool:
+        return op.step.slot is not None if op.kind is None else len(self.kinds[op.kind].slots) > 0
+
+    def _wide_back(self, op: _Op, theta: np.ndarray, lam: np.ndarray, state: Any, before: Any,
+                   grads: np.ndarray) -> tuple:
+        step = op.step
+        if before is None:
+            before = self._wide(step, state.copy(), theta, True)
+        else:
+            before = self._whole(before.reshape(len(lam), -1), op.index)
+        lam = self._wide(step, lam.copy(), theta, True)
+        if step.slot is not None:
+            both = (np.ascontiguousarray(v.T) for v in (before, lam))  # the generator commutes with the gate
+            grads[step.slot] = 2 * self._rotations(step)[0].gradient(*both)  # density: rows and columns, 1 each
+        if op.index is not None:
+            lam, before = lam[:, op.index], before[:, op.index]
+        return lam, before
 
 
 _ENGINES = SizedCache(1 << 27)
@@ -414,7 +697,7 @@ def _compile(text: str, cdtype: str) -> _Engine:
         layers = len(LayerEngine._schedule(_steps(program))[2])
         if layers * dim * dim <= LAYER_ENTRIES:
             return LayerEngine(program, np.dtype(cdtype))
-    return GateEngine(program, np.dtype(cdtype))
+    return BlockEngine(program, np.dtype(cdtype))
 
 
 # --------------------------------------------------------------------------- #
@@ -424,7 +707,7 @@ class Run(NamedTuple):
     """A forward run kept for its reverse sweep."""
 
     engine: _Engine
-    pieces: list  #: ``(batch slice, final state, tape)``
+    pieces: list  #: ``(batch slice, final state, tape)``; the tape is None if it did not fit in ``KEEP`` bytes
 
 
 def _check_memory(program: Program, itemsize: int) -> None:
@@ -467,9 +750,11 @@ def run(text: str, measure: str, angles: np.ndarray, amplitudes: Optional[np.nda
     eng = _setup(text, angles, amplitudes)
     what = measurement(measure, eng.n, eng.density, eng.rdtype.name)
     out = np.empty((len(angles), what.outputs), dtype=eng.rdtype)
-    pieces = []
-    for at in _pieces(eng, len(angles)):
-        final, tape = eng.forward(_columns(angles, at, eng.rdtype), _columns(amplitudes, at, eng.rdtype), keep)
+    pieces: list = []
+    parts = _pieces(eng, len(angles))
+    room = KEEP // max(1, len(parts)) if keep else None
+    for at in parts:
+        final, tape = eng.forward(_columns(angles, at, eng.rdtype), _columns(amplitudes, at, eng.rdtype), room)
         out[at] = what.values(final).T
         if keep:
             pieces.append((at, final, tape))
@@ -486,8 +771,8 @@ def run_vjp(text: str, measure: str, angles: np.ndarray, g: np.ndarray, amplitud
     pieces = kept.pieces if kept is not None else ((at, None, None) for at in _pieces(eng, len(angles)))
     for at, final, tape in pieces:
         theta, amps = _columns(angles, at, eng.rdtype), _columns(amplitudes, at, eng.rdtype)
-        if final is None:
-            final, tape = eng.forward(theta, amps, True)
+        if tape is None:
+            final, tape = eng.forward(theta, amps, math.inf)
         lam = what.cotangent(final, _columns(g, at, eng.rdtype))
         grads, lam = eng.backward(theta, final, tape, lam, amps is not None)
         out[at, :eng.n_angles] = grads.T
@@ -501,6 +786,6 @@ def final_state(text: str, angles: np.ndarray, amplitudes: Optional[np.ndarray] 
     eng = _setup(text, angles, amplitudes)
     out = np.empty((len(angles), eng.dim), dtype=eng.cdtype)
     for at in _pieces(eng, len(angles)):
-        out[at] = eng.forward(_columns(angles, at, eng.rdtype), _columns(amplitudes, at, eng.rdtype), False)[0].T
+        out[at] = eng.forward(_columns(angles, at, eng.rdtype), _columns(amplitudes, at, eng.rdtype), None)[0].T
     size = 1 << eng.n
     return out.reshape(-1, size, size) if eng.density else out

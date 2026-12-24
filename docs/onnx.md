@@ -66,6 +66,9 @@ sess = ort.InferenceSession("model.onnx", providers=["CPUExecutionProvider"])
 logits = sess.run(None, {"input": batch})[0]
 ```
 
+ONNX Runtime's official builds send usage events to Microsoft; set `ORT_DISABLE_TELEMETRY=1` in the environment
+before importing it to switch that off ([Network connections](enterprise.md#network-connections)).
+
 ### What the exporter produces
 
 * **Opset 17, IR version 8** (ONNX Runtime ≥ 1.13). Other opsets are rejected with a clear error.

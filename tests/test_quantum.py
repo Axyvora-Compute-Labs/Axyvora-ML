@@ -5,6 +5,7 @@ import math
 import os
 import subprocess
 import sys
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -122,7 +123,16 @@ def random_observable(rng, n):
     return " + ".join(terms)
 
 
-@pytest.mark.parametrize("engine", [sim.LayerEngine, sim.GateEngine])
+@pytest.fixture(params=["layers", "blocks", "blocks, nothing stored"])
+def engine(request, monkeypatch):
+    if request.param == "layers":
+        return sim.LayerEngine
+    monkeypatch.setattr(sim, "block_qubits", lambda n, density: 2)  # many blocks, and gates wider than a block
+    if request.param != "blocks":
+        monkeypatch.setattr(sim, "KEEP", 0)
+    return sim.BlockEngine
+
+
 @pytest.mark.parametrize("dtype", ["complex128", "complex64"])
 def test_random_circuits_match_brute_force(engine, dtype, monkeypatch):
     rng = np.random.default_rng(0)
@@ -167,6 +177,40 @@ def test_random_circuits_match_brute_force(engine, dtype, monkeypatch):
                 r, _ = sim.run(text, measure, moved[:, :slots], None if a is None else moved[:, slots:])
                 numeric[:, j] += sign * (r * g).sum(1) / 2e-5
         np.testing.assert_allclose(grad, numeric, atol=1e-6 * max(1, np.abs(numeric).max(initial=0)), err_msg=text)
+
+
+@pytest.mark.parametrize("keep", [1 << 27, 1 << 18, 0])
+def test_engines_agree_on_larger_circuits(keep, monkeypatch):
+    """Weights shared by a batch, inputs of its own, several pieces, and every amount of memory for the tape."""
+    rng = np.random.default_rng(1)
+    monkeypatch.setattr(sim, "KEEP", keep)
+    monkeypatch.setattr(sim, "CHUNK", 1 << 9)
+    for noisy, n in ((False, 8), (False, 7), (True, 4)):
+        text, slots = random_program(rng, n, 60, noisy)
+        angles = np.repeat(rng.normal(size=(1, slots)), 5, axis=0)
+        angles[:, ::7] = rng.normal(size=angles[:, ::7].shape)
+        amplitudes = rng.normal(size=(5, 2 ** n)) if n == 7 else None
+        measure, g = f"expval {random_observable(rng, n)}; 1.0 Z0", rng.normal(size=(5, 2))
+        results = []
+        for kind in (sim.LayerEngine, sim.BlockEngine):
+            built = kind(P.parse(text), np.dtype("complex128"))
+            monkeypatch.setattr(sim, "engine", lambda *_, built=built: built)
+            value, kept = sim.run(text, measure, angles, amplitudes, keep=True)
+            results.append((value, sim.run_vjp(text, measure, angles, g, amplitudes, kept)))
+            np.testing.assert_allclose(sim.run_vjp(text, measure, angles, g, amplitudes), results[-1][1], atol=1e-13)
+        np.testing.assert_allclose(results[1][0], results[0][0], atol=1e-11)
+        np.testing.assert_allclose(results[1][1], results[0][1], atol=1e-11)
+
+
+def test_large_batches_do_not_keep_every_state():
+    f = library.strongly_entangling(Circuit(6), Param("w", (8, 6, 3))).expval(Z(0))
+    w = ax.tensor(np.random.default_rng(0).normal(size=(4000, 8, 6, 3)).astype("f"), requires_grad=True)
+    f(w)  # compiled outside the measurement
+    tracemalloc.start()
+    f(w).sum().backward()
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert w.grad.shape == w.shape and peak < 2 * sim.KEEP, f"{peak / 2 ** 20:.0f} MiB"
 
 
 # -- the circuit builder ---------------------------------------------------------------------------------- #
@@ -363,7 +407,6 @@ def test_controlled_phases_on_many_qubits():
         qc.mcp(0.1, [])
 
 
-@pytest.mark.parametrize("engine", [sim.LayerEngine, sim.GateEngine])
 @pytest.mark.parametrize("noise", ["", "; amplitude_damp(0.3) 1; depolarize(0.2) 3"])
 def test_fixed_rotations_on_many_qubits(engine, noise, monkeypatch):
     text = f"qubits 4; h 0; ry(a0) 1; sx 2; h 3; pauli[1Y0X](0.7) 0 1 2 3{noise}; pauli[ZY11](-1.3) 3 0 2 1; ry(a1) 2"
