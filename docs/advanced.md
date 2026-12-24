@@ -285,7 +285,10 @@ Discrete actions only.
 - Indexes: `FlatIndex` (exact), `IVFIndex` (k-means partitions) and `HNSWIndex` (pure Python: good
   recall, but slow to build and slower than batched exact search at 20k vectors).
 - `VectorStore` adds ids, metadata filters (equality, any-of, or a callable), deletes, and
-  persistence as `.npz` + JSON without pickle.
+  persistence as `.npz` + JSON without pickle. Threads may search it while others change it.
+- Deleted vectors leave memory once there are more than 1,000 of them and they outnumber the live
+  ones. For an HNSW index that `delete` call rebuilds the graph, which takes as long as adding the
+  live vectors again.
 
 No FAISS, Chroma or Qdrant adapters.
 
