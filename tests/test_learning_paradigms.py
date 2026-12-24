@@ -438,3 +438,60 @@ def test_drift_detectors_refuse_values_that_would_disable_them():
             with pytest.raises(ValueError, match="finite"):
                 detector.update(v)
         assert any([detector.update(v) for v in [0.0] * 200 + [1.0] * 200])
+
+
+def test_ppo_goes_on_learning_at_the_full_rate():
+    agent = rl.PPO(4, 2, n_steps=16, epochs=1, lr=1e-3)
+    agent.learn(lambda i: rl.CartPole(seed=i), 160, n_envs=2)
+    assert agent.opt.param_groups[0]["lr"] == 1e-3
+
+    class Interrupted(rl.CartPole):
+        def step(self, action):
+            if agent.opt.param_groups[0]["lr"] < 1e-3:
+                raise KeyboardInterrupt
+            return super().step(action)
+
+    with pytest.raises(KeyboardInterrupt):
+        agent.learn(lambda i: Interrupted(seed=i), 160, n_envs=2)
+    assert agent.opt.param_groups[0]["lr"] == 1e-3
+
+
+class _Counter:
+    """The observation is the number of steps so far; the time limit ends the episode after three."""
+
+    def __init__(self, dtype=np.float64):
+        self.dtype = dtype
+
+    def reset(self, seed=None):
+        self.t = 0
+        return np.array([self.t], self.dtype), {}
+
+    def step(self, action):
+        self.t += 1
+        return np.array([self.t], self.dtype), 0.0, False, self.t >= 3, {}
+
+
+def test_ppo_values_a_truncated_episode_by_the_state_it_reached():
+    agent = rl.PPO(1, 2, lr=0.0, gamma=1.0, gae_lambda=1.0, n_steps=3, epochs=1, minibatch_size=3)
+    agent.critic = nn.Linear(1, 1)  # value = observation
+    agent.critic.load_state_dict({"weight": ax.ones(1, 1), "bias": ax.zeros(1)})
+    agent.learn(lambda i: _Counter(), 3, n_envs=1)
+    # Every return is the value of the last state, 3; the values are 0, 1 and 2.
+    assert agent.history[0]["value_loss"] == pytest.approx((9 + 4 + 1) / 3)
+    venv = rl.SyncVectorEnv([_Counter])
+    venv.reset()
+    seen = [(float(venv.step([0])[0][0, 0]), float(venv.final_obs[0, 0])) for _ in range(4)]
+    assert seen == [(1, 1), (2, 2), (0, 3), (1, 1)]
+
+
+def test_agents_refuse_observations_of_another_shape():
+    class Discrete(_Counter):
+        def reset(self, seed=None):
+            super().reset()
+            return 0, {}
+
+    for env, dim in ((Discrete, 1), (_Counter, 3)):
+        with pytest.raises(ValueError, match="obs_dim"):
+            rl.PPO(dim, 2, n_steps=4).learn(lambda i, env=env: env(), 8, n_envs=1)
+        with pytest.raises(ValueError, match="obs_dim"):
+            rl.DQN(dim, 2).learn(env(), 8)

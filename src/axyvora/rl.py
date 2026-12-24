@@ -16,7 +16,8 @@
   ``step(action) -> (obs, reward, terminated, truncated, info)``. :class:`CartPole` implements the
   classic control dynamics (Barto, Sutton & Anderson 1983, as in Gymnasium ``CartPole-v1``: 500
   step limit, reward 1 per step); :class:`GridWorld` is a small deterministic maze. Any
-  Gymnasium environment with discrete actions works with the agents (``pip install gymnasium``).
+  Gymnasium environment with discrete actions and vector observations works with the agents
+  (``pip install gymnasium``); wrap others to flatten images or one-hot encode discrete states.
 * :class:`DQN` (Mnih et al. 2015) with double-Q targets (van Hasselt et al. 2016), a target
   network, Huber loss and linearly decaying epsilon-greedy exploration.
 * :class:`PPO` (Schulman et al. 2017): clipped surrogate objective, generalised advantage
@@ -118,22 +119,28 @@ class GridWorld:
 
 
 class SyncVectorEnv:
-    """``n`` environments stepped together; finished ones reset automatically (Gymnasium autoreset)."""
+    """``n`` environments stepped together; finished ones reset automatically (Gymnasium autoreset).
+
+    ``step`` returns the first observation of the next episode for them; ``final_obs`` has the
+    observations that the last ``step`` reached.
+    """
 
     def __init__(self, env_fns: Sequence[Callable[[], Any]]) -> None:
         self.envs = [fn() for fn in env_fns]
         self.n = len(self.envs)
         self.episode_returns = np.zeros(self.n)
         self.completed: list[float] = []
+        self.final_obs: Optional[np.ndarray] = None
 
     def reset(self) -> np.ndarray:
         return np.stack([e.reset()[0] for e in self.envs])
 
     def step(self, actions: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        obs, rew, term, trunc = [], [], [], []
+        obs, final, rew, term, trunc = [], [], [], [], []
         for i, (e, a) in enumerate(zip(self.envs, actions)):
             o, r, te, tr, _ = e.step(int(a))
             self.episode_returns[i] += r
+            final.append(o)
             if te or tr:
                 self.completed.append(float(self.episode_returns[i]))
                 self.episode_returns[i] = 0
@@ -142,12 +149,22 @@ class SyncVectorEnv:
             rew.append(r)
             term.append(te)
             trunc.append(tr)
+        self.final_obs = np.stack(final)
         return np.stack(obs), np.asarray(rew, np.float32), np.asarray(term), np.asarray(trunc)
 
 
 # --------------------------------------------------------------------------- #
 # helpers
 # --------------------------------------------------------------------------- #
+def _vectors(obs: Any, dim: int, ndim: int = 1) -> np.ndarray:
+    """Observations as float32 vectors of the length that the network was made for."""
+    o = np.asarray(obs, np.float32)
+    if o.ndim != ndim or o.shape[-1] != dim:
+        raise ValueError(f"expected an observation of {dim} numbers (obs_dim), got shape {o.shape[ndim - 1:]}; "
+                         "flatten images and one-hot encode discrete observations")
+    return o
+
+
 def mlp(sizes: Sequence[int], activation: Callable[[], Module] = Tanh, out_gain: float = 1.0) -> Sequential:
     layers: list[Module] = []
     for i, (a, b) in enumerate(zip(sizes[:-1], sizes[1:])):
@@ -217,6 +234,7 @@ class DQN:
         self.q = mlp([obs_dim, *hidden, n_actions], ReLU)
         self.target = copy.deepcopy(self.q)
         self.opt = Adam(self.q.parameters(), lr=lr)
+        self.obs_dim = obs_dim
         self.n_actions, self.gamma, self.batch_size = n_actions, gamma, batch_size
         self.learning_starts, self.train_freq, self.target_update = learning_starts, train_freq, target_update
         self.eps_start, self.eps_end, self.eps_fraction, self.double = eps_start, eps_end, eps_fraction, double
@@ -225,10 +243,11 @@ class DQN:
         self.episode_returns: list[float] = []
 
     def act(self, obs: np.ndarray, eps: float = 0.0) -> int:
+        obs = _vectors(obs, self.obs_dim)
         if eps > 0 and self.rng.random() < eps:
             return int(self.rng.integers(self.n_actions))
         with no_grad():
-            return int(self.q(_make(np.asarray(obs, np.float32)[None])).numpy()[0].argmax())
+            return int(self.q(_make(obs[None])).numpy()[0].argmax())
 
     def _update(self) -> float:
         o, a, r, o2, d = self.buffer.sample(self.batch_size)
@@ -288,6 +307,7 @@ class PPO:
         self.actor = mlp([obs_dim, *hidden, n_actions], out_gain=0.01)
         self.critic = mlp([obs_dim, *hidden, 1])
         self.opt = Adam(list(self.actor.parameters()) + list(self.critic.parameters()), lr=lr, eps=1e-5)
+        self.obs_dim = obs_dim
         self.gamma, self.lam, self.clip, self.epochs = gamma, gae_lambda, clip, epochs
         self.minibatch_size, self.n_steps = minibatch_size, n_steps
         self.value_coef, self.entropy_coef, self.max_grad_norm = value_coef, entropy_coef, max_grad_norm
@@ -296,7 +316,7 @@ class PPO:
 
     def act(self, obs: np.ndarray, deterministic: bool = True) -> int:
         with no_grad():
-            logits = self.actor(_make(np.asarray(obs, np.float32)[None])).numpy()[0]
+            logits = self.actor(_make(_vectors(obs, self.obs_dim)[None])).numpy()[0]
         if deterministic:
             return int(logits.argmax())
         p = np.exp(logits - logits.max())
@@ -314,8 +334,16 @@ class PPO:
         return actions, logp_all[np.arange(len(actions)), actions], values
 
     def learn(self, env_fn: Callable[[int], Any], total_steps: int, n_envs: int = 8) -> "PPO":
+        rates = [g["lr"] for g in self.opt.param_groups]
+        try:
+            return self._learn(env_fn, total_steps, n_envs)
+        finally:  # the rate is annealed during a call; the next call starts from the full rate again
+            for g, lr in zip(self.opt.param_groups, rates):
+                g["lr"] = lr
+
+    def _learn(self, env_fn: Callable[[int], Any], total_steps: int, n_envs: int) -> "PPO":
         venv = SyncVectorEnv([lambda i=i: env_fn(i) for i in range(n_envs)])
-        obs = venv.reset()
+        obs = _vectors(venv.reset(), self.obs_dim, 2)
         steps_done = 0
         n_updates = max(1, total_steps // (self.n_steps * n_envs))
         lr0 = self.opt.param_groups[0]["lr"]
@@ -330,10 +358,12 @@ class PPO:
                 a, lp, v = self._policy(obs)
                 b_obs[t], b_act[t], b_logp[t], b_val[t] = obs, a, lp, v
                 obs, r, term, trunc = venv.step(a)
+                obs = _vectors(obs, self.obs_dim, 2)
                 b_rew[t], b_done[t] = r, term | trunc
                 if trunc.any():  # bootstrap truncated episodes with the value of the state they reached
                     with no_grad():
-                        b_rew[t] += self.gamma * trunc * self.critic(_make(obs)).numpy()[:, 0] * ~term
+                        reached = _make(_vectors(venv.final_obs, self.obs_dim, 2))
+                        b_rew[t] += self.gamma * trunc * self.critic(reached).numpy()[:, 0] * ~term
             steps_done += T * N
             with no_grad():
                 last_v = self.critic(_make(obs)).numpy()[:, 0]
