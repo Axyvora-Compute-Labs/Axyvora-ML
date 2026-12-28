@@ -14,10 +14,10 @@ from ._tensor import Tensor
 
 __all__ = [
     "accuracy", "top_k_accuracy", "confusion_matrix", "precision_recall_fscore", "precision_score",
-    "recall_score", "f1_score", "roc_auc_score", "average_precision_score", "log_loss", "mean_squared_error",
-    "root_mean_squared_error", "mean_absolute_error", "mean_absolute_percentage_error", "r2_score",
-    "explained_variance_score", "perplexity", "classification_report", "silhouette_score", "Metric", "Mean",
-    "Accuracy",
+    "recall_score", "f1_score", "roc_auc_score", "average_precision_score", "log_loss", "brier_score",
+    "calibration_error", "mean_squared_error", "root_mean_squared_error", "mean_absolute_error",
+    "mean_absolute_percentage_error", "r2_score", "explained_variance_score", "perplexity",
+    "classification_report", "silhouette_score", "Metric", "Mean", "Accuracy",
 ]
 
 
@@ -225,6 +225,45 @@ def log_loss(y_true: Any, probs: Any, eps: float = 1e-15) -> float:
     if len(t) != len(p):
         raise ValueError(f"y_true has {len(t)} labels, but there are probabilities for {len(p)} samples")
     return float(-np.log(p[np.arange(len(t)), t]).mean())
+
+
+def _probabilities(y_true: Any, probs: Any, name: str) -> tuple[np.ndarray, np.ndarray]:
+    p = _np(probs).astype(np.float64)
+    if not p.size or not (p.min() >= -1e-6 and p.max() <= 1 + 1e-6):
+        raise ValueError(f"{name} needs probabilities between 0 and 1, and at least one row")
+    if p.ndim == 1 or p.shape[1] == 1:
+        p = np.stack([1 - p.reshape(-1), p.reshape(-1)], axis=1)
+    t = _class_ids(_np(y_true).reshape(-1), "y_true", p.shape[1])
+    if len(t) != len(p):
+        raise ValueError(f"y_true has {len(t)} labels, but there are probabilities for {len(p)} samples")
+    return t, p
+
+
+def brier_score(y_true: Any, probs: Any) -> float:
+    """Mean squared error of probabilities, 0 is best; ``probs`` as in :func:`log_loss`.
+
+    For P(class 1) or two classes it runs to 1 (the usual binary score), for more classes it sums over the classes
+    and runs to 2.
+    """
+    t, p = _probabilities(y_true, probs, "brier_score")
+    if p.shape[1] == 2:
+        return float(((p[:, 1] - t) ** 2).mean())
+    return float(((p - (t[:, None] == np.arange(p.shape[1]))) ** 2).sum(axis=1).mean())
+
+
+def calibration_error(y_true: Any, probs: Any, n_bins: int = 10) -> float:
+    """Expected calibration error: how far the confidence of the predicted class is from its accuracy.
+
+    The rows are split into ``n_bins`` equal ranges of confidence, and the gaps averaged by their number of rows. 0.05
+    means that confidence and accuracy differ by 5 points. Small samples give values above 0 even for perfect
+    probabilities; ``probs`` as in :func:`log_loss`.
+    """
+    if n_bins < 1:
+        raise ValueError(f"n_bins must be at least 1, got {n_bins}")
+    t, p = _probabilities(y_true, probs, "calibration_error")
+    confidence, hit = p.max(axis=1), p.argmax(axis=1) == t
+    at = np.clip(np.ceil(confidence * n_bins).astype(int) - 1, 0, n_bins - 1)
+    return float(np.abs(np.bincount(at, hit - confidence, n_bins)).sum() / len(t))
 
 
 def _values(y_true: Any, y_pred: Any) -> tuple[np.ndarray, np.ndarray]:

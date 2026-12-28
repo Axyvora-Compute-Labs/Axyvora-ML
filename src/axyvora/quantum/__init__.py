@@ -23,6 +23,7 @@ the model server handle it like the other operations.
   sampling, finite shots, OpenQASM export and import (:mod:`.qasm`).
 * **Layers**: :class:`QuantumLayer`, :class:`VariationalLayer`.
 * **Algorithms**: :func:`vqe`, :func:`qaoa`, :class:`QuantumKernelClassifier`, the quantum natural gradient.
+* **Analysis**: entanglement, fidelity, :func:`classical_shadow`, :func:`gradient_variance` (barren plateaus).
 * **Noise**: :class:`NoiseModel`, :func:`zero_noise_extrapolation`.
 
 This is a simulator: memory doubles with every qubit, and it gives no quantum speed-up. To run on quantum
@@ -35,24 +36,41 @@ from typing import TYPE_CHECKING, Any
 
 from . import _onnx, library, qasm  # noqa: F401  (_onnx registers the ONNX lowering)
 from ._program import CircuitError
+from .analysis import (
+    ClassicalShadow,
+    classical_shadow,
+    entanglement_entropy,
+    fidelity,
+    purity,
+    reduced_density_matrix,
+)
 from .circuit import Angle, Circuit, CircuitFunction, Param
 from .library import angle_encoding, strongly_entangling, zz_feature_map
 from .noise import NoiseModel, fold, zero_noise_extrapolation
 from .observables import I, Observable, X, Y, Z, pauli
 
 if TYPE_CHECKING:
-    from .algorithms import QuantumKernelClassifier, kernel_matrix, metric_tensor, minimize, qaoa, vqe
+    from .algorithms import (
+        QuantumKernelClassifier,
+        gradient_variance,
+        kernel_matrix,
+        metric_tensor,
+        minimize,
+        qaoa,
+        vqe,
+    )
     from .layers import QuantumLayer, VariationalLayer
 
 __all__ = ["Circuit", "CircuitFunction", "Param", "Angle", "CircuitError", "Observable", "X", "Y", "Z", "I", "pauli",
            "angle_encoding", "strongly_entangling", "zz_feature_map", "NoiseModel", "fold",
            "zero_noise_extrapolation", "QuantumLayer", "VariationalLayer", "vqe", "qaoa", "minimize",
-           "metric_tensor", "kernel_matrix", "QuantumKernelClassifier", "library", "qasm"]
+           "metric_tensor", "kernel_matrix", "QuantumKernelClassifier", "gradient_variance", "reduced_density_matrix",
+           "entanglement_entropy", "purity", "fidelity", "classical_shadow", "ClassicalShadow", "library", "qasm"]
 
 #: names that need the training library, which the inference-only package leaves out
 _LAZY = {"QuantumLayer": "layers", "VariationalLayer": "layers", "vqe": "algorithms", "qaoa": "algorithms",
          "minimize": "algorithms", "metric_tensor": "algorithms", "kernel_matrix": "algorithms",
-         "QuantumKernelClassifier": "algorithms"}
+         "QuantumKernelClassifier": "algorithms", "gradient_variance": "algorithms"}
 
 
 def __getattr__(name: str) -> Any:

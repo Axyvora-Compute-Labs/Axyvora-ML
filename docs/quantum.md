@@ -80,6 +80,31 @@ classification on `|<phi(a)|phi(b)>|^2`, with the `zz_feature_map` or any circui
 `kernel=` a classical kernel to compare them under the same classifier. `library` also has `qft`, `grover`,
 `real_amplitudes`, and the `ising`, `heisenberg` and `maxcut` Hamiltonians.
 
+## Time evolution and state analysis
+
+```python
+import numpy as np
+from axyvora.quantum import (Circuit, Param, Z, classical_shadow, entanglement_entropy, gradient_variance, library,
+                             strongly_entangling)
+
+h = library.ising(4)
+qc = library.trotter(Circuit(4), h, time=0.8, steps=20)       # exp(-i h t); time may be a Param
+print(entanglement_entropy(qc.state(), [0, 1]))               # in bits, between the two halves
+
+shadow = classical_shadow(qc, snapshots=5000, seed=0)         # random measurements, once
+print(shadow.expvals([Z(0), Z(0) @ Z(1), Z(2) @ Z(3)]))       # then any observable of few qubits
+
+deep = strongly_entangling(Circuit(6), Param("w", (12, 6, 3)))
+print(gradient_variance(deep.expval(Z(0)), samples=100, seed=0)["w"].mean())
+```
+
+* `trotter` splits the evolution into one rotation per term. The error falls with `1 / steps**2` (`order=2`).
+* `reduced_density_matrix`, `entanglement_entropy`, `purity` and `fidelity` take what `Circuit.state` returns, with or
+  without noise.
+* `classical_shadow` estimates many observables from the same runs. On hardware that saves runs; here `expval` is exact.
+* `gradient_variance` finds barren plateaus before you train: where the variance falls exponentially with the number of
+  qubits, a random start will not learn.
+
 ## Noise
 
 ```python

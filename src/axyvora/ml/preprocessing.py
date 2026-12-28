@@ -9,8 +9,9 @@ import numpy as np
 
 from .base import BaseEstimator, TransformerMixin, check_array, check_target, clone
 
-__all__ = ["StandardScaler", "MinMaxScaler", "LabelEncoder", "OneHotEncoder", "PolynomialFeatures",
-           "train_test_split", "KFold", "StratifiedKFold", "cross_val_score", "Pipeline", "GridSearchCV"]
+__all__ = ["StandardScaler", "MinMaxScaler", "RobustScaler", "SimpleImputer", "ColumnTransformer", "LabelEncoder",
+           "OneHotEncoder", "PolynomialFeatures", "train_test_split", "KFold", "StratifiedKFold", "cross_val_score",
+           "Pipeline", "GridSearchCV"]
 
 
 class StandardScaler(BaseEstimator, TransformerMixin):
@@ -51,6 +52,163 @@ class MinMaxScaler(BaseEstimator, TransformerMixin):
 
     def inverse_transform(self, x: Any) -> np.ndarray:
         return (check_array(x) - self.min_) / self.scale_
+
+
+class RobustScaler(BaseEstimator, TransformerMixin):
+    """Subtract the median and divide by the range between two percentiles, so outliers do not set the scale."""
+
+    def __init__(self, quantile_range: tuple[float, float] = (25.0, 75.0)) -> None:
+        self.quantile_range = quantile_range
+
+    def fit(self, x: Any, y: Any = None) -> "RobustScaler":
+        a = check_array(x)
+        lo, hi = self.quantile_range
+        if not 0 <= lo < hi <= 100:
+            raise ValueError(f"quantile_range must be 0 <= low < high <= 100, got {self.quantile_range}")
+        low, self.center_, high = np.percentile(a, [lo, 50, hi], axis=0)
+        self.scale_ = np.where(high > low, high - low, 1.0)
+        return self
+
+    def transform(self, x: Any) -> np.ndarray:
+        self._check_fitted("scale_")
+        return (check_array(x) - self.center_) / self.scale_
+
+    def inverse_transform(self, x: Any) -> np.ndarray:
+        return check_array(x) * self.scale_ + self.center_
+
+
+def _table(x: Any) -> np.ndarray:
+    a = np.asarray(x.numpy() if hasattr(x, "numpy") else x)
+    a = a.reshape(-1, 1) if a.ndim == 1 else a
+    if a.ndim != 2:
+        raise ValueError(f"expected a 2-D array, got shape {a.shape}")
+    return a
+
+
+class SimpleImputer(BaseEstimator, TransformerMixin):
+    """Fill missing values (NaN, or None in object arrays) column by column.
+
+    ``strategy``: ``"mean"``, ``"median"``, ``"most_frequent"`` or ``"constant"`` (``fill_value``); the last two also
+    take text. ``add_indicator`` appends one 0/1 column for every column that had missing values in ``fit``.
+    """
+
+    def __init__(self, strategy: str = "mean", fill_value: Any = 0, add_indicator: bool = False) -> None:
+        self.strategy, self.fill_value, self.add_indicator = strategy, fill_value, add_indicator
+
+    def _read(self, x: Any) -> tuple[np.ndarray, np.ndarray]:
+        a = _table(x)
+        if self.strategy in ("mean", "median") or a.dtype.kind in "iub":
+            a = a.astype(np.float64)
+        if a.dtype.kind == "f":
+            return a, np.isnan(a)
+        return a, np.array([[v is None or v != v for v in row] for row in a.tolist()], dtype=bool).reshape(a.shape)
+
+    def fit(self, x: Any, y: Any = None) -> "SimpleImputer":
+        if self.strategy not in ("mean", "median", "most_frequent", "constant"):
+            raise ValueError(f"strategy must be 'mean', 'median', 'most_frequent' or 'constant', got {self.strategy!r}")
+        a, missing = self._read(x)
+        self.statistics_ = []
+        for j in range(a.shape[1]):
+            col = a[~missing[:, j], j]
+            if self.strategy == "constant":
+                self.statistics_.append(self.fill_value)
+            elif not len(col):
+                raise ValueError(f"column {j} has only missing values: drop it or use strategy='constant'")
+            elif self.strategy == "most_frequent":
+                values, n = np.unique(col, return_counts=True)
+                self.statistics_.append(values[np.argmax(n)])
+            else:
+                self.statistics_.append(float(np.mean(col) if self.strategy == "mean" else np.median(col)))
+        self.indicator_ = np.flatnonzero(missing.any(axis=0))
+        return self
+
+    def transform(self, x: Any) -> np.ndarray:
+        self._check_fitted("statistics_")
+        a, missing = self._read(x)
+        if a.shape[1] != len(self.statistics_):
+            raise ValueError(f"fitted on {len(self.statistics_)} columns, got {a.shape[1]}")
+        if a.dtype.kind in "US" and missing.any():
+            a = a.astype(object)
+        a = a.copy()
+        for j, value in enumerate(self.statistics_):
+            if missing[:, j].any():
+                a[missing[:, j], j] = value
+        return np.concatenate([a, missing[:, self.indicator_]], axis=1) if self.add_indicator else a
+
+
+class ColumnTransformer(BaseEstimator, TransformerMixin):
+    """Different preprocessing for different columns, side by side::
+
+        ColumnTransformer([("numbers", StandardScaler(), [0, 1]), ("text", OneHotEncoder(), [2])])
+
+    Each entry is ``(name, transformer, columns)``; the transformer may be ``"passthrough"`` or ``"drop"``. Columns are
+    positions, or names for a pandas data frame. ``remainder`` says what happens to the columns that are not named.
+    """
+
+    def __init__(self, transformers: Sequence[tuple[str, Any, Any]], remainder: str = "drop") -> None:
+        self.transformers, self.remainder = transformers, remainder
+
+    @staticmethod
+    def _positions(x: Any, columns: Any, width: int) -> list:
+        if isinstance(columns, slice):
+            return list(range(width))[columns]
+        columns = [columns] if isinstance(columns, (str, int, np.integer)) else list(columns)
+        names = list(getattr(x, "columns", []))
+        out = []
+        for c in columns:
+            if isinstance(c, str):
+                if c not in names:
+                    raise ValueError(f"no column named {c!r}" + ("" if names else ": names need a data frame"))
+                c = names.index(c)
+            if not -width <= c < width:
+                raise ValueError(f"column {c} does not exist: there are {width}")
+            out.append(int(c) % width)
+        return out
+
+    def _run(self, x: Any, y: Any, fit: bool) -> np.ndarray:
+        a = _table(x)
+        if fit:
+            if self.remainder not in ("drop", "passthrough"):
+                raise ValueError(f"remainder must be 'drop' or 'passthrough', got {self.remainder!r}")
+            self.transformers_ = [(n, t if isinstance(t, str) else clone(t), self._positions(x, c, a.shape[1]))
+                                  for n, t, c in self.transformers]
+            wrong = [t for _, t, _ in self.transformers_ if isinstance(t, str) and t not in ("drop", "passthrough")]
+            if wrong:
+                raise ValueError(f"a transformer is an estimator, 'drop' or 'passthrough', got {wrong[0]!r}")
+            used = {c for _, _, columns in self.transformers_ for c in columns}
+            rest = [c for c in range(a.shape[1]) if c not in used]
+            if rest and self.remainder == "passthrough":
+                self.transformers_.append(("remainder", "passthrough", rest))
+            self.n_features_in_ = a.shape[1]
+        elif a.shape[1] != self.n_features_in_:
+            raise ValueError(f"fitted on {self.n_features_in_} columns, got {a.shape[1]}")
+        parts = []
+        for _, t, columns in self.transformers_:
+            if isinstance(t, str):
+                if t == "passthrough":
+                    parts.append(a[:, columns])
+            elif columns:
+                parts.append(_table(t.fit_transform(a[:, columns], y) if fit else t.transform(a[:, columns])))
+        if not parts:
+            raise ValueError("no columns are left")
+        out = np.concatenate(parts, axis=1)
+        if out.dtype == object:  # numbers taken out of a mixed table
+            try:
+                return out.astype(np.float64)
+            except (TypeError, ValueError):
+                pass
+        return out
+
+    def fit(self, x: Any, y: Any = None) -> "ColumnTransformer":
+        self._run(x, y, True)
+        return self
+
+    def fit_transform(self, x: Any, y: Any = None) -> np.ndarray:
+        return self._run(x, y, True)
+
+    def transform(self, x: Any) -> np.ndarray:
+        self._check_fitted("transformers_")
+        return self._run(x, None, False)
 
 
 class LabelEncoder(BaseEstimator):
@@ -192,6 +350,9 @@ class Pipeline(BaseEstimator):
     def fit(self, x: Any, y: Any = None) -> "Pipeline":
         self.steps[-1][1].fit(self._transform(x, True, y), y)
         return self
+
+    def fit_transform(self, x: Any, y: Any = None) -> Any:
+        return self.steps[-1][1].fit_transform(self._transform(x, True, y), y)
 
     def predict(self, x: Any) -> np.ndarray:
         return self.steps[-1][1].predict(self._transform(x, False))

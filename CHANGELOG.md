@@ -38,6 +38,15 @@ that list before upgrading.
   `axyvora quantum draw` and `run`. The simulator is checked against brute-force matrices and Qiskit, and
   gradients against PennyLane 0.45.1: a value with its gradient is 5 to 18 times faster than on the faster of its
   simulators for most sizes from 4 to 20 qubits, and 28 times for a batch of 32 at 4 qubits (one circuit, one laptop). No quantum hardware was tested, and simulation gives no quantum speed-up.
+- **Classical ML for real tables** (`axyvora.ml`): `HistGradientBoostingClassifier` and `HistGradientBoostingRegressor`
+  (missing values, sample weights, quantiles, early stopping; 16 times faster than `GradientBoostingRegressor` on 40,000
+  rows, 3 times slower than scikit-learn's compiled one), `SimpleImputer`, `RobustScaler`, `ColumnTransformer` and
+  `Pipeline.fit_transform`; `GaussianMixture`, `IsolationForest`, `GaussianProcessRegressor`, `IsotonicRegression`.
+- **Predictions with guarantees**: `ConformalRegressor` and `ConformalClassifier` give intervals and sets of classes
+  with a promised coverage around any model, `CalibratedClassifier` repairs probabilities, and
+  `metrics.calibration_error` and `metrics.brier_score` measure them.
+- **Quantum time evolution and analysis**: `library.trotter`, `entanglement_entropy`, `reduced_density_matrix`,
+  `fidelity`, `purity`, `classical_shadow`, and `gradient_variance` to find barren plateaus before training.
 - **Verified and offline installs (`axyvora.supplychain`).** Release installers `install.sh` (bash 3.2
   and later, macOS and Linux) and `install.ps1` (Windows PowerShell 5.1 and PowerShell 7) create a
   virtual environment, check the wheel against the release's `SHA256SUMS` (and, with

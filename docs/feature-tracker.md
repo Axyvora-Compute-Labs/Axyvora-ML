@@ -5,12 +5,12 @@ such as TensorFlow. Each row points at the module that implements the feature an
 check it. **Done** means implemented and tested on this repository's CI. **Partial** means
 implemented, with the gap named. **Pending** means not implemented yet.
 
-Last updated: 2026-12-23. Measured results for the features added in this round are at the end,
+Last updated: 2026-12-28. Measured results for the features added in this round are at the end,
 from `benchmarks/features.py`.
 
 | Status | Count |
 |---|---|
-| Done | 95 |
+| Done | 100 |
 | Partial | 10 |
 | Pending | 1 |
 
@@ -169,7 +169,17 @@ Not part of TensorFlow itself (TensorFlow Quantum is a separate package).
 | Differentiable circuits | Done | `ax.quantum` (`Circuit`, `Param`), `tests/test_quantum.py` | exact CPU simulation, adjoint gradients, any-order derivatives, shots; checked against brute-force matrices, Qiskit and PennyLane |
 | Hybrid layers | Done | `quantum.layers` | `VariationalLayer`, `QuantumLayer`; `.axm`, ONNX (12 qubits), serving |
 | Quantum algorithms | Done | `quantum.algorithms`, `quantum.library` | VQE, QAOA, quantum natural gradient, kernel classifier, QFT, Grover |
+| Time evolution and analysis | Done | `quantum.library.trotter`, `quantum.analysis`, `gradient_variance`, `tests/test_quantum_analysis.py` | first and second order, differentiable in time; entropy, fidelity, purity, classical shadows, barren plateaus; checked against dense matrices |
 | Noise and OpenQASM | Done | `quantum.noise`, `quantum.qasm` | density-matrix channels, zero-noise extrapolation, OpenQASM 2/3 export and 2 import; no hardware tested |
+
+## 11. Classical machine learning
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Histogram gradient boosting | Done | `ml.boosting`, `tests/test_ml_advanced.py` | missing values, weights, quantiles, early stopping; the trees of scikit-learn on equal bins; 100 trees on 40,000 x 20 in 4.0 s (scikit-learn: 1.3 s); no categorical splits |
+| Conformal prediction and calibration | Done | `ml.uncertainty`, `metrics.calibration_error` | coverage tested over repeated draws |
+| Gaussian processes, mixtures, isolation forests | Done | `ml.uncertainty`, `ml.density` | checked against scikit-learn |
+| Imputation and mixed tables | Done | `ml.preprocessing` (`SimpleImputer`, `ColumnTransformer`) | positions, or names of a data frame |
 
 ## Pending
 

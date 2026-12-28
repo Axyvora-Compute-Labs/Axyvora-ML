@@ -14,8 +14,8 @@ from .circuit import Circuit, CircuitFunction, Param
 from .library import maxcut
 from .observables import Observable
 
-__all__ = ["minimize", "vqe", "VQEResult", "qaoa", "QAOAResult", "metric_tensor", "kernel_matrix",
-           "QuantumKernelClassifier"]
+__all__ = ["minimize", "vqe", "VQEResult", "qaoa", "QAOAResult", "metric_tensor", "gradient_variance",
+           "kernel_matrix", "QuantumKernelClassifier"]
 
 
 class VQEResult(NamedTuple):
@@ -155,6 +155,31 @@ def metric_tensor(function: CircuitFunction, **params: Any) -> np.ndarray:
         *[Tensor(values[k]) for k in names])
     j = np.concatenate([b.numpy().reshape(len(angles), -1) for b in jac], axis=1)
     return j.T @ metric @ j
+
+
+def gradient_variance(function: CircuitFunction, samples: int = 200, seed: Optional[int] = None,
+                      **fixed: Any) -> dict:
+    """The variance of every angle's gradient over random parameters: a test for barren plateaus.
+
+    Where it falls exponentially with the number of qubits, training from a random start does not work: use fewer
+    layers, observables on few qubits, or a start near zero. Parameters are drawn from ``[-pi, pi)``, except those given
+    in ``fixed`` (the data, for example). Returns ``{parameter: variances}``.
+    """
+    if function.outputs != 1:
+        raise CircuitError("gradient_variance needs a function with one output")
+    unknown, free = set(fixed) - set(function.params), [k for k in function.params if k not in fixed]
+    if unknown or not free or samples < 2:
+        raise CircuitError(f"unknown circuit parameters: {sorted(unknown)}" if unknown else
+                           "gradient_variance needs a parameter to vary and samples >= 2")
+    rng = RNG.generator if seed is None else np.random.default_rng(seed)
+    grads: dict = {k: [] for k in free}
+    for at in range(0, samples, 32):  # in batches: every sample is a circuit of its own
+        batch = (min(32, samples - at),)
+        weights = {k: Parameter(rng.uniform(-np.pi, np.pi, size=batch + tuple(function.params[k]))) for k in free}
+        function(**weights, **fixed).sum().backward()
+        for k, w in weights.items():
+            grads[k].append(w.grad.numpy())
+    return {k: np.concatenate(g).var(axis=0) for k, g in grads.items()}
 
 
 def kernel_matrix(feature_map: Circuit, a: Any, b: Any = None) -> np.ndarray:

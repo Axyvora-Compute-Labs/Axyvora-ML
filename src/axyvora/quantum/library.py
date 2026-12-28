@@ -18,7 +18,8 @@ from .circuit import Circuit
 from .observables import I, Observable, X, Y, Z
 
 __all__ = ["angle_encoding", "zz_feature_map", "entangle", "real_amplitudes", "strongly_entangling",
-           "strongly_entangling_shape", "qft", "grover", "ising", "heisenberg", "maxcut", "hydrogen"]
+           "strongly_entangling_shape", "qft", "grover", "ising", "heisenberg", "maxcut", "hydrogen",
+           "trotter"]
 
 
 # -- encodings and ansaetze -------------------------------------------------------------------------- #
@@ -151,3 +152,27 @@ def hydrogen() -> Observable:
     """
     return (-1.0523732 * I() + 0.39793742 * Z(1) - 0.39793742 * Z(0) - 0.0112801 * Z(0) @ Z(1)
             + 0.18093119 * X(0) @ X(1))
+
+
+def trotter(qc: Circuit, hamiltonian: Observable, time: Any, steps: int = 1, order: int = 2) -> Circuit:
+    """Time evolution ``exp(-i H time)``, split into ``steps`` products of one rotation per term of ``H``.
+
+    ``time`` is a number, or a :class:`~axyvora.quantum.Param` to differentiate with respect to it. The error shrinks
+    like ``1 / steps`` for ``order=1`` and ``1 / steps**2`` for ``order=2``; there is none when all terms commute.
+    A constant in ``H`` only changes the global phase and is left out.
+    """
+    if order not in (1, 2) or steps < 1:
+        raise CircuitError(f"trotter needs order 1 or 2 and steps >= 1, got {order} and {steps}")
+    if not hamiltonian.is_hermitian:
+        raise CircuitError("the Hamiltonian must be Hermitian: its coefficients must be real")
+    if max(hamiltonian.wires, default=0) >= qc.n_qubits:
+        raise CircuitError(f"the Hamiltonian acts on qubit {max(hamiltonian.wires)}, the circuit has {qc.n_qubits}")
+    terms = [(w, float(complex(c).real)) for w, c in hamiltonian.terms.items() if w]
+    # exp(-i c t P) is a rotation by 2 c t; the second order takes half steps forwards, then backwards
+    sweep = terms if order == 1 else terms[:-1] + terms[-1:] + terms[-2::-1]
+    for _ in range(steps):
+        for i, (word, c) in enumerate(sweep):
+            whole = order == 1 or i == len(terms) - 1
+            qc.pauli_rot(time * ((2.0 if whole else 1.0) * c / steps), "".join(p for _, p in word),
+                         [q for q, _ in word])
+    return qc

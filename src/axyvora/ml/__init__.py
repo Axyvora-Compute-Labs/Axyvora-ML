@@ -6,12 +6,15 @@ Inputs may be NumPy arrays, lists or Axyvora tensors.
 """
 
 from .base import BaseEstimator, NotFittedError, clone
+from .boosting import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from .cluster import DBSCAN, KMeans
 from .decomposition import PCA
+from .density import GaussianMixture, IsolationForest
 from .linear_model import ElasticNet, Lasso, LinearRegression, LogisticRegression, Ridge
 from .naive_bayes import GaussianNB
 from .neighbors import KNeighborsClassifier, KNeighborsRegressor
 from .preprocessing import (
+    ColumnTransformer,
     GridSearchCV,
     KFold,
     LabelEncoder,
@@ -19,6 +22,8 @@ from .preprocessing import (
     OneHotEncoder,
     Pipeline,
     PolynomialFeatures,
+    RobustScaler,
+    SimpleImputer,
     StandardScaler,
     StratifiedKFold,
     cross_val_score,
@@ -32,6 +37,13 @@ from .tree import (
     RandomForestClassifier,
     RandomForestRegressor,
 )
+from .uncertainty import (
+    CalibratedClassifier,
+    ConformalClassifier,
+    ConformalRegressor,
+    GaussianProcessRegressor,
+    IsotonicRegression,
+)
 
 __all__ = [
     "BaseEstimator", "NotFittedError", "clone", "LinearRegression", "Ridge", "Lasso", "ElasticNet",
@@ -39,5 +51,7 @@ __all__ = [
     "DecisionTreeClassifier", "DecisionTreeRegressor", "RandomForestClassifier", "RandomForestRegressor",
     "GradientBoostingRegressor", "GradientBoostingClassifier", "StandardScaler", "MinMaxScaler", "LabelEncoder",
     "OneHotEncoder", "PolynomialFeatures", "train_test_split", "KFold", "StratifiedKFold", "cross_val_score",
-    "Pipeline", "GridSearchCV",
+    "Pipeline", "GridSearchCV", "HistGradientBoostingClassifier", "HistGradientBoostingRegressor", "GaussianMixture",
+    "IsolationForest", "ConformalRegressor", "ConformalClassifier", "CalibratedClassifier", "IsotonicRegression",
+    "GaussianProcessRegressor", "SimpleImputer", "RobustScaler", "ColumnTransformer",
 ]

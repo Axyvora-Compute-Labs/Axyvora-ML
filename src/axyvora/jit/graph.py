@@ -207,7 +207,7 @@ def resolve_function(op: str) -> type[Function]:
             library.load_plugins()
             fn = OP_REGISTRY.get(op)
     if fn is None:
-        where = home if home and "::" not in op else "the module that defines it"
+        where = home if home and "::" not in op else "the module that defines it (with ax.library.custom_op)"
         raise KeyError(f"unknown operator {op!r}. A model file cannot import code by itself: import {where} before "
                        "loading the model, install its `axyvora.ops` plugin, or name the module in the "
                        "AXYVORA_OP_MODULES environment variable") from cause

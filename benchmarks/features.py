@@ -882,13 +882,35 @@ def bench_quantum(results):
              note or "PennyLane is not installed: no comparison")
 
 
-SECTIONS = {"tape": bench_tape, "ragged": bench_ragged, "pipeline": bench_pipeline, "text": bench_text,
-            "schedule": bench_schedule, "checkpoint": bench_checkpoint, "js": bench_js, "cpp": bench_cpp,
-            "cpp_export": bench_cpp_export,
-            "module": bench_module_call, "dashboard": bench_dashboard, "pipeline_parallel": bench_pipeline_parallel,
-            "js_client": bench_js_client, "numeric": bench_numeric, "dropout": bench_dropout,
-            "jit": bench_jit, "audit": bench_audit,
-            "quantum": bench_quantum}
+def bench_boosting(results):
+    """100 trees on 40,000 rows and 20 features, against scikit-learn's compiled estimator where it is installed."""
+    from axyvora import ml
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(50_000, 20))
+    y = np.sin(2 * x[:, 0]) + x[:, 1] * x[:, 2] + 0.2 * rng.normal(size=len(x))
+    sides = {"axyvora": ml.HistGradientBoostingRegressor(max_iter=100)}
+    try:
+        from sklearn.ensemble import HistGradientBoostingRegressor
+        sides["scikit-learn"] = HistGradientBoostingRegressor(max_iter=100, early_stopping=False)
+    except ImportError:
+        pass
+    seconds, error = {}, {}
+    for name, m in sides.items():
+        t0 = time.perf_counter()
+        m.fit(x[:40_000], y[:40_000])
+        seconds[name] = time.perf_counter() - t0
+        error[name] = float(((m.predict(x[40_000:]) - y[40_000:]) ** 2).mean())
+    _row(results, "boosting", "fit_40k_rows_s", seconds["axyvora"], "s", "; ".join(
+        f"{n}: {seconds[n]:.2f} s, test MSE {error[n]:.4f}" for n in sides))
+
+
+SECTIONS = {"boosting": bench_boosting, "tape": bench_tape, "ragged": bench_ragged, "pipeline": bench_pipeline,
+            "text": bench_text, "schedule": bench_schedule, "checkpoint": bench_checkpoint, "js": bench_js,
+            "cpp": bench_cpp, "cpp_export": bench_cpp_export, "module": bench_module_call,
+            "dashboard": bench_dashboard, "pipeline_parallel": bench_pipeline_parallel,
+            "js_client": bench_js_client, "numeric": bench_numeric, "dropout": bench_dropout, "jit": bench_jit,
+            "audit": bench_audit, "quantum": bench_quantum}
 
 
 def _fmt(v):

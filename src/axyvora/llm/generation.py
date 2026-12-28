@@ -167,6 +167,7 @@ def stream_generate(model: CausalLM, input_ids: Any, config: Optional[Generation
         finished |= np.isin(nxt, list(eos)) if eos else False
         if finished.all() or step + 1 == cfg.max_new_tokens:  # the last token need not be fed back
             return
+        nxt = np.where((nxt < 0) | (nxt >= model.config.vocab_size), 0, nxt)  # a pad id such as -1 has no embedding
         seqs = np.concatenate([seqs, nxt[:, None]], axis=1)
         if mask is not None:
             mask = np.concatenate([mask, np.ones((b, 1), dtype=np.int64)], axis=1)
