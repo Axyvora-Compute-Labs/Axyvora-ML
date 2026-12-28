@@ -93,7 +93,7 @@ dependencies are installed:
 
 ```text
 $ axyvora info --facets
-Axyvora ML 0.3.0 (full package) on Python 3.13.5, NumPy 2.5.5
+Axyvora ML 0.4.0 (full package) on Python 3.13.5, NumPy 2.5.5
 
 Core engine
     autograd       reverse-mode differentiation to any order, custom Functions, gradcheck

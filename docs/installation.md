@@ -26,13 +26,13 @@ Both provide `import axyvora` in the same folder, so install one of them per env
 From a release tag (recommended: the version is fixed):
 
 ```bash
-pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0"
+pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.4.0"
 ```
 
 From the release files, without git (the wheel is pure Python and installs anywhere):
 
 ```bash
-pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
 ```
 
 The newest commit on `main` (not a release):
@@ -44,18 +44,18 @@ pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML
 Extras go before the `@`:
 
 ```bash
-pip install "axyvora-ml[cpu,ml] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0"
+pip install "axyvora-ml[cpu,ml] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.4.0"
 ```
 
 In a `requirements.txt`, the same lines work as written:
-`axyvora-ml[cpu] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0`.
+`axyvora-ml[cpu] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.4.0`.
 
 ### Checking a download
 
 Each release has a `SHA256SUMS` file. To install from files you have checked:
 
 ```bash
-v=0.3.0
+v=0.4.0
 base=https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v$v
 curl -LO "$base/axyvora_ml-$v-py3-none-any.whl" -LO "$base/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS      # macOS: shasum -a 256 --check --ignore-missing
@@ -119,7 +119,7 @@ Install into the Python the notebook's kernel runs, with `%pip` in a cell (`!pip
 Python), then restart the kernel, which keeps the version it imported before:
 
 ```python
-%pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+%pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
 ```
 
 To use an environment of your own as a kernel, run `python -m pip install ipykernel` and

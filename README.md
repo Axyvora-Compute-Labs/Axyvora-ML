@@ -45,10 +45,10 @@ small install.
 
 ```bash
 # the latest release (pin a version with @vX.Y.Z; see the releases page)
-pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0"
+pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.4.0"
 
 # from the release's wheel (no git needed); [gpu] adds CuPy on Linux or Windows with an NVIDIA GPU
-pip install "axyvora-ml[gpu] @ https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+pip install "axyvora-ml[gpu] @ https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
 
 # macOS and Linux with Homebrew: the CLI in its own virtualenv
 brew tap vishwas1234567/tap

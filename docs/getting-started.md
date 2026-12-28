@@ -6,7 +6,7 @@ Axyvora ML is installed from its GitHub releases (it is not on PyPI). pip also i
 can use on a CPU (SciPy, ONNX Runtime, gRPC, Numba, JAX, Dask and more; 0.8 to 0.9 GB):
 
 ```bash
-pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
 ```
 
 [INSTALL.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/INSTALL.md) goes through it step by

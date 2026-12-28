@@ -1,8 +1,8 @@
 # Install Axyvora ML from GitHub
 
 Axyvora ML is installed from its [GitHub releases](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases), not
-from PyPI. The commands below install release **v0.3.0** and can be pasted as they are. For another
-release, change `0.3.0` everywhere.
+from PyPI. The commands below install release **v0.4.0** and can be pasted as they are. For another
+release, change `0.4.0` everywhere.
 
 You need **Python 3.9 to 3.15**. Check with `python3 --version` (Windows: `py --version`).
 
@@ -34,13 +34,13 @@ The full library, to train, evaluate, export and serve models, with everything i
 (see [What gets installed](#what-gets-installed)):
 
 ```bash
-python -m pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+python -m pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
 ```
 
 Or only the runtime, which loads, runs and serves exported `.axm` models and depends on NumPy alone:
 
 ```bash
-python -m pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_runtime-0.3.0-py3-none-any.whl"
+python -m pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_runtime-0.4.0-py3-none-any.whl"
 ```
 
 Install **one** of the two per environment: both provide `import axyvora`, in the same folder. If
@@ -91,14 +91,14 @@ Two setups need more than that:
 - **NVIDIA GPUs** (Linux or Windows): CuPy is never installed by default. Add it with the `[gpu]` extra:
 
   ```bash
-  python -m pip install "axyvora-ml[gpu] @ https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+  python -m pip install "axyvora-ml[gpu] @ https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
   ```
 
 For a small install, use `--no-deps`. Axyvora's own code needs only NumPy, and a feature that uses
 another package names the one to install:
 
 ```bash
-python -m pip install --no-deps "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl" numpy
+python -m pip install --no-deps "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl" numpy
 ```
 
 To see what one kind of work uses, `axyvora suite list` names the suites (`research`, `production`,
@@ -112,7 +112,7 @@ python -m axyvora --version
 python -c "import axyvora as ax; print(ax.__version__, ax.FLAVOR)"
 ```
 
-You should see `0.3.0`, then `0.3.0 full` (or `0.3.0 runtime`).
+You should see `0.4.0`, then `0.4.0 full` (or `0.4.0 runtime`).
 
 ## 4. Jupyter notebooks (optional)
 
@@ -132,13 +132,13 @@ import axyvora as ax
 print(ax.__version__, ax.FLAVOR)
 ```
 
-It should print `0.3.0 full`.
+It should print `0.4.0 full`.
 
 To install into a notebook that already runs another kernel (Jupyter, VS Code or Colab), run this in
 a cell, then restart the kernel (**Kernel > Restart**):
 
 ```python
-%pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+%pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
 ```
 
 - Use `%pip`, not `!pip`. `%pip` installs into the Python the kernel runs; `!pip` installs into
@@ -190,18 +190,18 @@ source code. Download and unpack it, then run one, or all of them:
 macOS and Linux:
 
 ```bash
-curl -L https://github.com/Axyvora-Compute-Labs/Axyvora-ML/archive/refs/tags/v0.3.0.tar.gz | tar -xz
-python Axyvora-ML-0.3.0/examples/01_quickstart.py
-python Axyvora-ML-0.3.0/examples/run_all.py --skip-slow
+curl -L https://github.com/Axyvora-Compute-Labs/Axyvora-ML/archive/refs/tags/v0.4.0.tar.gz | tar -xz
+python Axyvora-ML-0.4.0/examples/01_quickstart.py
+python Axyvora-ML-0.4.0/examples/run_all.py --skip-slow
 ```
 
 Windows (PowerShell, Windows 10 or later):
 
 ```powershell
-curl.exe -L -o axyvora-0.3.0.tar.gz https://github.com/Axyvora-Compute-Labs/Axyvora-ML/archive/refs/tags/v0.3.0.tar.gz
-tar -xzf axyvora-0.3.0.tar.gz
-python Axyvora-ML-0.3.0\examples\01_quickstart.py
-python Axyvora-ML-0.3.0\examples\run_all.py --skip-slow
+curl.exe -L -o axyvora-0.4.0.tar.gz https://github.com/Axyvora-Compute-Labs/Axyvora-ML/archive/refs/tags/v0.4.0.tar.gz
+tar -xzf axyvora-0.4.0.tar.gz
+python Axyvora-ML-0.4.0\examples\01_quickstart.py
+python Axyvora-ML-0.4.0\examples\run_all.py --skip-slow
 ```
 
 Each example checks that it learned something, and `run_all.py` prints a `PASS` line per example.
@@ -227,19 +227,19 @@ templates: `llm`, `rag`, `extension`, `hft` and `edge`.
 
 Use this route for a machine without internet access, or to check the file before installing it.
 
-1. From the [v0.3.0 release page](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/tag/v0.3.0),
-   download `axyvora_ml-0.3.0-py3-none-any.whl` and `SHA256SUMS` into one folder, and open a terminal
+1. From the [v0.4.0 release page](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/tag/v0.4.0),
+   download `axyvora_ml-0.4.0-py3-none-any.whl` and `SHA256SUMS` into one folder, and open a terminal
    there. pip still downloads the dependencies from PyPI (see step 5 for a machine without internet).
-2. If the browser saved the file as `axyvora_ml-0.3.0-py3-none-any (1).whl`, rename it to remove the
+2. If the browser saved the file as `axyvora_ml-0.4.0-py3-none-any (1).whl`, rename it to remove the
    ` (1)`, because pip rejects that name.
 3. Check the file:
    - macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`
    - Linux: `sha256sum -c SHA256SUMS --ignore-missing`
 
-   Both should print `axyvora_ml-0.3.0-py3-none-any.whl: OK`.
-   - Windows: run `(Get-FileHash .\axyvora_ml-0.3.0-py3-none-any.whl).Hash`, and compare the result
+   Both should print `axyvora_ml-0.4.0-py3-none-any.whl: OK`.
+   - Windows: run `(Get-FileHash .\axyvora_ml-0.4.0-py3-none-any.whl).Hash`, and compare the result
      with the file's line in `SHA256SUMS` (letter case doesn't matter).
-4. Install it: `python -m pip install ./axyvora_ml-0.3.0-py3-none-any.whl`.
+4. Install it: `python -m pip install ./axyvora_ml-0.4.0-py3-none-any.whl`.
    On Windows, use `.\` in place of `./`.
 5. Without internet access, use an offline bundle instead: see [Air-gapped machines](#air-gapped-machines).
 
@@ -301,14 +301,14 @@ installing with Homebrew and from a git tag.
 | `Requirement already satisfied: axyvora-ml`, but `axyvora.nn` is still missing | both wheels are installed: 0.2.0 then keeps the runtime's limits, and pip does not replace an installed package | the same fix as the line above |
 | `UserWarning: axyvora-runtime and axyvora-ml are both installed` | both wheels are installed: from 0.3.0 this works as the full library, but uninstalling one breaks the other | the same fix, when convenient |
 | a notebook still shows the old error after `%pip install` | the kernel keeps what it imported before | restart the kernel |
-| `No matching distribution found for onnxruntime` | Python 3.15 with release 0.2.0, or macOS 13 with Python 3.14: `onnxruntime` has no release there | install 0.3.0 (it leaves `onnxruntime` out on 3.15); on macOS 13, update macOS or use the small install (`--no-deps`, step 2) |
+| `No matching distribution found for onnxruntime` | Python 3.15 with release 0.2.0, or macOS 13 with Python 3.14: `onnxruntime` has no release there | install 0.3.0 or later (it leaves `onnxruntime` out on 3.15); on macOS 13, update macOS or use the small install (`--no-deps`, step 2) |
 | `No matching distribution found for jaxlib` (or `onnxruntime`) on Alpine | musl-based Linux: these packages publish no wheels for it | use the small install (`--no-deps`, step 2), or a Debian-based image such as `python:3.13-slim` |
-| `No module named '_common'` | release 0.2.0: a use case pasted into a notebook, or run away from its folder | use 0.3.0: `axyvora.usecases.run(...)` (step 5) |
+| `No module named '_common'` | release 0.2.0: a use case pasted into a notebook, or run away from its folder | use 0.3.0 or later: `axyvora.usecases.run(...)` (step 5) |
 | `UsageError: option --quick not recognized` | `%run -m` read the module's option as its own | put `--` before the module's options: `%run -m axyvora.usecases.fraud_detection -- --quick` |
-| `error: unrecognized arguments: -f ...` | release 0.2.0: an example with options pasted into a notebook | use 0.3.0's examples, or `%run` the example's file |
+| `error: unrecognized arguments: -f ...` | release 0.2.0: an example with options pasted into a notebook | use the examples of 0.3.0 or later, or `%run` the example's file |
 | `... (1).whl is not a supported wheel on this platform` | the browser renamed a second download | rename the file without ` (1)` |
 | `looks like a filename, but the file does not exist` | the terminal is in another folder, or the name differs | `ls *.whl` (Windows: `dir *.whl`), then use that exact name |
-| `command not found: axyvora_ml-0.3.0-py3-none-any.whl` | the file name was typed on its own | put `python -m pip install ./` in front of it |
+| `command not found: axyvora_ml-0.4.0-py3-none-any.whl` | the file name was typed on its own | put `python -m pip install ./` in front of it |
 | `Directory cannot be installed in editable mode` (`editable mode currently requires a setuptools-based build`) | pip is older than 21.3 | `python -m pip install --upgrade pip`, then run the command again |
 | `No space left on device` while installing | the full install takes 0.8 to 0.9 GB | free some space, or use the small install (`--no-deps`, step 2) |
 | `does not match SHA256SUMS` (installer) | the downloaded file differs from the one the release published | download it again; if it keeps failing, report it (do not install the file) |

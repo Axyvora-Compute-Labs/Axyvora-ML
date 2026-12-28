@@ -80,7 +80,7 @@ A template is a directory `src/axyvora/_templates/<name>/` plus an entry in `TEM
 | `__PROJECT__` | the distribution name | `my-search` |
 | `__PACKAGE__` | the import name | `my_search` |
 | `__TITLE__` | a human-readable title | `My Search` |
-| `__AXYVORA_VERSION__` | the installed Axyvora version | `0.3.0` |
+| `__AXYVORA_VERSION__` | the installed Axyvora version | `0.4.0` |
 | `__AXYVORA_INSTALL__` | what `pip install` needs for that version | `axyvora-ml @ https://...whl` |
 
 Keep a template's tests fast (seconds, not minutes) and meaningful: they should fail if the project

@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
 This release adds quantum machine learning, verified and offline installation and model audits, and is the result
 of testing every part of 0.3.0 the way production uses it: hostile files and requests, concurrency, interrupted
 runs, repeated installs. Several entries under Fixed are wrong results that came without an error, so please read
