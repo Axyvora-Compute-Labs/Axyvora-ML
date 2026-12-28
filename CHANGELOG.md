@@ -151,8 +151,8 @@ that list before upgrading.
   returning rows from the end of the table.
 - **Hyperparameter search**: values stay inside logarithmic ranges, a trial that reports NaN no longer disables
   `MedianStopping`, `ASHA` can be used for a second search, choices can be arrays, Pareto fronts leave out NaN and refuse
-  unknown directions, and Ctrl-C stops parallel trials. `nas.search_subnets` never returns a NaN score, and
-  `measure_latency` keeps frozen layers frozen.
+  unknown directions, and Ctrl-C stops parallel trials. `nas.search_subnets` never returns a NaN score,
+  `measure_latency` keeps frozen layers frozen, and sub-networks larger than the supernet are refused.
 - **Pruning**: `prune.magnitude(scope="global")` removes exactly the requested share when weights are equal, and
   `n_m_sparsity` warns about layers it has to leave dense.
 - **The model server gives a request the same answer whether it arrives alone or together with others.** Batched

@@ -160,14 +160,22 @@ class ElasticMLP(Module):
         d = int(rng.integers(1, self.max_depth + 1))
         return {"depth": d, "widths": [int(rng.choice(self.width_choices)) for _ in range(d)]}
 
+    def _check(self, config: dict) -> dict:
+        d, widths = config["depth"], config["widths"]
+        if not (1 <= d <= self.max_depth and len(widths) >= d and all(1 <= w <= self.max_width for w in widths[:d])):
+            raise ValueError(f"no such sub-network: {config}; depth goes from 1 to {self.max_depth}, with one width "
+                             f"from 1 to {self.max_width} per layer")
+        return config
+
     def forward(self, x: Tensor, config: Optional[dict] = None) -> Tensor:
-        cfg = config or self.config
+        cfg = self._check(config or self.config)
         h = x
         for layer, w in zip(self.hidden[:cfg["depth"]], cfg["widths"]):
             h = self.act(layer(h, w))
         return self.head(h, self.out_features)
 
     def subnet_parameters(self, config: dict) -> int:
+        self._check(config)
         n, prev = 0, self.in_features
         for w in config["widths"][:config["depth"]]:
             n += prev * w + w
@@ -179,6 +187,7 @@ class ElasticMLP(Module):
         """A standalone ``nn.Sequential`` computing exactly this sub-network."""
         from .nn.modules.layers import GELU, ReLU, SiLU, Tanh
 
+        self._check(config)
         act = {"relu": ReLU, "gelu": GELU, "silu": SiLU, "tanh": Tanh}[self.activation]
         mods: list[Module] = []
         prev = self.in_features

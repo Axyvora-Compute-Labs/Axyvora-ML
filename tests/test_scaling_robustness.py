@@ -244,6 +244,10 @@ def test_latency_keeps_every_module_mode_and_nan_never_wins():
     net = nas.ElasticMLP(4, 2, max_depth=2, width_choices=(4, 8))
     scores = iter([float("nan")] + [1.0] * 50)
     assert nas.search_subnets(net, lambda f: next(scores), num_samples=8, population=2).score == 1.0
+    for bad in ({"depth": 3, "widths": [4, 4, 4]}, {"depth": 2, "widths": [4]}, {"depth": 1, "widths": [257]}):
+        for use in (net.subnet_parameters, net.extract, lambda c: net(ax.zeros((1, 4)), c)):
+            with pytest.raises(ValueError, match="no such sub-network"):
+                use(bad)
 
 
 # -- prune --------------------------------------------------------------------------------------------- #
