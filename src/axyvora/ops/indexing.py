@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from .._tensor import Function
-from ._helpers import decode_index, unbroadcast, xp_of
+from ._helpers import check_rows, decode_index, unbroadcast, xp_of
 
 
 class GetItem(Function):
-    """``x[index]``; tensor indices are extra (non-differentiable) inputs."""
+    """``x[index]``; tensor indices are extra (non-differentiable) inputs.
+
+    ``lookup=True`` marks the row lookup of an embedding, whose ids must not be negative."""
 
     @staticmethod
-    def forward(ctx, x, *idx, spec):
+    def forward(ctx, x, *idx, spec, lookup=False):
+        if lookup:
+            check_rows(idx[0], x.shape[[s[0] for s in spec].index("t")])
         return x[decode_index(spec, idx)]
 
     @staticmethod

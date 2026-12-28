@@ -21,6 +21,10 @@ changes that can stop a program or make its results differ:
 | add to a `VectorStore` | NaN, repeated ids and lengths that do not match are errors | clean the data first |
 | use `dp_noise` in federated training | it needs `dp_clip`, and `fedavg` or `fedprox` | set both; without a clip it gave no privacy |
 | train `rl.PPO` where episodes have a time limit | results differ: the last state is valued correctly | nothing |
+| look up embeddings with negative ids | `IndexError` (400 from the server); they used to take rows from the end of the table | map missing ids to a real row, such as `padding_idx` |
+| run collectives that differ between ranks | `DistributedError`; it used to mix up or misread the data | make the same calls, with the same shapes and types, on every rank |
+| reuse a process group after a collective failed | `DistributedError` | restart the job, or destroy the group and create it again on every rank |
+| train with `DistributedDataParallel` and unused parameters | their `grad` stays `None`, as without it | nothing |
 | run `axyvora bundle create --force` | it replaces the bundle instead of adding to it | use one folder per bundle |
 
 ## From 0.1 to 0.2

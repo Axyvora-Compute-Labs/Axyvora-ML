@@ -35,8 +35,8 @@ from ._helpers import (
     pick_keepdims,
     scalar_like,
     to_tensor,
-    wide,
 )
+from ._helpers import wide as _wide
 
 
 # --------------------------------------------------------------------------- #
@@ -528,7 +528,7 @@ def var(x: Any, axis: Any = None, keepdims: bool = False, ddof: int = 0, **kw: A
 
 def std(x: Any, axis: Any = None, keepdims: bool = False, ddof: int = 0, **kw: Any) -> Tensor:
     x = _as_float(x)
-    return _narrow(E.RootOfSquares.apply(var(wide(x), axis, keepdims, ddof, **kw)), x)
+    return _narrow(E.RootOfSquares.apply(var(_wide(x), axis, keepdims, ddof, **kw)), x)
 
 
 def _narrow(out: Tensor, x: Tensor) -> Tensor:
@@ -621,7 +621,7 @@ def norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False, **kw
     keepdims = pick_keepdims(keepdims, kw)
     x = _as_float(x)
     if ord is None or ord == 2 or ord == "fro":
-        h = wide(x)
+        h = _wide(x)
         return _narrow(E.RootOfSquares.apply(sum(h * h, axis, keepdims)), x)
     if ord == 1:
         return sum(abs(x), axis, keepdims)
@@ -632,7 +632,7 @@ def norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False, **kw
     if ord == 0:
         return sum(cast(not_equal(x, 0), x.dtype), axis, keepdims)
     p = float(ord)
-    total = sum(pow(abs(wide(x)), p), axis, keepdims)
+    total = sum(pow(abs(_wide(x)), p), axis, keepdims)
     zero = total == 0  # as for p = 2: its root has no gradient
     return _narrow(where(zero, 0.0 if p > 0 else _math.inf, pow(where(zero, 1.0, total), 1.0 / p)), x)
 
@@ -890,6 +890,11 @@ def outer(a: Any, b: Any) -> Tensor:
 def getitem(x: Tensor, index: Any) -> Tensor:
     spec, tensors = encode_index(index)
     return I.GetItem.apply(x, *tensors, spec=spec)
+
+
+def _lookup(table: Any, ids: Any) -> Tensor:
+    """``table[ids]`` for ids that count from 0: negative ones raise ``IndexError``."""
+    return I.GetItem.apply(as_tensor(table), ids, spec=(("t", 0),), lookup=True)
 
 
 def take_along_axis(x: Any, indices: Any, axis: int) -> Tensor:

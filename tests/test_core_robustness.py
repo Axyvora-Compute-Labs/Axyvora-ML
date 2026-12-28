@@ -84,3 +84,52 @@ def test_linear_bias_of_any_broadcastable_shape_has_a_gradient_of_its_shape(shap
     b = ax.tensor(f32(*shape), requires_grad=True)
     F.linear(x, w, b).sum().backward()
     np.testing.assert_allclose(b.grad.numpy(), np.full(shape, 15 / max(b.numel(), 1), np.float32))
+
+
+# --------------------------------------------------------------------------- #
+# embeddings
+# --------------------------------------------------------------------------- #
+def _lookups():
+    from axyvora.quantization import quantize_dynamic
+    from axyvora.recommender import SparseEmbedding
+
+    emb = nn.Embedding(10, 4).requires_grad_(False)
+    example = np.arange(6).reshape(2, 3)
+    session = ax.InferenceSession(ax.export(emb, example, dynamic_batch=True))
+    sparse = SparseEmbedding(10, 4).requires_grad_(False)
+    return {"eager": emb, "functional": lambda ids: F.embedding(ids, emb.weight), "jit": ax.jit(emb),
+            "compiled": ax.compile(emb), "session": session.run,
+            "int8": quantize_dynamic(nn.Sequential(emb)), "vmap": ax.vmap(lambda i: F.embedding(i, emb.weight)),
+            "sparse": sparse, "sparse session": ax.InferenceSession(ax.export(sparse, example)).run}
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.int32, np.int8])
+def test_embeddings_refuse_ids_outside_of_the_table(dtype):
+    good = np.array([[0, 9, 3], [1, 1, 2]], dtype=dtype)
+    for name, fn in _lookups().items():
+        assert fn(good).shape == (2, 3, 4), name
+        for bad in (-1, 10):
+            with pytest.raises(IndexError, match=r"must be in \[0, 10\)|out of bounds"):
+                fn(np.where(good == 3, dtype(bad), good))
+    assert F.embedding(np.zeros((0, 2), dtype), ax.zeros((10, 4))).shape == (0, 2, 4)
+    table = ax.arange(10)
+    assert table[ax.tensor([-1])].item() == 9  # indexing itself counts from the end, like NumPy
+
+
+def test_padding_row_is_looked_up_but_gets_no_gradient():
+    """The value used to be 0 while the weight was trainable and the stored row once it was frozen."""
+    torch = pytest.importorskip("torch")
+    w, ids = f32(5, 3), np.array([[1, 3, 0], [3, 3, 4]])
+    for pad in (3, -2):
+        ref = torch.nn.Embedding.from_pretrained(torch.tensor(w), freeze=False, padding_idx=pad)
+        emb = nn.Embedding.from_pretrained(w, freeze=False, padding_idx=pad)
+        for out, weight in ((emb(ids), emb.weight), (F.embedding(ids, emb.weight, pad), emb.weight)):
+            weight.grad = ref.weight.grad = None
+            expected = ref(torch.tensor(ids))
+            np.testing.assert_array_equal(out.numpy(), expected.detach().numpy())
+            (out * out).sum().backward()
+            (expected * expected).sum().backward()
+            np.testing.assert_allclose(weight.grad.numpy(), ref.weight.grad.numpy(), rtol=1e-6)
+        frozen = nn.Embedding.from_pretrained(w, padding_idx=pad)
+        np.testing.assert_array_equal(frozen(ids).numpy(), emb(ids).numpy())
+        np.testing.assert_array_equal(ax.InferenceSession(ax.export(emb, ids)).run(ids), emb(ids).numpy())

@@ -624,11 +624,11 @@ const RUN = {
     }
     V[L.o] = y;
   },
-  take(L, V, batch) {  // embedding lookup: rows of a constant table
+  take(L, V, batch) {  // rows of a constant table; L.neg: negative ids count from the end
     const ids = V[L.a], T = V[L.t], R = L.R, E = L.E, cnt = batch * L.nid, y = new Float32Array(cnt * E);
     for (let i = 0; i < cnt; i++) {
       let id = ids[i];
-      if (id < 0) id += R;
+      if (id < 0 && L.neg) id += R;
       if (!(id >= 0 && id < R) || id !== Math.floor(id)) {
         throw new RangeError(`index ${ids[i]} is not a row of a ${R}-row table`);
       }
@@ -1402,7 +1402,8 @@ class _Lowering:
         o = self._new(node.output, ba, node.op)
         nid = _prod(self._ps(ids))
         self._emit({"op": "take", "a": slot, "o": o, "n": nid * width, "t": self._const_slot(table, ("table", x)),
-                    "R": rows, "E": width, "nid": nid}, [slot])
+                    "R": rows, "E": width, "nid": nid, **({} if self.attrs[node.output].get("lookup") else {"neg": 1})},
+                   [slot])
 
     def _op_Concatenate(self, node: Any) -> None:
         out = self.env[node.output]

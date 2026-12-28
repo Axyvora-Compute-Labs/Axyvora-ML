@@ -316,6 +316,8 @@ def test_embedding_transformer_text_classifier(tmp_path):
     out = _check(tmp_path, _TextClassifier(), ids)
     bad = _run_js(tmp_path, ax.deploy.to_javascript(_TextClassifier().eval(), ids[:2]), [[25] * 6])
     assert bad["error"].startswith("RangeError") and "20-row table" in bad["error"]
+    bad = _run_js(tmp_path, ax.deploy.to_javascript(_TextClassifier().eval(), ids[:2]), [[-1] * 6])
+    assert bad["error"].startswith("RangeError") and "index -1 is not a row" in bad["error"]
     assert out["shape"] == [6]
 
 

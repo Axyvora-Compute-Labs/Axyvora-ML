@@ -78,7 +78,8 @@ class _Float(Domain):
         return math.log(v) if self.log else v
 
     def from_internal(self, u: float) -> float:
-        return float(math.exp(u)) if self.log else float(u)
+        # exp(log(0.1)) is 0.10000000000000002: rounding must not leave the range
+        return min(max(float(math.exp(u)) if self.log else float(u), self.low), self.high)
 
     @property
     def bounds(self) -> tuple[float, float]:
@@ -86,7 +87,7 @@ class _Float(Domain):
 
     def sample(self, rng: np.random.Generator) -> float:
         lo, hi = self.bounds
-        return min(max(self.from_internal(rng.uniform(lo, hi)), self.low), self.high)
+        return self.from_internal(rng.uniform(lo, hi))
 
     def __repr__(self) -> str:
         return f"{'loguniform' if self.log else 'uniform'}({self.low}, {self.high})"
@@ -152,9 +153,24 @@ def grid(values: Sequence[Any]) -> Domain:
     return _Cat(values, is_grid=True)
 
 
+def _same(a: Any, b: Any) -> bool:
+    """Whether two choices are equal; ``True`` and ``1`` are not, and arrays compare as a whole."""
+    if a is b:
+        return True
+    if type(a) is not type(b):
+        return False
+    try:
+        return bool(a == b)
+    except (TypeError, ValueError):
+        return np.array_equal(a, b)
+
+
 def _domains(space: dict) -> dict[str, Domain]:
     out = {}
     for k, v in space.items():
+        if isinstance(v, dict) and any(isinstance(d, (Domain, dict)) for d in v.values()):
+            raise ValueError(f"the space must be flat, but {k!r} is a dict of ranges: name its entries "
+                             f"{', '.join(repr(f'{k}.{n}') for n in v)} instead")
         if isinstance(v, Domain):
             out[k] = v
         elif isinstance(v, (list, tuple)):
@@ -226,6 +242,7 @@ class ASHA:
             raise ValueError("need min_steps >= 1 and reduction_factor >= 2")
         self.min_steps, self.eta, self.max_steps = int(min_steps), int(reduction_factor), max_steps
         self.rungs: dict[int, list[float]] = {}
+        self._study: Any = None
 
     def _is_rung(self, step: int) -> bool:
         if self.max_steps is not None and step >= self.max_steps:
@@ -242,6 +259,8 @@ class ASHA:
         n_reports = len(trial.intermediate)
         if not self._is_rung(n_reports):
             return False
+        if self._study is not study:  # results of an earlier search say nothing about this one
+            self._study, self.rungs = study, {}
         value = trial.intermediate[step]
         vals = self.rungs.setdefault(n_reports, [])
         vals.append(value)
@@ -262,6 +281,7 @@ class MedianStopping:
         if len(trial.intermediate) <= self.warmup_steps:
             return False
         others = [t.intermediate[step] for t in study.trials if t is not trial and step in t.intermediate]
+        others = [v for v in others if math.isfinite(v)]  # one diverged trial would make the median NaN
         if len(others) < self.min_trials:
             return False
         return not study._better_or_equal(trial.intermediate[step], float(np.median(others)))
@@ -323,7 +343,7 @@ class TPESampler:
             c = np.ones(m)  # +1: uniform Dirichlet prior
             for v in vals:
                 for i, cand in enumerate(dom.values):
-                    if cand == v:
+                    if _same(cand, v):
                         c[i] += 1
             return c
 
@@ -377,6 +397,8 @@ class EvolutionSampler:
     """
 
     def __init__(self, population: int = 20, sample_size: int = 5, mutation_scale: float = 0.1) -> None:
+        if population < 1 or sample_size < 1:
+            raise ValueError("need population >= 1 and sample_size >= 1")
         self.population, self.sample_size, self.scale = int(population), int(sample_size), float(mutation_scale)
 
     def suggest(self, study: "Study", rng: np.random.Generator) -> dict:
@@ -393,8 +415,9 @@ class EvolutionSampler:
         name = mutable[int(rng.integers(len(mutable)))]
         dom = study.domains[name]
         if isinstance(dom, _Cat):
-            others = [v for v in dom.values if v != child[name]]
-            child[name] = others[int(rng.integers(len(others)))]
+            others = [v for v in dom.values if not _same(v, child[name])]
+            if others:
+                child[name] = others[int(rng.integers(len(others)))]
         else:
             lo, hi = dom.bounds
             u = dom.to_internal(float(child[name])) + rng.normal(0.0, self.scale * (hi - lo))
@@ -467,7 +490,11 @@ class Study:
 
     def pareto_front(self, objectives: dict[str, str]) -> list[Trial]:
         """Completed trials not dominated on ``objectives`` (``{metric: "min" | "max"}``), e.g.
-        ``{"accuracy": "max", "latency_ms": "min"}``; metrics come from dict results."""
+        ``{"accuracy": "max", "latency_ms": "min"}``; metrics come from dict results. Trials where one of
+        them is NaN are left out."""
+        wrong = {k: d for k, d in objectives.items() if d not in ("min", "max")}
+        if wrong:
+            raise ValueError(f"directions must be 'min' or 'max', got {wrong}")
         sign = {k: (1.0 if d == "min" else -1.0) for k, d in objectives.items()}
 
         def vec(t: Trial) -> np.ndarray:
@@ -475,6 +502,7 @@ class Study:
             return np.array([sign[k] * float(vals[k]) for k in objectives])
 
         done = [t for t in self.completed if all(k in {**t.metrics, self.metric: 0} for k in objectives)]
+        done = [t for t in done if not np.isnan(vec(t)).any()]
         vs = [vec(t) for t in done]
         front = []
         for i, t in enumerate(done):
@@ -494,6 +522,10 @@ class Study:
     def __repr__(self) -> str:
         best = f", best={self.best_value:.6g}" if self.completed else ""
         return f"<Study {len(self.trials)} trials, mode={self.mode}{best}>"
+
+
+def _is_number(v: Any) -> bool:
+    return isinstance(v, (int, float, np.number)) or (hasattr(v, "item") and math.prod(getattr(v, "shape", (0,))) == 1)
 
 
 def _fmt(v: Any) -> str:
@@ -524,6 +556,8 @@ def run(objective: Callable[[Trial], Union[float, dict]], space: dict, num_sampl
             trials only, so up to ``n_jobs - 1`` suggestions are made without the newest results.
     """
     n_jobs = max(1, int(n_jobs))
+    if int(num_samples) < 1:
+        raise ValueError(f"num_samples must be at least 1, got {num_samples}")
     domains = _domains(space)
     study = Study(domains, mode, metric, scheduler)
     if isinstance(sampler, str):
@@ -537,11 +571,13 @@ def run(objective: Callable[[Trial], Union[float, dict]], space: dict, num_sampl
     rng = np.random.default_rng(seed)
     t_start = time.perf_counter()
     counter = itertools.count()
+    stop = threading.Event()  # Ctrl-C, or a tracker that fails: start no more trials
 
     def next_trial() -> Optional[Trial]:
         with study._lock:
             number = next(counter)
-            if number >= int(num_samples) or (timeout is not None and time.perf_counter() - t_start > timeout):
+            late = timeout is not None and time.perf_counter() - t_start > timeout
+            if stop.is_set() or number >= int(num_samples) or late:
                 return None
             params = sampler.suggest(study, rng)
             if params is None:  # grid exhausted
@@ -562,7 +598,7 @@ def run(objective: Callable[[Trial], Union[float, dict]], space: dict, num_sampl
         try:
             result = objective(trial)
             if isinstance(result, dict):
-                trial.metrics = {str(k): float(v) for k, v in result.items() if isinstance(v, (int, float, np.number))}
+                trial.metrics = {str(k): float(v) for k, v in result.items() if _is_number(v)}
                 result = result[metric]
             trial.value = float(result)
             trial.state = "COMPLETE" if math.isfinite(trial.value) else "FAILED"
@@ -604,8 +640,12 @@ def run(objective: Callable[[Trial], Union[float, dict]], space: dict, num_sampl
                 execute(trial)
 
         with ThreadPoolExecutor(max_workers=n_jobs) as pool:
-            for f in [pool.submit(worker) for _ in range(n_jobs)]:
-                f.result()
+            try:
+                for f in [pool.submit(worker) for _ in range(n_jobs)]:
+                    f.result()
+            except BaseException:
+                stop.set()
+                raise
         study.trials.sort(key=lambda t: t.number)
     if not study.completed:
         first = study.failed[0].error if study.failed else "all trials were pruned"

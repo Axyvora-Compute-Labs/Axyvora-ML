@@ -132,17 +132,18 @@ to 1e-8. `python benchmarks/features.py --only quantum` repeats it.
 
 | Qubits | Batch | Axyvora | PennyLane `lightning.qubit` (C++, adjoint) | PennyLane `default.qubit` (backprop) |
 |---:|---:|---:|---:|---:|
-| 4 | 1 | 0.53 ms | 6.6 ms | 28 ms |
-| 4 | 32 | 0.53 ms | 51 ms | 14 ms |
-| 8 | 1 | 0.89 ms | 7.5 ms | 33 ms |
-| 8 | 32 | 3.5 ms | 119 ms | 58 ms |
-| 12 | 1 | 18.9 ms | **10.4 ms** | |
-| 12 | 8 | 95 ms | **76 ms** | |
-| 16 | 1 | 413 ms | **145 ms** | |
+| 4 | 1 | 0.36 ms | 3.4 ms | 13 ms |
+| 4 | 32 | 0.51 ms | 51 ms | 14 ms |
+| 8 | 1 | 0.78 ms | 5.6 ms | 26 ms |
+| 8 | 32 | 2.9 ms | 92 ms | 52 ms |
+| 12 | 1 | 1.5 ms | 10.3 ms | |
+| 12 | 8 | 3.2 ms | 57 ms | |
+| 16 | 1 | 5.5 ms | 66 ms | |
+| 20 | 1 | 227 ms | 1,178 ms | |
 
-Up to 8 qubits, the size of most trainable quantum layers, whole layers of gates run as one matrix product.
-From 9 qubits gates run one at a time in NumPy, and PennyLane's compiled simulator is faster: for large
-circuits, use it (or export OpenQASM to it).
+Axyvora runs whole groups of gates as one matrix product, and a batch in one pass. These are small calls, where a
+part of PennyLane's time is Python around its simulator, and one circuit on one machine: measure your own. Memory
+doubles with every qubit, for both.
 
 [`examples/34_quantum_ml.py`](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/34_quantum_ml.py)
 on the two-moons data set, one seed: a hybrid model with 30 parameters reaches 0.986 test accuracy and an MLP with

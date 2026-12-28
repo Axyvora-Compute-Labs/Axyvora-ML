@@ -36,8 +36,8 @@ that list before upgrading.
   circuits with classical layers; `vqe`, `qaoa`, a quantum natural gradient and `QuantumKernelClassifier`;
   finite shots, noise models and zero-noise extrapolation; OpenQASM 2 and 3 export and OpenQASM 2 import;
   `axyvora quantum draw` and `run`. The simulator is checked against brute-force matrices and Qiskit, and
-  gradients against PennyLane 0.45.1: 8 to 95 times faster up to 8 qubits, 1.2 to 2.8 times slower than its C++
-  simulator at 12 to 16 qubits. No quantum hardware was tested, and simulation gives no quantum speed-up.
+  gradients against PennyLane 0.45.1: a value with its gradient is 5 to 18 times faster than on the faster of its
+  simulators for most sizes from 4 to 20 qubits, and 28 times for a batch of 32 at 4 qubits (one circuit, one laptop). No quantum hardware was tested, and simulation gives no quantum speed-up.
 - **Verified and offline installs (`axyvora.supplychain`).** Release installers `install.sh` (bash 3.2
   and later, macOS and Linux) and `install.ps1` (Windows PowerShell 5.1 and PowerShell 7) create a
   virtual environment, check the wheel against the release's `SHA256SUMS` (and, with
@@ -140,6 +140,21 @@ that list before upgrading.
 
 ### Fixed
 
+- **Distributed training reports ranks that disagree.** Collectives that differed between ranks in call, shape or type
+  mixed up the data without an error; they now raise `DistributedError`, and a group cannot be used after a failure.
+  Means no longer overflow in small types, and parameters without a gradient keep `grad = None` under
+  `DistributedDataParallel`. `launch` no longer stops healthy jobs that run longer than `timeout`, ends its workers when
+  it is interrupted or killed, and names the rank that failed first.
+- **Sharded checkpoints**: models with batch normalisation load again (also from checkpoints of 0.3), and a save that is
+  interrupted leaves the previous checkpoint in the same folder intact.
+- **Negative ids in embeddings raise `IndexError`** in training, serving and the JavaScript and C++ exports, instead of
+  returning rows from the end of the table.
+- **Hyperparameter search**: values stay inside logarithmic ranges, a trial that reports NaN no longer disables
+  `MedianStopping`, `ASHA` can be used for a second search, choices can be arrays, Pareto fronts leave out NaN and refuse
+  unknown directions, and Ctrl-C stops parallel trials. `nas.search_subnets` never returns a NaN score, and
+  `measure_latency` keeps frozen layers frozen.
+- **Pruning**: `prune.magnitude(scope="global")` removes exactly the requested share when weights are equal, and
+  `n_m_sparsity` warns about layers it has to leave dense.
 - **The model server gives a request the same answer whether it arrives alone or together with others.** Batched
   requests could get wrong numbers, or rows of other clients' requests. A malformed request can no longer stop a
   model, fail the other requests of its batch or produce a traceback; invalid input, including token ids outside

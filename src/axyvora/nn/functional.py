@@ -191,10 +191,16 @@ def dropout2d(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None)
 
 
 def embedding(ids: Any, weight: Tensor, padding_idx: Optional[int] = None) -> Tensor:
+    """Rows of ``weight`` by id. Ids outside of ``[0, len(weight))`` raise ``IndexError``; the row ``padding_idx``
+    (counted from the end if negative) is looked up like any other but gets no gradient."""
     ids = to_tensor(ids)
     if ids.dtype.kind not in "iu":
         raise TypeError(f"embedding indices must be integers, got {ids.dtype}")
-    return weight[ids]
+    out = _ops._lookup(weight, ids)
+    if padding_idx is not None and out.requires_grad:
+        padding_idx = padding_idx + weight.shape[0] if padding_idx < 0 else padding_idx
+        out = _ops.where((ids != padding_idx).unsqueeze(-1), out, out.detach())
+    return out
 
 
 def one_hot(x: Any, num_classes: int = -1, dtype: Any = None) -> Tensor:

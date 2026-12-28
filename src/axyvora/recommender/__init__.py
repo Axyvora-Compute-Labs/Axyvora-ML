@@ -30,6 +30,7 @@ from ..nn import functional as F
 from ..nn import init
 from ..nn.modules.layers import Linear
 from ..nn.modules.module import Module, ModuleList
+from ..ops._helpers import check_rows
 
 __all__ = ["SparseEmbedding", "EmbeddingBag", "SparseSGD", "SparseAdagrad", "SparseAdam", "sparse_modules",
            "dense_parameters", "NumericColumn", "CategoricalColumn", "HashedColumn", "BucketizedColumn",
@@ -46,6 +47,7 @@ class _SparseLookup(Function):
 
     @staticmethod
     def forward(ctx, ids, weight, sink):
+        check_rows(ids, len(weight))  # also in jit and exported graphs, which do not run SparseEmbedding.forward
         return weight[ids]
 
     @staticmethod

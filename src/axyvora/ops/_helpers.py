@@ -36,6 +36,12 @@ def norm_dim(axis: int, ndim: int) -> int:
     return axis % ndim if ndim else 0
 
 
+def check_rows(ids: Any, rows: int) -> None:
+    """Refuse negative ids of a table lookup: NumPy counts them from the end and would return some other row."""
+    if ids.size and ids.dtype.kind == "i" and ids.min() < 0:
+        raise IndexError(f"id {int(ids.min())} is not a row of the table: ids must be in [0, {rows})")
+
+
 def keepdims_shape(shape: Sequence[int], axes: Optional[tuple[int, ...]]) -> tuple[int, ...]:
     if axes is None:
         return (1,) * len(shape)

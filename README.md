@@ -80,7 +80,7 @@ both, in one environment.
 [docs/installation.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/docs/installation.md)
 covers every method, CPU-only and GPU setups, and troubleshooting. For inference-only machines,
 [`axyvora-runtime`](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/docs/deployment.md#runtime-only-package)
-is a 258 kB wheel that loads, serves and views exported models without the training code.
+is a 450 kB wheel that loads, serves and views exported models without the training code.
 
 ## Quick start
 

@@ -504,11 +504,11 @@ inline std::string number(float v) {
   return std::to_string(v);
 }
 
-// Embedding lookup: rows of a table, by index (negative indices count from the end).
-inline void take(const float* ids, idx count, const float* table, idx rows, idx width, float* y) {
+// Rows of a table, by index. table[ids] counts negative indices from the end, an embedding refuses them.
+inline void take(const float* ids, idx count, const float* table, idx rows, idx width, bool from_end, float* y) {
   for (idx i = 0; i < count; ++i) {
     float id = ids[i];
-    if (id < 0.f) id += static_cast<float>(rows);
+    if (id < 0.f && from_end) id += static_cast<float>(rows);
     if (!(id >= 0.f && id < static_cast<float>(rows)) || id != std::floor(id)) {
       throw std::out_of_range("index " + number(ids[i]) + " is not a row of a " + std::to_string(rows) +
                               "-row table");
@@ -799,7 +799,7 @@ class _Program:
 
     def _op_take(self, i: int, e: dict) -> None:
         self._line(f"// {i}: embedding\ntake({self._p(e['a'])}, B * {e['nid']}, {self._p(e['t'])}, {e['R']}, {e['E']}, "
-                   f"{self._p(e['o'])});")
+                   f"{'true' if e.get('neg') else 'false'}, {self._p(e['o'])});")
 
     # -- dense layers, convolutions, attention ---------------------------- #
     def _op_gemm(self, i: int, e: dict) -> None:

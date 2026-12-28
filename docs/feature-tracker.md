@@ -268,7 +268,7 @@ has the final numbers):
 * Thread workers in a local Dask cluster paused on a memory limit meant for one worker; the limit is
   now off for thread workers unless given.
 
-Quantum circuits (2026-12-23, `benchmarks/features.py --only quantum`, against PennyLane 0.45.1 in alternation):
-value and gradient of a two-layer strongly entangling circuit take 0.53 ms at 4 qubits (6.6 ms on
-`lightning.qubit`) and 3.5 ms at 8 qubits with a batch of 32 (58 ms on `default.qubit`, the faster of the two).
-From 12 qubits `lightning.qubit` is faster: 10.4 against 18.9 ms at 12, 145 against 413 ms at 16.
+Quantum circuits (2026-12-28, `benchmarks/features.py --only quantum`, against PennyLane 0.45.1 in alternation):
+value and gradient of a two-layer strongly entangling circuit take 0.36 ms at 4 qubits, 1.5 ms at 12 and 227 ms at 20
+(`lightning.qubit`: 3.4, 10.3 and 1,178 ms), and 2.9 ms at 8 qubits with a batch of 32 (52 ms on `default.qubit`, the
+faster of the two there).

@@ -177,12 +177,13 @@ def test_callable_without_a_row_axis_is_not_split():
         model.close()
 
 
-def test_a_bad_request_fails_alone(server):
+@pytest.mark.parametrize("wrong", [99, -1])
+def test_a_bad_request_fails_alone(server, wrong):
     c = ModelClient(server.url)
-    good, bad = [[1, 2, 3, 4, 5]], [[1, 2, 3, 4, 99]]
+    good, bad = [[1, 2, 3, 4, 5]], [[1, 2, 3, 4, wrong]]
     want = c.predict("ids", good)["output"]
     out = _parallel([lambda x=x: c.predict("ids", x) for x in (good, bad, good, good)])
-    assert out[1].status == 400 and "99" in str(out[1])
+    assert out[1].status == 400 and str(wrong) in str(out[1])
     tensor = {"name": "input", "shape": [1, 5], "datatype": "INT64", "data": bad[0]}
     assert _request(server, "POST", "/v2/models/ids/infer", {"inputs": [tensor]})[0] == 400
     for i in (0, 2, 3):
@@ -569,7 +570,8 @@ def test_grpc_errors_are_the_clients_or_the_servers():
         assert failure(lambda: c.infer("m", {"input": x}, version="9"))[0] == "NOT_FOUND"
         assert failure(lambda: c.infer("m", {"wrong": x}))[0] == "INVALID_ARGUMENT"
         assert failure(lambda: c.infer("m", {"input": x[:, :3]}))[0] == "INVALID_ARGUMENT"
-        assert failure(lambda: c.infer("ids", {"input": np.full((1, 5), 99)}))[0] == "INVALID_ARGUMENT"
+        for bad in (99, -1):
+            assert failure(lambda bad=bad: c.infer("ids", {"input": np.full((1, 5), bad)}))[0] == "INVALID_ARGUMENT"
         assert failure(lambda: c.infer("broken", {"input": x})) == ("INTERNAL", "internal server error")
         for raw in (b"\xff" * 20, b"\x0a\xff\xff\xff\xff\x0f", b"\x0a\x01m\x2a\x03\x0a\x01x"):
             call = c.channel.unary_unary("/inference.GRPCInferenceService/ModelInfer")

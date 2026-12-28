@@ -94,7 +94,7 @@ class QuantizedEmbedding(Module):
 
     def forward(self, ids: Any) -> Tensor:
         ids = _ops.as_tensor(ids)
-        return _dq(self.qweight[ids], self.scale[ids])
+        return _dq(_ops._lookup(self.qweight, ids), self.scale[ids])
 
 
 _MAPPING = {Linear: QuantizedLinear, Conv2d: QuantizedConv2d, Embedding: QuantizedEmbedding}

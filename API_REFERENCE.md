@@ -232,7 +232,7 @@ Top level: tensors, creation and math ops, transforms, I/O.
 | `negative` | `negative(x: Any) -> Tensor` |  |
 | `no_grad` | `no_grad() -> None` | Disable gradient recording (context manager or decorator). |
 | `nonzero` | `nonzero(x: Any) -> tuple[Tensor, ...]` | Eager-only: indices of non-zero entries (data-dependent shape). |
-| `norm` | `norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` | Vector p-norms / Frobenius norm (differentiable). |
+| `norm` | `norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` | Vector p-norms / Frobenius norm (differentiable; the gradient of the norm of a zero vector is 0). |
 | `norm_axis` | `norm_axis(axis: Any, ndim: int) -> Optional[tuple[int, ...]]` | Normalise ``axis`` (None, int or sequence) to ``None`` or a sorted tuple. |
 | `norm_dim` | `norm_dim(axis: int, ndim: int) -> int` |  |
 | `not_equal` | `not_equal(a: Any, b: Any) -> Tensor` |  |
@@ -445,7 +445,7 @@ Functional versions of layers and losses.
 | `dropout` | `dropout(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None) -> Tensor` | Inverted dropout: zero entries with probability ``p`` and rescale by ``1/(1-p)``. |
 | `dropout2d` | `dropout2d(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None) -> Tensor` | Drop whole channels of an ``(N, C, H, W)`` tensor. |
 | `elu` | `elu(x: Tensor, alpha: float = 1.0) -> Tensor` |  |
-| `embedding` | `embedding(ids: Any, weight: Tensor, padding_idx: Optional[int] = None) -> Tensor` |  |
+| `embedding` | `embedding(ids: Any, weight: Tensor, padding_idx: Optional[int] = None) -> Tensor` | Rows of ``weight`` by id. Ids outside of ``[0, len(weight))`` raise ``IndexError``; the row ``padding_idx`` (counted from the end if negative) is looked up like any other but gets no gradient. |
 | `gaussian_nll_loss` | `gaussian_nll_loss(input: Tensor, target: Any, var: Tensor, eps: float = 1e-06, reduction: str = mean, full: bool = False) ->...)` |  |
 | `gelu` | `gelu(x: Tensor, approximate: str = none) -> Tensor` |  |
 | `global_avg_pool2d` | `global_avg_pool2d(x: Tensor) -> Tensor` | ``(N, C, H, W) -> (N, C)``. |
@@ -1279,7 +1279,7 @@ Multi-process data-parallel training.
 |---|---|---|
 | `all_gather` | `all_gather(x: Any) -> list[np.ndarray]` | ``[x from rank 0, x from rank 1, ...]`` on every rank (shapes may differ). |
 | `all_reduce` | `all_reduce(x: Any, op: str = sum) -> Any` | Element-wise reduction of ``x`` over all ranks (ring algorithm); returns the result on every rank. |
-| `barrier` | `barrier() -> None` |  |
+| `barrier` | `barrier() -> None` | Return once every rank has called it. |
 | `broadcast` | `broadcast(x: Any, src: int = 0) -> Any` | Copy ``x`` from rank ``src`` to every rank (passed around the ring). |
 | `destroy_process_group` | `destroy_process_group() -> None` |  |
 | `DistributedDataParallel` | `DistributedDataParallel(model: Any, broadcast_parameters: bool = True) -> None` | Data parallelism: same model on every rank, gradients averaged across ranks. |
@@ -1287,7 +1287,7 @@ Multi-process data-parallel training.
 | `DistributedSampler` | `DistributedSampler(num_samples: int, rank: Optional[int] = None, world_size: Optional[int] = None, shuffle: bool = True, seed...)` | Indices of this rank's shard: every rank gets the same number of samples (padded by repetition unless ``drop_last``), reshuffled per epoch with a seed shared by all ranks (:meth:`set_epoch`). |
 | `get_rank` | `get_rank() -> int` |  |
 | `get_world_size` | `get_world_size() -> int` |  |
-| `init_process_group` | `init_process_group(rank: Optional[int] = None, world_size: Optional[int] = None, master_addr: Optional[str] = None, master_po...)` | Join the process group (arguments default to ``AXYVORA_RANK``, ``AXYVORA_WORLD_SIZE``, ``MASTER_ADDR`` and ``MASTER_PORT``). |
+| `init_process_group` | `init_process_group(rank: Optional[int] = None, world_size: Optional[int] = None, master_addr: Optional[str] = None, master_po...)` | Join the process group (arguments default to ``AXYVORA_RANK``, ``AXYVORA_WORLD_SIZE``, ``MASTER_ADDR`` and ``MASTER_PORT``). ``timeout``: seconds to wait for the other ranks, here and in every collective. |
 | `is_initialized` | `is_initialized() -> bool` |  |
 | `latest_checkpoint` | `latest_checkpoint(directory: str) -> Optional[str]` | The most recent complete checkpoint under ``directory`` (by the number in its name), or ``None``. |
 | `launch` | `launch(fn: Callable, nprocs: int, args: Sequence[Any] = (), timeout: float = 120.0, max_restarts: int = 0, start_...)` | Run ``fn(*args)`` in ``nprocs`` processes forming a process group; return every rank's result. |
@@ -1578,12 +1578,12 @@ Evaluation metrics.
 |---|---|---|
 | `Accuracy` | `Accuracy() -> None` |  |
 | `accuracy` | `accuracy(y_true: Any, y_pred: Any) -> float` | Fraction of correct predictions; ``y_pred`` may be labels, probabilities or logits. |
-| `average_precision_score` | `average_precision_score(y_true: Any, scores: Any) -> float` |  |
-| `classification_report` | `classification_report(y_true: Any, y_pred: Any, target_names: Optional[Sequence[str]] = None, digits: int = 3) -> str` |  |
-| `confusion_matrix` | `confusion_matrix(y_true: Any, y_pred: Any, num_classes: Optional[int] = None) -> np.ndarray` |  |
-| `explained_variance_score` | `explained_variance_score(y_true: Any, y_pred: Any) -> float` |  |
+| `average_precision_score` | `average_precision_score(y_true: Any, scores: Any) -> float` | Area under the precision-recall curve, ``sum((R_k - R_(k-1)) * P_k)`` over the distinct scores ``k``. |
+| `classification_report` | `classification_report(y_true: Any, y_pred: Any, target_names: Optional[Sequence[str]] = None, digits: int = 3) -> str` | A text table of precision, recall, F1 and support per class (without ``target_names``: per class that occurs). |
+| `confusion_matrix` | `confusion_matrix(y_true: Any, y_pred: Any, num_classes: Optional[int] = None) -> np.ndarray` | Counts per (true class, predicted class); ``y_pred`` as in :func:`accuracy`. |
+| `explained_variance_score` | `explained_variance_score(y_true: Any, y_pred: Any) -> float` | Like :func:`r2_score`, but a constant offset of the predictions is not counted as an error. |
 | `f1_score` | `f1_score(y_true: Any, y_pred: Any, average: str = macro, **kw: Any) -> float` |  |
-| `log_loss` | `log_loss(y_true: Any, probs: Any, eps: float = 1e-15) -> float` |  |
+| `log_loss` | `log_loss(y_true: Any, probs: Any, eps: float = 1e-15) -> float` | Mean ``-log p(true class)``; ``probs`` is ``(n, classes)``, or ``(n,)`` / ``(n, 1)`` for P(class 1). |
 | `Mean` | `Mean(name: str = mean) -> None` |  |
 | `mean_absolute_error` | `mean_absolute_error(y_true: Any, y_pred: Any) -> float` |  |
 | `mean_absolute_percentage_error` | `mean_absolute_percentage_error(y_true: Any, y_pred: Any, eps: float = 1e-08) -> float` |  |
@@ -1592,11 +1592,11 @@ Evaluation metrics.
 | `perplexity` | `perplexity(mean_nll: float) -> float` |  |
 | `precision_recall_fscore` | `precision_recall_fscore(y_true: Any, y_pred: Any, average: Optional[str] = macro, pos_label: int = 1, num_classes: Optional[int] =...)` | Precision, recall and F-beta. ``average`` in {"macro", "micro", "weighted", "binary", None}. |
 | `precision_score` | `precision_score(y_true: Any, y_pred: Any, average: str = macro, **kw: Any) -> float` |  |
-| `r2_score` | `r2_score(y_true: Any, y_pred: Any) -> float` |  |
+| `r2_score` | `r2_score(y_true: Any, y_pred: Any) -> float` | Coefficient of determination; for several outputs ``(n, d)`` the mean of theirs, as in scikit-learn. |
 | `recall_score` | `recall_score(y_true: Any, y_pred: Any, average: str = macro, **kw: Any) -> float` |  |
 | `roc_auc_score` | `roc_auc_score(y_true: Any, scores: Any) -> float` | Binary ROC AUC via the Mann-Whitney U statistic (ties get half credit). |
 | `root_mean_squared_error` | `root_mean_squared_error(y_true: Any, y_pred: Any) -> float` |  |
-| `silhouette_score` | `silhouette_score(x: Any, labels: Any) -> float` | Mean silhouette coefficient (O(n^2) memory; intended for <= ~10k points). |
+| `silhouette_score` | `silhouette_score(x: Any, labels: Any) -> float` | Mean silhouette coefficient (O(n^2) memory; intended for <= ~10k points). A cluster of one point scores 0. |
 | `top_k_accuracy` | `top_k_accuracy(y_true: Any, scores: Any, k: int = 5) -> float` |  |
 
 ## axyvora.ml

@@ -14,7 +14,7 @@ flowchart LR
     axm --> server["axyvora serve<br/>HTTP, gRPC, batching,<br/>versions, auth, metrics"]
     onnx --> ort["ONNX Runtime, TensorRT,<br/>OpenVINO, browsers"]
     onnx --> server
-    runtime["axyvora-runtime<br/>362 kB wheel"] -. "runs" .-> sess & server
+    runtime["axyvora-runtime<br/>450 kB wheel"] -. "runs" .-> sess & server
 ```
 
 ## Export
@@ -252,7 +252,7 @@ header, which takes 0.7 s to generate. It compiles in 4.3 s with clang (6 s with
 To run or serve exported models on a machine that never trains, build the inference-only wheel:
 
 ```bash
-python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (362 kB)
+python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (450 kB)
 pip install dist/axyvora_runtime-*.whl           # depends on numpy only; extras: [grpc], [cuda]
 axyvora serve m=model.axm                         # same CLI
 ```

@@ -485,12 +485,7 @@ class Embedding(Module):
         return m
 
     def forward(self, ids: Any) -> Tensor:
-        ids = _ops.as_tensor(ids)
-        out = F.embedding(ids, self.weight)
-        if self.padding_idx is not None and self.weight.requires_grad:
-            keep = (ids != self.padding_idx).astype(out.dtype).unsqueeze(-1)
-            out = out * keep  # zero gradient for the padding row
-        return out
+        return F.embedding(ids, self.weight, self.padding_idx)
 
     def extra_repr(self) -> str:
         s = f"{self.num_embeddings}, {self.embedding_dim}"

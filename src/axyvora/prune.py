@@ -26,6 +26,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, Iterable, Optional, Sequence
 
 import numpy as np
@@ -80,9 +81,13 @@ def magnitude(model: Module, amount: float, scope: str = "layer", params: Option
     if scope == "global":
         allw = np.concatenate([np.abs(p.data).ravel() for _, p in targets]) if targets else np.zeros(0)
         k = int(amount * allw.size)
-        thr = np.partition(allw, k)[k] if 0 < k < allw.size else (-np.inf if k == 0 else np.inf)
+        keep = np.ones(allw.size, dtype=bool)
+        if k:
+            keep[np.argpartition(allw, k - 1)[:k]] = False  # exactly k, also when many magnitudes are equal
+        start = 0
         for name, p in targets:
-            masks[name] = (p, (np.abs(p.data) >= thr).astype(p.data.dtype))
+            masks[name] = (p, keep[start:start + p.data.size].reshape(p.data.shape).astype(p.data.dtype))
+            start += p.data.size
     elif scope == "layer":
         for name, p in targets:
             flat = np.abs(p.data).ravel()
@@ -99,7 +104,9 @@ def magnitude(model: Module, amount: float, scope: str = "layer", params: Option
 
 
 def n_m_sparsity(model: Module, n: int = 2, m: int = 4, params: Optional[Iterable] = None) -> PruningMasks:
-    """Keep the ``n`` largest-magnitude weights in every group of ``m`` along the input axis."""
+    """Keep the ``n`` largest-magnitude weights in every group of ``m`` along the input axis.
+
+    A layer whose input size is not a multiple of ``m`` stays dense, with a warning."""
     if not 0 < n <= m:
         raise ValueError("need 0 < n <= m")
     targets = list(params) if params is not None else prunable_parameters(model)
@@ -107,7 +114,9 @@ def n_m_sparsity(model: Module, n: int = 2, m: int = 4, params: Optional[Iterabl
     for name, p in targets:
         w = p.data.reshape(p.data.shape[0], -1)  # (out, in*kh*kw)
         if w.shape[1] % m:
-            continue  # input size not a multiple of m: left dense
+            warnings.warn(f"{name} stays dense: its {w.shape[1]} inputs per output are not a multiple of {m}",
+                          stacklevel=2)
+            continue
         groups = np.abs(w).reshape(w.shape[0], -1, m)
         order = np.argsort(groups, axis=-1)
         mask = np.ones_like(groups)
