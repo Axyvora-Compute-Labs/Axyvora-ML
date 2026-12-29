@@ -156,6 +156,8 @@ that list before upgrading.
   Means no longer overflow in small types, and parameters without a gradient keep `grad = None` under
   `DistributedDataParallel`. `launch` no longer stops healthy jobs that run longer than `timeout`, ends its workers when
   it is interrupted or killed, and names the rank that failed first.
+- **Secure aggregation in `axyvora.federated` is exact**: updates travel as fixed-point integers under uniform 64-bit
+  masks. The decimal masks used before left a rounding error that later rounds could magnify, and hid the updates less.
 - **Sharded checkpoints**: models with batch normalisation load again (also from checkpoints of 0.3), and a save that is
   interrupted leaves the previous checkpoint in the same folder intact.
 - **Negative ids in embeddings raise `IndexError`** in training, serving and the JavaScript and C++ exports, instead of

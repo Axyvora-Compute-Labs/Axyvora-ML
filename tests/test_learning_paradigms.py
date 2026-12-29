@@ -535,6 +535,20 @@ def test_clients_without_data_do_not_take_part():
             _linear_server().fit(clients)
 
 
+def test_integer_masks_cancel_exactly_and_look_uniform():
+    masks = fed.pairwise_masks([3, 7, 9], {"w": (50, 40), "n": ()}, round_seed=1, scale=None)
+    for name in ("w", "n"):
+        assert not np.add.reduce([m[name] for m in masks.values()], axis=0).any()
+    top = np.bincount((masks[3]["w"].reshape(-1) >> np.uint64(61)).astype(int), minlength=8)
+    assert top.min() > 180 and top.max() < 330  # 2,000 numbers in 8 equal ranges
+
+
+def test_secure_aggregation_refuses_updates_it_cannot_encode():
+    client = fed.Client(5, (np.ones((4, 4), np.float32) * 1e18, np.zeros(4, np.int64)))
+    with np.errstate(all="ignore"), pytest.raises(ValueError, match="client 5"):
+        _linear_server().fit([client], rounds=3, secure_aggregation=True)
+
+
 def test_a_masked_update_says_nothing_about_its_client(monkeypatch):
     sent = []
     pack = fed.pack
