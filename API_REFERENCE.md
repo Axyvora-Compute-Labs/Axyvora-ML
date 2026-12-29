@@ -958,7 +958,7 @@ Federated (FedAvg/FedProx, secure aggregation, DP) and split learning.
 | `Client` | `Client(client_id: int, data: tuple, byzantine: bool = False) -> None` | A data holder. ``data`` is an ``(x, y)`` tuple of arrays; ``byzantine`` clients send garbage (for tests). |
 | `FederatedServer` | `FederatedServer(model_fn: Callable[[], Any], aggregator: str = fedavg, mu: float = 0.01, trim_fraction: float = 0.2, loss_...)` |  |
 | `pack` | `pack(arrays: dict[str, np.ndarray]) -> bytes` | Serialise named arrays (the wire format: ``.npz`` without pickle). |
-| `pairwise_masks` | `pairwise_masks(client_ids: Sequence[int], shapes: dict[str, tuple], round_seed: int, scale: float = 1.0) -> dict[int, dic...)` | Masks that cancel in the sum: client ``i`` adds ``m_ij`` for ``j > i`` and subtracts ``m_ji`` for ``j < i``. |
+| `pairwise_masks` | `pairwise_masks(client_ids: Sequence[int], shapes: dict[str, tuple], round_seed: int, scale: Optional[float] = 1.0) -> dic...)` | Masks that cancel in the sum: client ``i`` adds ``m_ij`` for ``j > i`` and subtracts ``m_ji`` for ``j < i``. |
 | `SplitClient` | `SplitClient(model: Any, optimizer: Any) -> None` | The data owner's half of a split model: computes and sends cut-layer activations. |
 | `SplitServer` | `SplitServer(model: Any, optimizer: Any, loss_fn: Callable) -> None` | The server's half: finishes the forward pass, computes the loss, returns the activation gradient. |
 | `unpack` | `unpack(data: bytes) -> dict[str, np.ndarray]` |  |

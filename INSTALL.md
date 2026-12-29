@@ -284,6 +284,9 @@ installing with Homebrew and from a git tag.
 - **Upgrade:** run step 2 again with the newer version number, then restart running notebook kernels.
 - **Reinstall the same version** (for example after files were deleted): add `--force-reinstall --no-deps`.
   Without `--no-deps`, pip also reinstalls every dependency (0.8 to 0.9 GB).
+- **Numba's cache:** if you used the Numba backend of `axyvora.numeric`, Numba's compiled kernels stay in
+  `site-packages/axyvora/numeric/__pycache__` after an uninstall. They do no harm; delete the folder
+  `site-packages/axyvora` to remove them.
 - **Uninstall:** `python -m pip uninstall axyvora-ml` (or `axyvora-runtime`). The dependencies stay: to
   remove them too, remove the whole environment.
 - **Remove the whole environment:** `rm -rf ~/venvs/axyvora`. On Windows:
