@@ -156,8 +156,8 @@ that list before upgrading.
   Means no longer overflow in small types, and parameters without a gradient keep `grad = None` under
   `DistributedDataParallel`. `launch` no longer stops healthy jobs that run longer than `timeout`, ends its workers when
   it is interrupted or killed, and names the rank that failed first.
-- **Exported language models with rotary embeddings run in the ONNX Runtimes for Python 3.9 and 3.10**, which have no
-  float64 cosine.
+- **Exported language models with rotary embeddings run in the ONNX Runtimes for Python 3.9, 3.10 and Intel
+  Macs**, which have no float64 cosine.
 - **Secure aggregation in `axyvora.federated` is exact**: updates travel as fixed-point integers under uniform 64-bit
   masks. The decimal masks used before left a rounding error that later rounds could magnify, and hid the updates less.
 - **Sharded checkpoints**: models with batch normalisation load again (also from checkpoints of 0.3), and a save that is

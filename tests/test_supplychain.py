@@ -367,7 +367,10 @@ def test_installer_can_be_run_again_and_repairs_what_it_finds(fake_release, tmp_
     def ok(*options, **kw):
         run = fake_release(*mirror, *options, cwd=str(tmp_path), **kw)
         assert run.returncode == 0 and "Installed Axyvora ML 9.9.9" in run.stdout, run.stdout + run.stderr
-        assert run.stderr == ""
+        # On Python 3.9 a new process starts as a copy of this one. If an earlier test loaded gRPC, its thread in
+        # that copy can log this line before the installer starts.
+        grpc = r"E\d{4} [\d:.]+ +\d+ ev_epoll1_linux\.cc:\d+\] .* epoll_wait error: Bad file descriptor\n"
+        assert re.sub(grpc, "", run.stderr) == ""
         return run
 
     first = ok("--small", "--venv", "an environment", env={"PIP_USER": "1", "PYTHONPATH": str(tmp_path)})
