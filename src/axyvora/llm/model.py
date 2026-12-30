@@ -104,8 +104,12 @@ class _Rope:
         return _make(table[0][pos][:, None].astype(dtype)), _make(table[1][pos][:, None].astype(dtype))
 
     def traced(self, positions: Tensor, dtype: Any) -> tuple[Tensor, Tensor]:
-        """The same values as tensor ops, so a captured graph holds for any length and any mask."""
+        """The same values up to rounding as tensor ops, so a captured graph holds for any length and any mask."""
         angle = positions.astype(np.float64)[:, None, :, None] * _make(self.inv_freq)
+        if np.dtype(dtype) != np.float64:
+            # The ONNX Runtimes for Python 3.9 and 3.10 have cos and sin for float32 only. The angle keeps
+            # its float64 precision until it is brought into [-pi, pi], where float32 is as good as the result's.
+            angle = (angle - _ops.floor(angle / (2 * np.pi) + 0.5) * (2 * np.pi)).astype(np.float32)
         emb = _ops.concatenate([angle, angle], axis=-1)
         return _ops.cos(emb).astype(dtype), _ops.sin(emb).astype(dtype)
 

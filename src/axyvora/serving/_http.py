@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import io
 import logging
+import os
 import socket
 import sys
 import threading
@@ -24,6 +25,8 @@ IDLE, READING, WORKING, EVICTED = "idle", "reading", "working", "evicted"
 HEADER_TIMEOUT_S = 30.0  # for a whole request line and headers
 MIN_BODY_RATE = 10_000  # bytes/s a request body may take on average, on top of HEADER_TIMEOUT_S
 SLOW_AFTER_S = 5.0  # a client still sending its request after this long may be evicted when the server is full
+#: Windows does not wake a thread that waits for data when another one shuts the socket down: look this often
+_WAKE_S = 0.25 if os.name == "nt" else None
 _BUSY = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 1\r\n"
          b"Connection: close\r\nContent-Length: 40\r\n\r\n" b'{"error": "too many connections; retry"}')
 
@@ -72,11 +75,17 @@ class DeadlineReader(io.RawIOBase):
 
     def readinto(self, buf: Any) -> int:
         conn = self._conn
-        left = conn.deadline - time.monotonic()
-        if left <= 0:
-            raise socket.timeout("the client took too long to send its request")
-        conn.sock.settimeout(left)
-        n = conn.sock.recv_into(buf)
+        while True:
+            left = conn.deadline - time.monotonic()
+            if left <= 0:
+                raise socket.timeout("the client took too long to send its request")
+            conn.sock.settimeout(left if _WAKE_S is None else min(left, _WAKE_S))
+            try:
+                n = conn.sock.recv_into(buf)
+                break
+            except socket.timeout:
+                if conn.state == EVICTED:
+                    return 0
         if n and conn.state == IDLE and not conn.enter(READING, HEADER_TIMEOUT_S):
             return 0
         return n

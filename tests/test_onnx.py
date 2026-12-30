@@ -10,6 +10,7 @@ Every case is checked three ways:
 
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import os
@@ -802,23 +803,27 @@ class TestForeignGraphs:
                  helper.make_node("Div", ["a", "b"], ["d"]), helper.make_node("Pow", ["x", "e"], ["p"]),
                  helper.make_node("Pow", ["i", "x0"], ["pi"]), helper.make_node("CumSum", ["i", "zero"], ["cs"]),
                  helper.make_node("ReduceSum", ["i"], ["rs"], keepdims=0),
-                 helper.make_node("TopK", ["u", "k"], ["top", "at"]),
                  helper.make_node("TopK", ["a", "k"], ["ta", "aa"])]
         inits = [numpy_helper.from_array(np.array(v, t), n) for n, v, t in (
             ("e", 2, np.int64), ("x0", 2.0, np.float32), ("zero", 0, np.int64), ("k", [3], np.int64))]
         I64, I32, U8 = TensorProto.INT64, TensorProto.INT32, TensorProto.UINT8
-        data = _model(nodes, [_vi("x", [2, 3, 4]), _vi("a", [6], I64), _vi("b", [6], I64), _vi("i", [4], I32),
-                              _vi("u", [5], U8)],
+        data = _model(nodes, [_vi("x", [2, 3, 4]), _vi("a", [6], I64), _vi("b", [6], I64), _vi("i", [4], I32)],
                       [_vi("f", None), _vi("f3", None), _vi("d", None, I64), _vi("p", None), _vi("pi", None, I32),
-                       _vi("cs", None, I32), _vi("rs", None, I32), _vi("top", None, U8), _vi("at", None, I64),
+                       _vi("cs", None, I32), _vi("rs", None, I32),
                        _vi("ta", None, I64), _vi("aa", None, I64)], inits)
         feeds = [f32(2, 3, 4), np.array([big, -big, 7, -7, np.iinfo(np.int64).min, 7]), np.array([1, 3, -2, 2, 5, 3]),
-                 np.array([1, -2, 3, 4], np.int32), np.array([0, 3, 255, 3, 7], np.uint8)]
+                 np.array([1, -2, 3, 4], np.int32)]
         imp = _compare_with_ort(data, feeds)
         assert int(imp(*feeds)[2].numpy()[0]) == big
         for got, want in zip(ax.onnx.load_session(data).run(*feeds), _ort_run(data, feeds)):
             assert got.dtype == want.dtype
             np.testing.assert_allclose(got, want, rtol=1e-5)
+        # against known values: the ONNX Runtimes for Python 3.9 and 3.10 have no TopK for uint8
+        data = _model([helper.make_node("TopK", ["u", "k"], ["top", "at"])], [_vi("u", [5], U8)],
+                      [_vi("top", None, U8), _vi("at", None, I64)], inits[-1:])
+        for run in (lambda u: [t.numpy() for t in ax.onnx.load(data)(u)], ax.onnx.load_session(data).run):
+            top, at = run(np.array([0, 3, 255, 3, 7], np.uint8))
+            assert top.dtype == np.uint8 and top.tolist() == [255, 7, 3] and at.tolist() == [2, 4, 1]
 
     def test_training_mode_dropout_is_refused(self):
         inits = [numpy_helper.from_array(np.array(0.5, np.float32), "r"), numpy_helper.from_array(np.array(True), "t")]
@@ -837,7 +842,8 @@ def test_official_operator_tests():
     # Values the test cannot hold us to: bfloat16 arrays need an extra package, random masks, float16 graphs spelled
     # out in single ops (their expected values were computed in float32), and features newer than opset 24.
     skip = ("bfloat16", "bf16", "training_dropout", "empty_set", "gemm_high_rank_transpose")
-    for case in collect_testcases():
+    old = "op_type" in inspect.signature(collect_testcases).parameters  # up to onnx 1.19: None means every operator
+    for case in collect_testcases(*([None] if old else [])):
         graph = case.model.graph if case.kind == "node" and case.model is not None else None
         if graph is None or not {n.op_type for n in graph.node} <= supported or any(k in case.name for k in skip) or (
                 "float16" in case.name or "fp16" in case.name) and "expanded" in case.name:

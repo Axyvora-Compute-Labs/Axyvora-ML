@@ -211,7 +211,11 @@ def test_a_failed_add_changes_nothing(kind, tmp_path, monkeypatch):
         with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt):
             m.setattr(owner, name, interrupted)
             store.add(x[40:], new)
-    assert store.search(x[:9], 5) == before
+    after = store.search(x[:9], 5)
+    assert [[(i, m) for i, _, m in row] for row in after] == [[(i, m) for i, _, m in row] for row in before]
+    # BLAS may round the last digit differently for arrays in another place in memory
+    np.testing.assert_allclose([[s for _, s, _ in row] for row in after], [[s for _, s, _ in row] for row in before],
+                               rtol=1e-6, atol=1e-6)
     store.add(x[40:], new)
     store.save(str(tmp_path / "s"))
     for s in (store, vdb.VectorStore.load(str(tmp_path / "s"))):

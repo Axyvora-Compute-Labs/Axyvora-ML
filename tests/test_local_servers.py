@@ -33,6 +33,7 @@ SERVERS = {"viewer": (_viewer, "/api/model"), "dashboard": (_dashboard, "/api/ru
 def _ask(server, method, path, body=None, **headers):
     """One request with exactly these headers (``Host`` included); returns ``(status, JSON or text)``."""
     host, port = server.httpd.server_address[:2]
+    host = "127.0.0.1" if host == "0.0.0.0" else host  # Windows cannot connect to "every address"
     conn = http.client.HTTPConnection(host, port, timeout=30)
     try:
         conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
