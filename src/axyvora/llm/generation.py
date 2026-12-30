@@ -123,10 +123,12 @@ def _eos_set(eos: Any) -> set[int]:
     return {int(eos)} if isinstance(eos, (int, np.integer)) else {int(e) for e in eos}
 
 
-def _config(config: Optional[GenerationConfig], kwargs: dict) -> GenerationConfig:
+def _config(model: CausalLM, config: Optional[GenerationConfig], kwargs: dict) -> GenerationConfig:
     cfg = replace(config or GenerationConfig(), **kwargs)
     if "do_sample" not in kwargs and config is None and (cfg.top_k or cfg.top_p or cfg.temperature != 1.0):
         cfg.do_sample = True
+    if cfg.eos_token_id is None and "eos_token_id" not in kwargs:  # explicit None disables stopping
+        cfg.eos_token_id = model.config.eos_token_id
     cfg.validate()
     return cfg
 
@@ -141,9 +143,7 @@ def stream_generate(model: CausalLM, input_ids: Any, config: Optional[Generation
     that produced ``eos_token_id`` keep yielding ``pad_token_id``. Generation stops
     when every sequence is finished or after ``max_new_tokens``.
     """
-    cfg = _config(config, kwargs)
-    if cfg.eos_token_id is None and "eos_token_id" not in kwargs:  # explicit None disables stopping
-        cfg.eos_token_id = model.config.eos_token_id
+    cfg = _config(model, config, kwargs)
     ids = np.atleast_2d(np.asarray(input_ids, dtype=np.int64))
     b, t = ids.shape
     if t == 0:
@@ -160,13 +160,14 @@ def stream_generate(model: CausalLM, input_ids: Any, config: Optional[Generation
     finished = np.zeros(b, dtype=bool)
     seqs = ids
     logits = model(ids, cache=cache, attention_mask=mask, last_only=True).numpy()[:, -1]
-    for _ in range(cfg.max_new_tokens):
+    for step in range(cfg.max_new_tokens):
         nxt = sample_next(logits, seqs, cfg, rng)  # (like transformers, padding counts for the penalty)
         nxt = np.where(finished, cfg.pad_token_id, nxt).astype(np.int64)
         yield nxt
         finished |= np.isin(nxt, list(eos)) if eos else False
-        if finished.all():
+        if finished.all() or step + 1 == cfg.max_new_tokens:  # the last token need not be fed back
             return
+        nxt = np.where((nxt < 0) | (nxt >= model.config.vocab_size), 0, nxt)  # a pad id such as -1 has no embedding
         seqs = np.concatenate([seqs, nxt[:, None]], axis=1)
         if mask is not None:
             mask = np.concatenate([mask, np.ones((b, 1), dtype=np.int64)], axis=1)
@@ -205,3 +206,6 @@ def stream_text(model: CausalLM, tokenizer: Any, prompt: str, config: Optional[G
         if len(text) > len(emitted):
             yield text[len(emitted):]
             emitted = text
+    text = tokenizer.decode(generated)
+    if len(text) > len(emitted):  # the output ended inside a character
+        yield text[len(emitted):]

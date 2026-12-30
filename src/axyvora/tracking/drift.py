@@ -9,7 +9,10 @@ Per feature:
 
 A feature drifts when its p-value is below ``p_threshold`` (Bonferroni-corrected
 over features by default) **or** its PSI exceeds ``psi_threshold`` (0.2 is the
-usual "significant shift" rule of thumb). The statistics are implemented here
+usual "significant shift" rule of thumb) by more than chance: a small sample has a high
+PSI without any drift, so a chi-square test of the same bins has to agree. Missing values (NaN, None, infinities) are
+left out of the KS test and count as a class of their own in the PSI, so a feature that
+goes missing in live data is reported as drift. The statistics are implemented here
 (no SciPy needed) and tested against SciPy. KS p-values use the asymptotic
 Kolmogorov distribution with Stephens' finite-sample correction, which is
 accurate for samples of a few dozen or more.
@@ -18,6 +21,7 @@ accurate for samples of a few dozen or more.
 from __future__ import annotations
 
 import math
+import numbers
 from typing import Any, Optional, Sequence
 
 import numpy as np
@@ -62,24 +66,66 @@ def ks_2samp(a: Any, b: Any) -> tuple[float, float]:
     return d, kolmogorov_sf((en + 0.12 + 0.11 / en) * d)
 
 
-def psi(reference: Any, current: Any, bins: int = 10, categorical: bool = False, eps: float = 1e-4) -> float:
-    """Population stability index ``sum((p_cur - p_ref) * ln(p_cur / p_ref))``."""
+def _is_missing(v: Any) -> bool:
+    if v is None:
+        return True
+    try:
+        return bool(v != v)  # NaN, NaT
+    except (TypeError, ValueError):  # pandas.NA: comparing it gives NA, which has no truth value
+        return True
+
+
+def _category_counts(reference: Any, current: Any) -> np.ndarray:
+    """Rows per category as a ``(2, k)`` table (the reference, then the current sample).
+
+    All missing values (None, NaN) are one category. Labels that cannot be sorted, such as text next to None in
+    an object column, are fine.
+    """
     ref, cur = np.asarray(reference).ravel(), np.asarray(current).ravel()
-    if categorical:
-        cats = np.unique(np.concatenate([ref, cur]))
-        p = np.array([(ref == c).mean() for c in cats])
-        q = np.array([(cur == c).mean() for c in cats])
+    both = np.concatenate([ref, cur])
+    if both.dtype == object:
+        index: dict = {}
+        codes = np.array([index.setdefault(None if _is_missing(v) else v, len(index)) for v in both.tolist()],
+                         dtype=np.intp)
+        k = len(index)
     else:
-        ref, cur = ref.astype(np.float64), cur.astype(np.float64)
-        ref, cur = ref[np.isfinite(ref)], cur[np.isfinite(cur)]
-        edges = np.unique(np.quantile(ref, np.linspace(0, 1, bins + 1)))
-        if len(edges) < 2:
-            edges = np.array([ref.min() - 0.5, ref.min() + 0.5])
-        edges[0], edges[-1] = -np.inf, np.inf
-        p = np.histogram(ref, edges)[0] / max(len(ref), 1)
-        q = np.histogram(cur, edges)[0] / max(len(cur), 1)
-    p, q = np.maximum(p, eps), np.maximum(q, eps)
+        cats, codes = np.unique(both, return_inverse=True)
+        codes, k = codes.ravel(), len(cats)  # NumPy 2.0.x returns the inverse in the input's shape
+    return np.stack([np.bincount(codes[:len(ref)], minlength=k), np.bincount(codes[len(ref):], minlength=k)])
+
+
+def _shares(counts: np.ndarray) -> np.ndarray:
+    return counts / np.maximum(counts.sum(axis=-1, keepdims=True), 1)
+
+
+def _number_counts(reference: Any, current: Any, bins: int) -> np.ndarray:
+    """Like :func:`_category_counts` for numbers: rows between the quantiles of the reference, then non-finite rows."""
+    ref, cur = _numbers(reference), _numbers(current)
+    finite = ref[np.isfinite(ref)]
+    # Only the inner quantiles are cuts. Where many rows share the lowest or highest value (a 0/1 column), that
+    # value is a cut too, and so keeps a bin of its own.
+    cuts = np.unique(np.quantile(finite, np.linspace(0, 1, bins + 1)[1:-1])) if finite.size else np.zeros(0)
+    edges = np.concatenate([[-np.inf], cuts, [np.inf]])
+
+    def count(x: np.ndarray) -> np.ndarray:
+        x_finite = x[np.isfinite(x)]
+        return np.append(np.histogram(x_finite, edges)[0], len(x) - len(x_finite))
+
+    return np.stack([count(ref), count(cur)])
+
+
+def _psi_of(counts: np.ndarray, eps: float = 1e-4) -> float:
+    p, q = np.maximum(_shares(counts), eps)
     return float(np.sum((q - p) * np.log(q / p)))
+
+
+def psi(reference: Any, current: Any, bins: int = 10, categorical: bool = False, eps: float = 1e-4) -> float:
+    """Population stability index ``sum((p_cur - p_ref) * ln(p_cur / p_ref))``.
+
+    Numbers are counted between the quantiles of the reference, and non-finite values in a class of their own.
+    """
+    return _psi_of(_category_counts(reference, current) if categorical
+                   else _number_counts(reference, current, bins), eps)
 
 
 def _gammainc_upper(a: float, x: float) -> float:
@@ -121,6 +167,15 @@ def chi2_sf(x: float, df: int) -> float:
     return _gammainc_upper(df / 2.0, x / 2.0)
 
 
+def _chi2_of(counts: np.ndarray) -> tuple[float, float]:
+    table = counts[:, counts.any(axis=0)].astype(np.float64)
+    if table.shape[1] < 2 or not table.sum(axis=1).all():
+        return 0.0, 1.0
+    expected = table.sum(axis=1, keepdims=True) * table.sum(axis=0, keepdims=True) / table.sum()
+    stat = float(np.sum((table - expected) ** 2 / expected))
+    return stat, chi2_sf(stat, table.shape[1] - 1)
+
+
 def chi2_test(reference: Any, current: Any) -> tuple[float, float]:
     """Chi-square test that ``reference`` and ``current`` share one category distribution.
 
@@ -129,24 +184,12 @@ def chi2_test(reference: Any, current: Any) -> tuple[float, float]:
     random, so a small reference sample does not inflate the false-alarm rate (testing against
     the reference *proportions* as if they were exact does). Returns ``(statistic, p_value)``.
     """
-    ref, cur = np.asarray(reference).ravel(), np.asarray(current).ravel()
-    cats, codes = np.unique(np.concatenate([ref, cur]), return_inverse=True)
-    if len(cats) < 2 or len(ref) == 0 or len(cur) == 0:
-        return 0.0, 1.0
-    codes = codes.ravel()  # NumPy 2.0.x returns the inverse in the input's shape
-    table = np.stack([np.bincount(codes[:len(ref)], minlength=len(cats)),
-                      np.bincount(codes[len(ref):], minlength=len(cats))]).astype(np.float64)
-    expected = table.sum(axis=1, keepdims=True) * table.sum(axis=0, keepdims=True) / table.sum()
-    stat = float(np.sum((table - expected) ** 2 / expected))
-    return stat, chi2_sf(stat, len(cats) - 1)
+    return _chi2_of(_category_counts(reference, current))
 
 
 def js_distance(reference: Any, current: Any) -> float:
     """Jensen–Shannon distance (base 2, in [0, 1]) between category distributions."""
-    ref, cur = np.asarray(reference).ravel(), np.asarray(current).ravel()
-    cats = np.unique(np.concatenate([ref, cur]))
-    p = np.array([(ref == c).mean() for c in cats])
-    q = np.array([(cur == c).mean() for c in cats])
+    p, q = _shares(_category_counts(reference, current))
     mix = 0.5 * (p + q)
 
     def kl(x: np.ndarray, y: np.ndarray) -> float:
@@ -159,6 +202,22 @@ def js_distance(reference: Any, current: Any) -> float:
 # --------------------------------------------------------------------------- #
 # detector
 # --------------------------------------------------------------------------- #
+def _numbers(values: Any) -> np.ndarray:
+    """``values`` as float64; None and pandas.NA in an object column become NaN."""
+    a = np.asarray(values).ravel()
+    if a.dtype == object:
+        a = np.array([np.nan if _is_missing(v) else v for v in a.tolist()], dtype=object)
+    return a.astype(np.float64)
+
+
+def _is_numeric(a: np.ndarray) -> bool:
+    """Whether a column holds measurements: floats, or an object column of real numbers and missing values."""
+    if a.dtype != object:
+        return a.dtype.kind == "f"
+    present = [v for v in a.tolist() if not _is_missing(v)]
+    return bool(present) and all(isinstance(v, numbers.Real) and not isinstance(v, bool) for v in present)
+
+
 def _columns(data: Any, names: Optional[Sequence[str]] = None) -> dict[str, np.ndarray]:
     if isinstance(data, dict):
         return {str(k): np.asarray(v).ravel() if np.asarray(v).ndim <= 1 else np.asarray(v) for k, v in data.items()}
@@ -228,7 +287,7 @@ class DriftDetector:
             raise ValueError("the reference sample needs at least 2 rows")
         self.categorical = set(categorical) if categorical is not None else {
             k for k, v in self.reference.items()
-            if v.dtype.kind not in "f" and (v.dtype.kind not in "iu" or len(np.unique(v)) <= max_categories)}
+            if not _is_numeric(v) and (v.dtype.kind not in "iu" or len(np.unique(v)) <= max_categories)}
         if correction not in (None, "bonferroni"):
             raise ValueError("correction must be 'bonferroni' or None")
         self.p_threshold, self.psi_threshold, self.correction = p_threshold, psi_threshold, correction
@@ -245,17 +304,27 @@ class DriftDetector:
         for name, ref in self.reference.items():
             values = cur[name]
             n_cur = len(values)
+            if n_cur == 0:
+                raise ValueError(f"current data has no rows for feature {name!r}")
             if name in self.categorical:
-                stat, p = chi2_test(ref, values)
-                score = psi(ref, values, categorical=True)
+                counts = _category_counts(ref, values)
+                stat, p = _chi2_of(counts)
+                score = _psi_of(counts)
                 entry = {"type": "categorical", "test": "chi2", "statistic": stat, "p_value": p, "psi": score,
                          "js_distance": js_distance(ref, values)}
             else:
-                stat, p = ks_2samp(ref, values)
-                score = psi(ref, values, bins=self.bins)
-                v = np.asarray(values, dtype=np.float64)
+                a, b = _numbers(ref), _numbers(values)
+                fa, fb = a[np.isfinite(a)], b[np.isfinite(b)]
+                if len(fa) and len(fb):
+                    stat, p = ks_2samp(fa, fb)
+                else:  # no values on at least one side: equal only if both are missing entirely
+                    stat, p = (1.0, 0.0) if len(fa) or len(fb) else (0.0, 1.0)
+                counts = _number_counts(a, b, self.bins)
+                score = _psi_of(counts)
                 entry = {"type": "numerical", "test": "ks", "statistic": stat, "p_value": p, "psi": score,
-                         "reference_mean": float(np.mean(ref)), "current_mean": float(np.mean(v))}
-            entry["drift"] = bool(p < alpha or score > self.psi_threshold)
+                         "reference_mean": float(fa.mean()) if len(fa) else None,
+                         "current_mean": float(fb.mean()) if len(fb) else None,
+                         "reference_missing": 1 - len(fa) / len(a), "current_missing": 1 - len(fb) / len(b)}
+            entry["drift"] = bool(p < alpha or (score > self.psi_threshold and _chi2_of(counts)[1] < alpha))
             out[name] = entry
         return DriftReport(out, self.share_threshold, self.n_reference, n_cur)

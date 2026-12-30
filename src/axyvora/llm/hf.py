@@ -14,7 +14,7 @@ from typing import Any, Optional, Union
 
 import numpy as np
 
-from ..serialization import load_safetensors, save_safetensors
+from ..serialization import _atomic_write, load_safetensors, save_safetensors
 from .config import LLMConfig
 from .model import CausalLM
 
@@ -88,7 +88,11 @@ def hf_to_axyvora(state: dict[str, np.ndarray], config: LLMConfig) -> dict[str, 
         e = config.hidden_size
         for name, arr in state.items():
             key = name[len("transformer."):] if name.startswith("transformer.") else name
-            if _GPT2_IGNORE.search(key) or key == "lm_head.weight":
+            if _GPT2_IGNORE.search(key):
+                continue
+            if key == "lm_head.weight":
+                if not config.tie_word_embeddings:
+                    out[key] = arr
                 continue
             m = re.fullmatch(r"h\.(\d+)\.attn\.c_attn\.(weight|bias)", key)
             if m:  # fused Conv1D (in, 3*out) -> separate (out, in) Linear weights
@@ -185,7 +189,6 @@ def save_pretrained(model: CausalLM, path: Union[str, os.PathLike]) -> None:
     hf = axyvora_to_hf(state, model.config)
     if model.config.arch == "gpt2" and model.config.tie_word_embeddings:
         hf.pop("lm_head.weight", None)
-    with open(os.path.join(path, "config.json"), "w", encoding="utf-8") as f:
-        json.dump(model.config.to_hf(), f, indent=2)
     save_safetensors({k: np.ascontiguousarray(v) for k, v in hf.items()}, os.path.join(path, "model.safetensors"),
                      metadata={"format": "pt"})
+    _atomic_write(os.path.join(path, "config.json"), json.dumps(model.config.to_hf(), indent=2).encode("utf-8"))

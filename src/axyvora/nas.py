@@ -51,11 +51,14 @@ def measure_latency(model: Module, example_input: Any, repeat: int = 20) -> floa
     from .hardware import measure
 
     x = example_input if isinstance(example_input, Tensor) else _make(np.asarray(example_input))
-    was = model.training
+    modes = [(m, m.training) for m in model.modules()]  # each its own: a frozen BatchNorm stays in eval mode
     model.eval()
-    with no_grad():
-        t = measure(lambda: model(x), warmup=2, repeat=repeat)
-    model.train(was)
+    try:
+        with no_grad():
+            t = measure(lambda: model(x), warmup=2, repeat=repeat)
+    finally:
+        for m, training in modes:
+            m.training = training
     return t * 1000
 
 
@@ -157,14 +160,22 @@ class ElasticMLP(Module):
         d = int(rng.integers(1, self.max_depth + 1))
         return {"depth": d, "widths": [int(rng.choice(self.width_choices)) for _ in range(d)]}
 
+    def _check(self, config: dict) -> dict:
+        d, widths = config["depth"], config["widths"]
+        if not (1 <= d <= self.max_depth and len(widths) >= d and all(1 <= w <= self.max_width for w in widths[:d])):
+            raise ValueError(f"no such sub-network: {config}; depth goes from 1 to {self.max_depth}, with one width "
+                             f"from 1 to {self.max_width} per layer")
+        return config
+
     def forward(self, x: Tensor, config: Optional[dict] = None) -> Tensor:
-        cfg = config or self.config
+        cfg = self._check(config or self.config)
         h = x
         for layer, w in zip(self.hidden[:cfg["depth"]], cfg["widths"]):
             h = self.act(layer(h, w))
         return self.head(h, self.out_features)
 
     def subnet_parameters(self, config: dict) -> int:
+        self._check(config)
         n, prev = 0, self.in_features
         for w in config["widths"][:config["depth"]]:
             n += prev * w + w
@@ -176,6 +187,7 @@ class ElasticMLP(Module):
         """A standalone ``nn.Sequential`` computing exactly this sub-network."""
         from .nn.modules.layers import GELU, ReLU, SiLU, Tanh
 
+        self._check(config)
         act = {"relu": ReLU, "gelu": GELU, "silu": SiLU, "tanh": Tanh}[self.activation]
         mods: list[Module] = []
         prev = self.in_features
@@ -233,7 +245,7 @@ def search_subnets(supernet: ElasticMLP, evaluate: Callable[[Callable], float], 
     """Regularized evolution over sub-network configs, scored by ``evaluate(forward_fn) -> score``.
 
     ``forward_fn(x)`` runs the candidate sub-network with the shared weights (no training).
-    Configs above ``max_params`` are skipped.
+    Configs above ``max_params`` are skipped; a config that scores NaN is never the best.
     """
     rng = np.random.default_rng(seed)
     supernet.eval()
@@ -247,7 +259,7 @@ def search_subnets(supernet: ElasticMLP, evaluate: Callable[[Callable], float], 
             s = float(evaluate(lambda x, cfg=cfg: supernet(x if isinstance(x, Tensor) else _make(np.asarray(x)),
                                                            cfg)))
         table.append((cfg, s, n))
-        return s
+        return -np.inf if np.isnan(s) else s
 
     def mutate(cfg: dict) -> dict:
         c = {"depth": cfg["depth"], "widths": list(cfg["widths"])}
@@ -277,6 +289,9 @@ def search_subnets(supernet: ElasticMLP, evaluate: Callable[[Callable], float], 
         alive = alive[-population:]
     if not table:
         raise RuntimeError("no sub-network satisfied the constraints")
-    best = max(table, key=lambda r: r[1])
+    scored = [r for r in table if not np.isnan(r[1])]
+    if not scored:
+        raise RuntimeError("every sub-network scored NaN")
+    best = max(scored, key=lambda r: r[1])
     return SubnetResult(best[0], best[1], best[2], table)
 

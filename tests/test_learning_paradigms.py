@@ -2,6 +2,7 @@
 federated and split learning."""
 
 import copy
+import warnings
 
 import numpy as np
 import pytest
@@ -341,6 +342,17 @@ def test_robust_aggregation_resists_malicious_clients(fed_data):
         fed.FederatedServer(_model_fn, aggregator="median").fit(clients, rounds=1, secure_aggregation=True)
 
 
+def test_a_trimmed_mean_that_trims_nobody_says_so(fed_data):
+    clients, _ = fed_data
+    with pytest.warns(UserWarning, match="of 4 clients leaves out none"):
+        fed.FederatedServer(_model_fn, aggregator="trimmed_mean", seed=0).fit(clients[:4], rounds=1, lr=0.1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fed.FederatedServer(_model_fn, aggregator="trimmed_mean", trim_fraction=0.25).fit(clients[:4], rounds=1, lr=0.1)
+    with pytest.raises(ValueError, match="trim_fraction"):
+        fed.FederatedServer(_model_fn, aggregator="trimmed_mean", trim_fraction=-0.1)
+
+
 def test_fedprox_and_dp_run(fed_data):
     clients, test = fed_data
     for kw in ({"aggregator": "fedprox", "mu": 0.1}, {}):
@@ -371,3 +383,227 @@ def test_split_learning_equals_centralized_training(fed_data):
         np.testing.assert_allclose(a.numpy(), b.numpy(), rtol=1e-6, atol=1e-7)
     assert client.bytes_sent > 0 and client.bytes_received > 0
     assert fed.unpack(fed.pack({"a": np.arange(3)}))["a"].tolist() == [0, 1, 2]
+
+
+# --------------------------------------------------------------------------- #
+# what production data does to them
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("replay", [0, 64])
+def test_online_regression_with_plain_numbers_as_targets(replay):
+    """Targets of shape (n,) against outputs of shape (n, 1) broadcast to (n, n): only the mean was learned."""
+    ax.manual_seed(0)
+    model = nn.Linear(2, 1)
+    learner = online.OnlineLearner(model, ax.optim.SGD(model.parameters(), lr=0.05), nn.functional.mse_loss,
+                                   replay_size=replay)
+    rng = np.random.default_rng(1)
+    for _ in range(400):
+        x = rng.normal(size=2)
+        learner.learn_one(x, float(2 * x[0] - x[1]))
+    np.testing.assert_allclose(model.weight.numpy(), [[2, -1]], atol=0.02)
+
+
+def test_a_broken_example_does_not_reach_the_online_model():
+    ax.manual_seed(0)
+    model = nn.Sequential(nn.Linear(2, 4), nn.BatchNorm1d(4), nn.Linear(4, 1))
+    learner = online.OnlineLearner(model, ax.optim.SGD(model.parameters(), lr=0.01), nn.functional.mse_loss,
+                                   replay_size=8, detector=online.ADWIN())
+    rng = np.random.default_rng(0)
+    for _ in range(10):
+        learner.learn_one(rng.normal(size=2), 1.0)
+    before = {k: v.numpy().copy() for k, v in model.state_dict().items() if not k.startswith("1.")}
+    for x, y, match in (([np.nan, 1.0], 1.0, "x contains NaN"), ([1.0, np.inf], 1.0, "x contains NaN"),
+                        ([1.0, 1.0], np.nan, "the loss is nan")):
+        with pytest.raises(ValueError, match=match):
+            learner.learn_one(x, y)
+    for k, v in before.items():
+        np.testing.assert_array_equal(model.state_dict()[k].numpy(), v)
+    for _ in range(20):  # nor is it kept for the replay
+        learner.learn_one(rng.normal(size=2), 1.0)
+    assert all(np.isfinite(v.numpy()).all() for v in model.state_dict().values())
+
+
+def test_running_statistics_leave_missing_values_out():
+    rng = np.random.default_rng(0)
+    x = rng.normal(3, 2, (200, 3))
+    x[rng.random(x.shape) < 0.2] = np.nan
+    x[:, 2] = np.nan
+    x[5, 2] = 7
+    x[9, 0] = np.inf
+    stats = online.RunningStats()
+    stats.update(x[:50])
+    for row in x[50:]:
+        stats.update(row)
+    known = np.where(np.isfinite(x), x, np.nan)
+    np.testing.assert_allclose(stats.mean, np.nanmean(known, axis=0), rtol=1e-12)
+    np.testing.assert_allclose(stats.var[:2], np.nanvar(known[:, :2], axis=0, ddof=1), rtol=1e-12)
+    assert stats.n == 200 and stats.var[2] == 0
+    scaler = online.OnlineStandardScaler()
+    for v in ([0.1, 1.0], [0.1, 2.0], [0.1, 3.0]) * 10:
+        scaler.learn(v)
+    a, b = scaler.transform([0.101, 2.0])  # a feature that was constant so far
+    assert abs(a - 0.001) < 1e-6 and abs(b) < 1e-6
+
+
+def test_drift_detectors_refuse_values_that_would_disable_them():
+    for detector in (online.ADWIN(), online.PageHinkley(threshold=5)):
+        for v in (np.nan, np.inf):
+            with pytest.raises(ValueError, match="finite"):
+                detector.update(v)
+        assert any([detector.update(v) for v in [0.0] * 200 + [1.0] * 200])
+
+
+def test_ppo_goes_on_learning_at_the_full_rate():
+    agent = rl.PPO(4, 2, n_steps=16, epochs=1, lr=1e-3)
+    agent.learn(lambda i: rl.CartPole(seed=i), 160, n_envs=2)
+    assert agent.opt.param_groups[0]["lr"] == 1e-3
+
+    class Interrupted(rl.CartPole):
+        def step(self, action):
+            if agent.opt.param_groups[0]["lr"] < 1e-3:
+                raise KeyboardInterrupt
+            return super().step(action)
+
+    with pytest.raises(KeyboardInterrupt):
+        agent.learn(lambda i: Interrupted(seed=i), 160, n_envs=2)
+    assert agent.opt.param_groups[0]["lr"] == 1e-3
+
+
+class _Counter:
+    """The observation is the number of steps so far; the time limit ends the episode after three."""
+
+    def __init__(self, dtype=np.float64):
+        self.dtype = dtype
+
+    def reset(self, seed=None):
+        self.t = 0
+        return np.array([self.t], self.dtype), {}
+
+    def step(self, action):
+        self.t += 1
+        return np.array([self.t], self.dtype), 0.0, False, self.t >= 3, {}
+
+
+def test_ppo_values_a_truncated_episode_by_the_state_it_reached():
+    agent = rl.PPO(1, 2, lr=0.0, gamma=1.0, gae_lambda=1.0, n_steps=3, epochs=1, minibatch_size=3)
+    agent.critic = nn.Linear(1, 1)  # value = observation
+    agent.critic.load_state_dict({"weight": ax.ones(1, 1), "bias": ax.zeros(1)})
+    agent.learn(lambda i: _Counter(), 3, n_envs=1)
+    # Every return is the value of the last state, 3; the values are 0, 1 and 2.
+    assert agent.history[0]["value_loss"] == pytest.approx((9 + 4 + 1) / 3)
+    venv = rl.SyncVectorEnv([_Counter])
+    venv.reset()
+    seen = [(float(venv.step([0])[0][0, 0]), float(venv.final_obs[0, 0])) for _ in range(4)]
+    assert seen == [(1, 1), (2, 2), (0, 3), (1, 1)]
+
+
+def test_agents_refuse_observations_of_another_shape():
+    class Discrete(_Counter):
+        def reset(self, seed=None):
+            super().reset()
+            return 0, {}
+
+    for env, dim in ((Discrete, 1), (_Counter, 3)):
+        with pytest.raises(ValueError, match="obs_dim"):
+            rl.PPO(dim, 2, n_steps=4).learn(lambda i, env=env: env(), 8, n_envs=1)
+        with pytest.raises(ValueError, match="obs_dim"):
+            rl.DQN(dim, 2).learn(env(), 8)
+
+
+def _linear_clients(sizes, seed=0):
+    rng = np.random.default_rng(seed)
+    w = rng.normal(size=(4, 3))
+    x = [rng.normal(size=(n, 4)).astype(np.float32) for n in sizes]
+    return [fed.Client(i, (a, (a @ w).argmax(1))) for i, a in enumerate(x)]
+
+
+def _linear_server(aggregator="fedavg"):
+    def model():
+        ax.manual_seed(0)
+        return nn.Linear(4, 3)
+
+    return fed.FederatedServer(model, aggregator)
+
+
+def test_clients_without_data_do_not_take_part():
+    for aggregator in ("fedavg", "median"):
+        alone, joined = _linear_server(aggregator), _linear_server(aggregator)
+        alone.fit(_linear_clients([40, 40, 40]), rounds=2)
+        joined.fit(_linear_clients([40, 40, 40, 0, 0, 0, 0]), rounds=2)
+        np.testing.assert_array_equal(alone.global_state["weight"], joined.global_state["weight"])
+    for clients in ([], _linear_clients([0, 0])):  # the average of nothing made every weight NaN
+        with pytest.raises(ValueError, match="no clients with data"):
+            _linear_server().fit(clients)
+
+
+def test_integer_masks_cancel_exactly_and_look_uniform():
+    masks = fed.pairwise_masks([3, 7, 9], {"w": (50, 40), "n": ()}, round_seed=1, scale=None)
+    for name in ("w", "n"):
+        assert not np.add.reduce([m[name] for m in masks.values()], axis=0).any()
+    top = np.bincount((masks[3]["w"].reshape(-1) >> np.uint64(61)).astype(int), minlength=8)
+    assert top.min() > 180 and top.max() < 330  # 2,000 numbers in 8 equal ranges
+
+
+def test_secure_aggregation_refuses_updates_it_cannot_encode():
+    client = fed.Client(5, (np.ones((4, 4), np.float32) * 1e18, np.zeros(4, np.int64)))
+    with np.errstate(all="ignore"), pytest.raises(ValueError, match="client 5"):
+        _linear_server().fit([client], rounds=3, secure_aggregation=True)
+
+
+def test_a_masked_update_says_nothing_about_its_client(monkeypatch):
+    sent = []
+    pack = fed.pack
+    monkeypatch.setattr(fed, "pack", lambda arrays: (sent.append(arrays), pack(arrays))[1])
+    plain, secure = _linear_server(), _linear_server()
+    clients = _linear_clients([500, 2000, 3000])
+    plain.fit(clients, rounds=2, lr=0.2)
+    updates = sent[1:4]
+    del sent[:]
+    secure.fit(clients, rounds=2, lr=0.2, secure_aggregation=True)
+    for c, true, masked in zip(clients, updates, sent[1:4]):
+        weighted = true["weight"] * c.num_samples
+        assert np.abs(masked["weight"]).mean() > 1e5 * np.abs(weighted).mean()
+    np.testing.assert_allclose(secure.global_state["weight"], plain.global_state["weight"], atol=1e-6)
+    masks = [m["weight"] - u["weight"] * c.num_samples for c, u, m in zip(clients, updates, sent[1:4])]
+    del sent[:]
+    secure.fit(clients, rounds=1, secure_aggregation=True)  # another call does not use the same masks again
+    assert not np.allclose(sent[1]["weight"], masks[0], rtol=1e-3)
+    clients[1].client_id = 0
+    with pytest.raises(ValueError, match="same client_id"):
+        secure.fit(clients, secure_aggregation=True)
+
+
+@pytest.mark.parametrize("sizes", [[50] * 4, [970, 10, 10, 10]])
+def test_noise_of_private_averaging_covers_the_largest_client(sizes):
+    server = _linear_server()
+    before = server.global_state["weight"]
+    steps = []
+    for _ in range(200):
+        server.fit(_linear_clients(sizes), rounds=1, lr=0.0, dp_clip=1.0, dp_noise=1.0)
+        after = server.global_state["weight"]
+        steps.append(after - before)
+        before = after
+    assert np.std(steps) == pytest.approx(max(sizes) / sum(sizes), rel=0.06)
+
+
+def test_settings_that_would_only_look_private_are_refused():
+    clients = _linear_clients([20, 20, 20])
+    with pytest.raises(ValueError, match="needs dp_clip"):
+        _linear_server().fit(clients, dp_noise=1.0)
+    for aggregator in ("median", "trimmed_mean"):
+        with pytest.raises(ValueError, match="calibrated for an average"):
+            _linear_server(aggregator).fit(clients, dp_clip=1.0, dp_noise=1.0)
+
+
+def test_integer_buffers_and_snapshots_of_the_global_model():
+    def model():
+        ax.manual_seed(0)
+        return nn.Sequential(nn.BatchNorm1d(4), nn.Linear(4, 3))
+
+    for secure in (False, True):
+        server = fed.FederatedServer(model)
+        start = server.global_state
+        clients = [fed.Client(c.client_id, (c.data[0].tolist(), c.data[1].tolist())) for c in _linear_clients([70] * 7)]
+        server.fit(clients, rounds=3, batch_size=10, secure_aggregation=secure)
+        assert int(server.global_state["0.num_batches_tracked"]) == 21  # 7 batches in each of 3 rounds
+        assert int(start["0.num_batches_tracked"]) == 0 and not np.array_equal(start["1.weight"],
+                                                                               server.global_state["1.weight"])

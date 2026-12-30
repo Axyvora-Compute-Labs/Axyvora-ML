@@ -332,6 +332,19 @@ class Sqrt(Function):
         return (g * 0.5 / ctx.output,)
 
 
+class RootOfSquares(Sqrt, register=False):
+    """``sqrt`` as the last step of a norm or standard deviation, whose gradient is 0 where the result is 0.
+
+    The chain rule alone gives inf * 0 = NaN there, for one all-zero row of a batch. PyTorch does the same."""
+
+    @staticmethod
+    def backward(ctx, g):
+        from . import where
+
+        out = ctx.output
+        return (g * 0.5 / where(out == 0, math.inf, out),)
+
+
 class Sin(Function):
     @staticmethod
     def forward(ctx, x):

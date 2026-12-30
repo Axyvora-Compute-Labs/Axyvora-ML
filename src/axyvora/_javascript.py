@@ -624,11 +624,11 @@ const RUN = {
     }
     V[L.o] = y;
   },
-  take(L, V, batch) {  // embedding lookup: rows of a constant table
+  take(L, V, batch) {  // rows of a constant table; L.neg: negative ids count from the end
     const ids = V[L.a], T = V[L.t], R = L.R, E = L.E, cnt = batch * L.nid, y = new Float32Array(cnt * E);
     for (let i = 0; i < cnt; i++) {
       let id = ids[i];
-      if (id < 0) id += R;
+      if (id < 0 && L.neg) id += R;
       if (!(id >= 0 && id < R) || id !== Math.floor(id)) {
         throw new RangeError(`index ${ids[i]} is not a row of a ${R}-row table`);
       }
@@ -823,8 +823,9 @@ class _Lowering:
         if self.B < 1:
             raise ChainError("the program was exported with an empty batch")
         nodes = [Node(n.op, n.fn, list(n.inputs), dict(n.attrs), n.output, n.scope) for n in g0.nodes]
-        g, _ = optimize_graph(Graph(nodes, g0.inputs, g0.outputs, g0.constants),
-                              ("cse", "fold_affine", "fuse_normalization"))
+        g = Graph(nodes, g0.inputs, g0.outputs, g0.constants)
+        g.input_types = [(s.dtype, len(s.shape)) for s in prog.inputs]
+        g, _ = optimize_graph(g, ("cse", "fold_affine", "fuse_normalization"))
         rand = sorted({n.op for n in g.nodes if n.op in RANDOM_OPS})
         if rand:
             raise ChainError(f"random ops ({', '.join(rand)}) cannot be exported: the module would not match the model")
@@ -1401,7 +1402,8 @@ class _Lowering:
         o = self._new(node.output, ba, node.op)
         nid = _prod(self._ps(ids))
         self._emit({"op": "take", "a": slot, "o": o, "n": nid * width, "t": self._const_slot(table, ("table", x)),
-                    "R": rows, "E": width, "nid": nid}, [slot])
+                    "R": rows, "E": width, "nid": nid, **({} if self.attrs[node.output].get("lookup") else {"neg": 1})},
+                   [slot])
 
     def _op_Concatenate(self, node: Any) -> None:
         out = self.env[node.output]

@@ -102,8 +102,9 @@ def grad(fun: Callable, argnums: ArgNums = 0, *, has_aux: bool = False, backend:
     JAX inputs by ``jax.grad``; Axyvora tensors by ``axyvora.func.grad``. ``backend="jax"`` or
     ``"axyvora"`` forces an engine (the arguments must already be of its type).
 
+    >>> import axyvora as ax
     >>> def f(x):
-    ...     xp = array_namespace(x)
+    ...     xp = ax.numeric.array_namespace(x)
     ...     return xp.sum(x ** 3)
     >>> grad(f)(np.array([1.0, 2.0]))
     array([ 3., 12.])

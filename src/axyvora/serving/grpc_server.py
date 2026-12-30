@@ -22,6 +22,7 @@ import numpy as np
 
 from .._version import __version__
 from ..onnx._proto import decode, encode
+from ._http import format_host
 from .auth import AuthError, AuthRequest
 from .kserve import (
     DTYPE_TO_V2,
@@ -32,6 +33,7 @@ from .kserve import (
     encode_infer_response,
     tensor_metadata,
 )
+from .registry import NotFound, RequestTimeout, Unavailable
 
 __all__ = ["GrpcServer", "GrpcClient"]
 
@@ -56,7 +58,9 @@ class GrpcServer:
         self._grpc = grpc
         opts = [("grpc.max_receive_message_length", max_message_mb << 20),
                 ("grpc.max_send_message_length", max_message_mb << 20)]
-        self.server = grpc.server(futures.ThreadPoolExecutor(max_workers=max_workers), options=opts)
+        # Calls beyond the workers wait; past the limit clients get RESOURCE_EXHAUSTED instead of an endless queue.
+        self.server = grpc.server(futures.ThreadPoolExecutor(max_workers=max_workers), options=opts,
+                                  maximum_concurrent_rpcs=max_workers + getattr(app, "max_queue", 1024))
         handlers = {
             "ServerLive": self._unary(self._live, "kserve.Empty"),
             "ServerReady": self._unary(self._ready, "kserve.Empty"),
@@ -66,7 +70,11 @@ class GrpcServer:
             "ModelInfer": self._unary(self._infer, "kserve.ModelInferRequest"),
         }
         self.server.add_generic_rpc_handlers((grpc.method_handlers_generic_handler(SERVICE, handlers),))
-        self.port = self.server.add_insecure_port(f"{host}:{port}")
+        host = format_host(host)
+        try:
+            self.port = self.server.add_insecure_port(f"{host}:{port}")
+        except RuntimeError:  # what current grpcio raises
+            self.port = 0
         if self.port == 0:
             raise OSError(f"could not bind gRPC server to {host}:{port}")
         self.address = f"{host}:{self.port}"
@@ -85,10 +93,14 @@ class GrpcServer:
             except AuthError as e:
                 context.abort(grpc.StatusCode.UNAUTHENTICATED if e.status == 401 else grpc.StatusCode.PERMISSION_DENIED,
                               str(e))
-            except (ProtocolError, ValueError, TypeError) as e:
+            except NotFound as e:
+                context.abort(grpc.StatusCode.NOT_FOUND, str(e))
+            except Unavailable as e:
+                context.abort(grpc.StatusCode.UNAVAILABLE, str(e))
+            except RequestTimeout as e:
+                context.abort(grpc.StatusCode.DEADLINE_EXCEEDED, str(e))
+            except (ProtocolError, ValueError, TypeError, LookupError) as e:  # e.g. an id outside the vocabulary
                 context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
-            except LookupError as e:
-                context.abort(grpc.StatusCode.NOT_FOUND, str(e.args[0] if e.args else e))
             except Exception:  # noqa: BLE001 - never leak internals
                 logger.exception("gRPC %s failed", method)
                 context.abort(grpc.StatusCode.INTERNAL, "internal server error")
@@ -122,7 +134,7 @@ class GrpcServer:
         name = req.get("name", "")
         ep = self.app.models.get(name)
         if ep is None:
-            raise LookupError(f"model {name!r} not found")
+            raise NotFound(f"model {name!r} not found")
         sig = ep.signature
         return "kserve.ModelMetadataResponse", {
             "name": name, "versions": [v["version"] for v in sig["versions"]], "platform": "axyvora",
@@ -134,15 +146,18 @@ class GrpcServer:
         name = req.get("model_name", "")
         ep = self.app.models.get(name)
         if ep is None:
-            raise LookupError(f"model {name!r} not found")
+            raise NotFound(f"model {name!r} not found")
         t0 = time.perf_counter()
         feed, wanted = decode_infer_request(req)
         version = req.get("model_version") or None
         key = dict(ctx.invocation_metadata() or ()).get("x-routing-key")
         try:
             out, used = ep.predict(feed, version=version, routing_key=key)
-        except Exception:
-            self.app.metrics.record(name, 500, time.perf_counter() - t0, version or "-")
+        except Exception as e:
+            code = (404 if isinstance(e, NotFound) else 503 if isinstance(e, Unavailable) else
+                    504 if isinstance(e, RequestTimeout) else
+                    400 if isinstance(e, (ValueError, TypeError, LookupError)) else 500)
+            self.app.metrics.record(name, code, time.perf_counter() - t0, version if version in ep.versions else "-")
             raise
         self.app.metrics.record(name, 200, time.perf_counter() - t0, used)
         self.app.observe(name, feed, out)

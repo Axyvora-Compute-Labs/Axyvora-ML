@@ -4,7 +4,10 @@ Reads ``tokenizer.json`` (the ``tokenizers`` format) or the classic
 ``vocab.json`` + ``merges.txt`` pair. Text is split with the GPT-2
 pre-tokenisation regex, mapped to printable characters with the standard
 byte↔unicode table and merged by rank. Added/special tokens (e.g.
-``<|endoftext|>``) are matched before BPE.
+``<|endoftext|>``) are matched before BPE. ``tokenizer.json`` settings that change the ids are applied
+(Unicode normalisation, the added prefix space, a custom split pattern) or refused if unsupported.
+``encode`` returns the text's tokens only: a template that adds e.g. a begin-of-text token is kept in
+the file but not applied, like ``add_special_tokens=False`` in Hugging Face.
 
 The GPT-2 regex uses ``\\p{L}`` / ``\\p{N}``. If the third-party ``regex`` package is
 installed it is used verbatim; otherwise an equivalent pattern for Python's
@@ -14,11 +17,15 @@ for rare numeric characters outside the ``Nd`` category (e.g. Roman numerals).
 
 from __future__ import annotations
 
+import heapq
 import json
 import os
 import re
+import unicodedata
 from functools import lru_cache
 from typing import Optional, Sequence, Union
+
+from ..serialization import _atomic_write
 
 __all__ = ["ByteLevelBPETokenizer", "bytes_to_unicode"]
 
@@ -38,6 +45,21 @@ def bytes_to_unicode() -> dict[int, str]:
             cs.append(256 + n)
             n += 1
     return dict(zip(bs, (chr(c) for c in cs)))
+
+
+_NORMALIZERS = {"NFC", "NFD", "NFKC", "NFKD", "Lowercase"}
+
+
+def _normalizer_steps(spec: Optional[dict]) -> list[str]:
+    """Names of the normalisation steps of a ``tokenizer.json``; ValueError for one that is not supported."""
+    if not spec:
+        return []
+    kind = spec.get("type")
+    if kind == "Sequence":
+        return [s for n in spec.get("normalizers", []) for s in _normalizer_steps(n)]
+    if kind not in _NORMALIZERS:
+        raise ValueError(f"unsupported tokenizer normalizer {kind!r} (supported: {sorted(_NORMALIZERS)})")
+    return [kind]
 
 
 def _compile(pattern: str):
@@ -71,6 +93,12 @@ class ByteLevelBPETokenizer:
                                                                                    reverse=True)) + ")")
                           if self.added_tokens else None)
         self._cache: dict[str, list[str]] = {}
+        self._pattern = pattern
+        self._source: dict = {}  # the tokenizer.json this came from, without the model
+        self._normalize: list[str] = []
+        self._prefix_space = self._ignore_merges = False
+        self._strict: set = set()  # added tokens whose matching rules (lstrip, ...) are not supported
+        self._raw_added = set(self.added_tokens)  # matched in the raw text; the others after normalisation
 
     @property
     def vocab_size(self) -> int:
@@ -94,14 +122,34 @@ class ByteLevelBPETokenizer:
             pre = data.get("pre_tokenizer") or {}
             pattern = _GPT2_PATTERN
             pres = pre.get("pretokenizers", [pre]) if pre else []
-            if not any(p.get("type") == "ByteLevel" for p in pres):
-                raise ValueError("only byte-level BPE tokenizers (GPT-2 style) are supported")
-            for p in pres:
-                if p.get("type") == "Split" and "Regex" in p.get("pattern", {}):
-                    pattern = p["pattern"]["Regex"]
+            splits, levels = pres[:-1], pres[-1:]
+            if not levels or levels[0].get("type") != "ByteLevel" or len(splits) > 1:
+                raise ValueError("only byte-level BPE tokenizers (GPT-2 style, or one regex split followed by "
+                                 "ByteLevel) are supported")
+            if splits:
+                p = splits[0]
+                if p.get("type") != "Split" or "Regex" not in p.get("pattern", {}) or p.get("invert") \
+                        or p.get("behavior", "Isolated") != "Isolated" or levels[0].get("use_regex", True):
+                    raise ValueError(f"unsupported pre-tokenizer {pre}")
+                pattern = p["pattern"]["Regex"]
+            elif not levels[0].get("use_regex", True):
+                raise ValueError("a ByteLevel pre-tokenizer without use_regex or a split pattern is not supported")
+            for key in ("continuing_subword_prefix", "end_of_word_suffix"):
+                if model.get(key):
+                    raise ValueError(f"unsupported tokenizer option {key}={model[key]!r}")
+            steps = _normalizer_steps(data.get("normalizer"))
             added = {t["content"]: int(t["id"]) for t in data.get("added_tokens", [])}
             special = [t["content"] for t in data.get("added_tokens", []) if t.get("special")]
-            return cls(model["vocab"], model["merges"], added, pattern, special)
+            tok = cls(model["vocab"], model["merges"], added, pattern, special)
+            tok.special_tokens = set(special)  # others (tool-call markers, ...) stay when special ones are skipped
+            tok._source = {k: v for k, v in data.items() if k != "model"}
+            tok._source["model"] = {k: v for k, v in model.items() if k not in ("vocab", "merges")}
+            tok._normalize, tok._prefix_space = steps, bool(levels[0].get("add_prefix_space"))
+            tok._ignore_merges = bool(model.get("ignore_merges"))
+            tok._strict = {t["content"] for t in data.get("added_tokens", [])
+                           if t.get("lstrip") or t.get("rstrip") or t.get("single_word")}
+            tok._raw_added = {t["content"] for t in data.get("added_tokens", []) if not t.get("normalized")}
+            return tok
         vocab_file, merges_file = os.path.join(path, "vocab.json"), os.path.join(path, "merges.txt")
         with open(vocab_file, encoding="utf-8") as f:
             vocab = json.load(f)
@@ -131,14 +179,27 @@ class ByteLevelBPETokenizer:
                       "end_of_word_suffix": "", "fuse_unk": False, "byte_fallback": False,
                       "vocab": self.encoder, "merges": merges},
         }
-        with open(os.path.join(path, "tokenizer.json"), "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
+        if self._pattern != _GPT2_PATTERN:
+            data["pre_tokenizer"] = {"type": "Sequence", "pretokenizers": [
+                {"type": "Split", "pattern": {"Regex": self._pattern}, "behavior": "Isolated", "invert": False},
+                {**data["pre_tokenizer"], "use_regex": False}]}
+        if self._source:  # keep what the original file says about everything but the vocabulary
+            flags = {t["content"]: t for t in self._source.get("added_tokens", [])}
+            for t in data["added_tokens"]:
+                t.update({k: v for k, v in flags.get(t["content"], {}).items() if k not in ("id", "content")})
+            data.update({k: v for k, v in self._source.items() if k not in ("model", "added_tokens")})
+            data["model"].update(self._source["model"])
+        _atomic_write(os.path.join(path, "tokenizer.json"), json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
     # -- BPE -------------------------------------------------------------- #
     def _bpe(self, word: str) -> list[str]:
         cached = self._cache.get(word)
         if cached is not None:
             return cached
+        if self._ignore_merges and word in self.encoder:
+            return [word]
+        if len(word) > 256:  # rescanning after every merge is quadratic (base64, minified code, ...)
+            return self._bpe_long(word)
         parts = list(word)
         while len(parts) > 1:
             best, best_rank = None, None
@@ -162,8 +223,35 @@ class ByteLevelBPETokenizer:
             self._cache[word] = parts
         return parts
 
+    def _bpe_long(self, word: str) -> list[str]:
+        """:meth:`_bpe` in O(n log n): a heap of candidate merges over a linked list of parts."""
+        parts: list = list(word)
+        n = len(parts)
+        prev, nxt = list(range(-1, n - 1)), list(range(1, n + 1))
+        ranks = self.ranks
+        heap = [(r, i, parts[i], parts[i + 1]) for i in range(n - 1)
+                if (r := ranks.get((parts[i], parts[i + 1]))) is not None]
+        heapq.heapify(heap)
+        while heap:
+            _, i, a, b = heapq.heappop(heap)
+            j = nxt[i]
+            if parts[i] != a or j >= n or parts[j] != b:  # one side was merged meanwhile
+                continue
+            parts[i], parts[j] = a + b, None
+            nxt[i] = nxt[j]
+            if nxt[i] < n:
+                prev[nxt[i]] = i
+            for left, right in ((prev[i], i), (i, nxt[i])):
+                if left >= 0 and right < n:
+                    r = ranks.get((parts[left], parts[right]))
+                    if r is not None:
+                        heapq.heappush(heap, (r, left, parts[left], parts[right]))
+        return [p for p in parts if p is not None]
+
     def _encode_plain(self, text: str) -> list[int]:
         ids: list[int] = []
+        if self._prefix_space and text and not text.startswith(" "):
+            text = " " + text
         for piece in self._pat.findall(text):
             mapped = "".join(self.byte_encoder[b] for b in piece.encode("utf-8"))
             for tok in self._bpe(mapped):
@@ -179,16 +267,32 @@ class ByteLevelBPETokenizer:
 
     def encode(self, text: str) -> list[int]:
         if self._added_re is None:
-            return self._encode_plain(text)
+            return self._encode_plain(self._normalized(text))
         ids: list[int] = []
-        for chunk in self._added_re.split(text):
-            if not chunk:
+        rest = ""
+        for chunk in [*self._added_re.split(text), None]:
+            if chunk is not None and not (chunk in self.added_tokens and
+                                          (chunk in self._raw_added or not self._normalize)):
+                rest += chunk
                 continue
-            if chunk in self.added_tokens:
-                ids.append(self.added_tokens[chunk])
+            if rest and self._normalize:  # normalisation may produce or change the remaining added tokens
+                for part in self._added_re.split(self._normalized(rest)):
+                    ids.extend([self.added_tokens[part]] if part in self.added_tokens and part not in self._raw_added
+                               else self._encode_plain(part))
             else:
-                ids.extend(self._encode_plain(chunk))
+                ids.extend(self._encode_plain(rest))
+            rest = ""
+            if chunk is not None:
+                if chunk in self._strict:
+                    raise ValueError(f"the text contains {chunk!r}, an added token with lstrip, rstrip or single_word "
+                                     "matching, which is not supported")
+                ids.append(self.added_tokens[chunk])
         return ids
+
+    def _normalized(self, text: str) -> str:
+        for step in self._normalize:
+            text = "".join(c.lower() for c in text) if step == "Lowercase" else unicodedata.normalize(step, text)
+        return text
 
     def decode(self, ids: Sequence[int], skip_special_tokens: bool = False) -> str:
         out: list[str] = []

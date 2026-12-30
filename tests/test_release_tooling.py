@@ -7,7 +7,6 @@ import shutil
 import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-FILES = ["src/axyvora/_version.py", "CHANGELOG.md", "CITATION.cff", "SECURITY.md", "CODE_OF_CONDUCT.md"]
 
 
 def _tool():
@@ -18,6 +17,8 @@ def _tool():
 
 
 release = _tool()
+FILES = ["src/axyvora/_version.py", "CHANGELOG.md", "CITATION.cff", "SECURITY.md", "CODE_OF_CONDUCT.md",
+         *release.INSTALL_PAGES]
 
 
 @pytest.fixture
@@ -50,7 +51,7 @@ def test_bump_cuts_the_changelog_and_updates_every_file(repo):
         with open(os.path.join(repo, "CHANGELOG.md"), "w", encoding="utf-8") as f:
             f.write(log)
     changed = release.bump("9.1.0", repo, date="2031-05-06")
-    assert set(changed) == {"CHANGELOG.md", "src/axyvora/_version.py", "CITATION.cff", "SECURITY.md"}
+    assert set(changed) == set(FILES) - {"CODE_OF_CONDUCT.md"}
     assert release.current_version(repo) == "9.1.0"
     log = _read(repo, "CHANGELOG.md")
     assert "## [Unreleased]\n\n## [9.1.0] - 2031-05-06\n\n" in log
@@ -63,6 +64,32 @@ def test_bump_cuts_the_changelog_and_updates_every_file(repo):
         release.bump("9.2.0", repo)  # Unreleased is empty now
     with pytest.raises(release.ReleaseError, match="not newer"):
         release.bump("9.0.0", repo)
+
+
+def test_install_commands_follow_the_release(repo):
+    def write(rel, text):
+        with open(os.path.join(repo, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def add_entry():
+        log = _read(repo, "CHANGELOG.md")
+        write("CHANGELOG.md", log.replace("## [Unreleased]\n", "## [Unreleased]\n\n- An entry.\n", 1))
+
+    old = release.current_version(repo)
+    before = _read(repo, "INSTALL.md") + _read(repo, "docs/installation.md")
+    add_entry()
+    assert "README.md" not in release.bump("9.1.0rc1", repo)  # not what users should install by default
+    release.check(repo)
+    add_entry()
+    release.bump("9.1.0", repo)
+    after = _read(repo, "INSTALL.md") + _read(repo, "docs/installation.md")
+    assert "axyvora_ml-9.1.0-py3-none-any.whl" in after and f"v{old}" not in after and f"-{old}" not in after
+    assert "git@v9.1.0" in _read(repo, "README.md") and "git@v9.1.0" in _read(repo, "requirements/README.md")
+    assert after.count("From 0.3.0") == before.count("From 0.3.0") > 0  # history stays
+    release.check(repo)
+    write("README.md", _read(repo, "README.md") + "Axyvora-Compute-Labs/Axyvora-ML.git@v0.1.0\n")
+    with pytest.raises(release.ReleaseError, match="README.md: installs 0.1.0 instead of 9.1.0"):
+        release.check(repo)
 
 
 def test_check_reports_every_problem(repo):

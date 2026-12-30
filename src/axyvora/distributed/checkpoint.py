@@ -27,10 +27,12 @@ and the like) follows the sharding of its parameter.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import struct
+import uuid
 from typing import Any, Optional
 
 import numpy as np
@@ -39,6 +41,7 @@ from .._tensor import Tensor, _make
 
 __all__ = ["save_sharded", "load_sharded", "latest_checkpoint", "sharding_spec"]
 
+_SHARD_FILE = re.compile(r"rank-\d{5}-of-\d{5}(-[0-9a-f]{8})?\.safetensors")
 _MANIFEST = "manifest.json"
 _FORMAT = 1
 
@@ -85,7 +88,7 @@ def _arrays(state: dict) -> dict:
     out = {}
     for k, v in state.items():
         a = v.numpy() if isinstance(v, Tensor) else np.asarray(v)
-        out[k] = np.ascontiguousarray(a)
+        out[k] = np.asarray(a, order="C")  # not ascontiguousarray, which turns a 0-d array into (1,)
     return out
 
 
@@ -103,7 +106,7 @@ def _optimizer_tensors(model: Any, optimizer: Any, spec: dict) -> tuple[dict, di
                 key = f"optim/{name}/{slot}"
                 if isinstance(value, np.ndarray) or isinstance(value, Tensor):
                     arr = value.numpy() if isinstance(value, Tensor) else value
-                    tensors[key] = np.ascontiguousarray(arr)
+                    tensors[key] = np.asarray(arr, order="C")
                     if name in spec and arr.shape == tuple(p.shape):
                         spec[key] = spec[name]
                 else:
@@ -125,7 +128,8 @@ def save_sharded(path: str, model: Any = None, optimizer: Any = None, *, state: 
 
     Save a ``model`` (``nn.Module``) and optionally its ``optimizer``, or any ``state`` dict of
     tensors. ``extra`` is a JSON-serialisable dict stored in the manifest (step, epoch, metrics).
-    It returns ``path``.
+    It returns ``path``. A checkpoint that is already there stays complete until the new one is, so a
+    run that stops while saving can still resume from it.
     """
     rank, world = _rank_world()
     spec = dict(sharding_spec(model)) if model is not None else {}
@@ -147,10 +151,9 @@ def save_sharded(path: str, model: Any = None, optimizer: Any = None, *, state: 
         tensors.update(opt_tensors)
     if rank == 0:
         os.makedirs(path, exist_ok=True)
-        manifest = os.path.join(path, _MANIFEST)
-        if os.path.exists(manifest):
-            os.remove(manifest)  # the old checkpoint is no longer complete once we start overwriting it
     _barrier()
+    # files of their own when a checkpoint is replaced; rank 0 picks the suffix for all ranks
+    suffix = _gather_json(f"-{uuid.uuid4().hex[:8]}" if os.path.exists(os.path.join(path, _MANIFEST)) else "")[0]
     os.makedirs(path, exist_ok=True)
     keys = sorted(tensors)
     local = {}
@@ -165,7 +168,7 @@ def save_sharded(path: str, model: Any = None, optimizer: Any = None, *, state: 
         elif i % world == rank:  # replicated: one writer, chosen round-robin
             local[k] = a
             pieces[k] = {"axis": None, "shape": list(a.shape), "dtype": a.dtype.str}
-    fname = f"rank-{rank:05d}-of-{world:05d}.safetensors"
+    fname = f"rank-{rank:05d}-of-{world:05d}{suffix}.safetensors"
     _write(os.path.join(path, fname), local)
     everyone = _gather_json({"file": fname, "pieces": pieces})
     if rank == 0:
@@ -191,6 +194,11 @@ def save_sharded(path: str, model: Any = None, optimizer: Any = None, *, state: 
         manifest = {"format": _FORMAT, "world_size": world, "tensors": entries, "optimizer_scalars": scalars,
                     "param_groups": groups, "extra": extra or {}}
         _write_text(os.path.join(path, _MANIFEST), json.dumps(manifest, indent=1, sort_keys=True, default=_jsonable))
+        current = {part["file"] for part in everyone}
+        for old in os.listdir(path):  # of the checkpoint just replaced, or of a save that stopped half-way
+            if _SHARD_FILE.fullmatch(old) and old not in current:
+                with contextlib.suppress(OSError):  # Windows: another process still has it open
+                    os.remove(os.path.join(path, old))
     _barrier()
     return path
 
@@ -322,6 +330,8 @@ def load_sharded(path: str, model: Any = None, optimizer: Any = None, *, shard_a
                 part = np.take(full, np.arange(rank * n, (rank + 1) * n), axis=want)
         else:
             part = _assemble(path, e, readers)
+        if part.shape == (1,) and shape == ():  # releases before 0.4 saved 0-d buffers (BatchNorm's counter) so
+            part = part.reshape(())
         if tuple(part.shape) != tuple(shape):
             raise ValueError(f"{name}: checkpoint gives shape {tuple(part.shape)}, the model needs {tuple(shape)}")
         return part

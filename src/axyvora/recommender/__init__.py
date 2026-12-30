@@ -24,11 +24,13 @@ from typing import Any, Iterable, Optional, Sequence
 import numpy as np
 
 from .. import ops as _ops
+from .._state import is_grad_enabled
 from .._tensor import Function, Parameter, Tensor, _make
 from ..nn import functional as F
 from ..nn import init
 from ..nn.modules.layers import Linear
 from ..nn.modules.module import Module, ModuleList
+from ..ops._helpers import check_rows
 
 __all__ = ["SparseEmbedding", "EmbeddingBag", "SparseSGD", "SparseAdagrad", "SparseAdam", "sparse_modules",
            "dense_parameters", "NumericColumn", "CategoricalColumn", "HashedColumn", "BucketizedColumn",
@@ -45,6 +47,7 @@ class _SparseLookup(Function):
 
     @staticmethod
     def forward(ctx, ids, weight, sink):
+        check_rows(ids, len(weight))  # also in jit and exported graphs, which do not run SparseEmbedding.forward
         return weight[ids]
 
     @staticmethod
@@ -87,12 +90,19 @@ class SparseEmbedding(Module):
         self._pending = []
 
     def forward(self, ids: Any) -> Tensor:
-        ids_t = ids if isinstance(ids, Tensor) else _make(np.asarray(ids, dtype=np.int64))
-        if ids_t.dtype.kind not in "iu":
-            raise TypeError("embedding ids must be integers")
-        if ids_t.data.size and (ids_t.data.min() < 0 or ids_t.data.max() >= self.num_embeddings):
+        if not isinstance(ids, Tensor):
+            arr = np.asarray(ids)
+            ids = _make(arr if arr.size else arr.astype(np.int64))  # (an empty list is a float array)
+        if ids.dtype.kind not in "iu":
+            raise TypeError(f"embedding ids must be integers, got {ids.dtype}")
+        if ids.data.size and (ids.data.min() < 0 or ids.data.max() >= self.num_embeddings):
             raise IndexError(f"ids must be in [0, {self.num_embeddings})")
-        return _SparseLookup.apply(ids_t, self.weight, sink=self)
+        w = self.weight
+        if is_grad_enabled() and w.requires_grad and isinstance(w, Parameter):
+            return _SparseLookup.apply(ids, w, sink=self)
+        # No gradient to record (inference, export), or the table was passed in as a plain tensor
+        # (func.functional_call, so ax.grad wants its gradient back): the ordinary embedding op.
+        return F.embedding(ids, w)
 
     def extra_repr(self) -> str:
         return f"{self.num_embeddings}, {self.embedding_dim}, sparse=True"
@@ -102,7 +112,8 @@ class EmbeddingBag(Module):
     """Pooled (sum / mean / max) embeddings of variable-length id lists.
 
     ``forward(ids, mask=None)``: ``ids`` is ``(batch, bag)``; ``mask`` (same shape, 1 = present)
-    marks padding. Uses a :class:`SparseEmbedding` table (``self.table``)."""
+    marks padding. A bag with nothing present gives zeros. Uses a :class:`SparseEmbedding` table
+    (``self.table``)."""
 
     def __init__(self, num_embeddings: int, embedding_dim: int, mode: str = "mean", std: float = 0.01) -> None:
         super().__init__()
@@ -114,11 +125,18 @@ class EmbeddingBag(Module):
     def forward(self, ids: Any, mask: Any = None) -> Tensor:
         e = self.table(ids)  # (B, L, D)
         if mask is None:
-            m = _make(np.ones(e.shape[:2] + (1,), e.dtype))
-        else:
-            m = _make(np.asarray(mask.numpy() if isinstance(mask, Tensor) else mask, dtype=e.dtype)[..., None])
+            if self.mode == "sum" or e.shape[1] == 0:  # an empty bag is a zero vector in every mode
+                return e.sum(axis=1)
+            return e.mean(axis=1) if self.mode == "mean" else e.max(axis=1)
+        m = _ops.as_tensor(mask).astype(e.dtype)  # tensor ops only, so a mask can be a model input in an export
+        if m.ndim != 2 or m.shape[1] != e.shape[1]:
+            raise ValueError(f"mask must have the shape of ids, {e.shape[:2]}, got {m.shape}")
+        m = m[..., None]
         if self.mode == "max":
-            return _ops.where(m > 0, e, float(np.finfo(e.dtype).min)).max(axis=1)
+            if e.shape[1] == 0:
+                return e.sum(axis=1)
+            top = _ops.where(m > 0, e, float(np.finfo(e.dtype).min)).max(axis=1)
+            return _ops.where(m.max(axis=1) > 0, top, 0.0)  # nothing present: zeros, as for sum and mean
         s = (e * m).sum(axis=1)
         return s if self.mode == "sum" else s / _ops.maximum(m.sum(axis=1), 1.0)
 

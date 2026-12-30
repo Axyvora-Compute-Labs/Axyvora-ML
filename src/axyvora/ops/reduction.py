@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .._tensor import Function
-from ._helpers import keepdims_shape, reduced_count, xp_of
+from ._helpers import keepdims_shape, reduced_count, wide, xp_of
 
 
 def _expand_grad(g, x_shape, axis, keepdims):
@@ -103,10 +103,10 @@ class Prod(Function):
 class LogSumExp(Function):
     @staticmethod
     def forward(ctx, x, axis, keepdims):
-        xp = xp_of(x)
-        m = x.max(axis=axis, keepdims=True)
+        xp, h = xp_of(x), wide(x)
+        m = h.max(axis=axis, keepdims=True)
         m = xp.where(xp.isfinite(m), m, 0)
-        out = xp.log(xp.exp(x - m).sum(axis=axis, keepdims=True)) + m
+        out = (xp.log(xp.exp(h - m).sum(axis=axis, keepdims=True)) + m).astype(x.dtype, copy=False)
         if not keepdims:
             out = out.reshape([s for i, s in enumerate(out.shape) if axis is not None and i not in axis]
                               if axis is not None else ())

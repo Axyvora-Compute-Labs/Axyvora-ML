@@ -15,7 +15,7 @@ Example::
 
     tracker = Tracker("experiments")
     with tracker.start_run("mnist", params={"lr": 1e-3}) as run:
-        trainer.fit(loader, epochs=5, callbacks=[TrackingCallback(run)])
+        ax.Trainer(model, opt, callbacks=[TrackingCallback(run)]).fit(loader, epochs=5)
         run.log_model(model, x[:1])
     best = tracker.best_run("mnist", "val_accuracy", mode="max")
 """
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import os
 import platform
 import shutil
@@ -31,6 +32,7 @@ import subprocess
 import threading
 import time
 import uuid
+import warnings
 from typing import Any, Iterator, Optional, Union
 
 from ..train import Callback
@@ -60,6 +62,34 @@ def _jsonable(v: Any) -> Any:
         return str(v)
 
 
+def _read_jsonl(path: str) -> list:
+    """The records of a ``.jsonl`` file (none if there is no file).
+
+    A run may be read while it logs, and a killed process leaves half a line at the end: a last line without its
+    newline that does not parse is left out. Any other line that is not a JSON object is damage. It is skipped
+    with a warning, so that one bad line does not take every run of the experiment with it.
+    """
+    if not os.path.exists(path):
+        return []
+    records, damaged = [], 0
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                damaged += line.endswith("\n")
+                continue
+            if isinstance(rec, dict):
+                records.append(rec)
+            else:
+                damaged += 1
+    if damaged:
+        warnings.warn(f"{path}: skipped {damaged} damaged line(s); the other records were read", stacklevel=3)
+    return records
+
+
 class Run:
     """One training run (create with :meth:`Tracker.start_run`)."""
 
@@ -77,6 +107,10 @@ class Run:
     @property
     def run_id(self) -> str:
         return self.meta["run_id"]
+
+    def _check_running(self) -> None:
+        if self._metrics.closed:
+            raise ValueError(f"run {self.run_id} has ended ({self.meta['status']}): start a new run to log more")
 
     def _save_meta(self) -> None:
         tmp = os.path.join(self.path, "meta.json.part")
@@ -100,8 +134,9 @@ class Run:
             self._save_meta()
 
     def log_metric(self, key: str, value: Any, step: Optional[int] = None) -> None:
-        value = float(value)
+        value, step = float(value), _jsonable(step)
         with self._lock:
+            self._check_running()
             self._metrics.write(json.dumps({"key": key, "value": value, "step": step, "time": time.time()}) + "\n")
             self._metrics.flush()
         if self.writer is not None:
@@ -127,9 +162,10 @@ class Run:
         if lo == hi:
             lo, hi = lo - 0.5, hi + 0.5
         counts, edges = np.histogram(arr, bins=int(bins), range=(lo, hi))
-        rec = {"key": key, "step": step, "time": time.time(), "edges": [float(e) for e in edges],
+        rec = {"key": key, "step": _jsonable(step), "time": time.time(), "edges": [float(e) for e in edges],
                "counts": counts.tolist()}
         with self._lock:
+            self._check_running()
             if self._hist is None:
                 self._hist = open(os.path.join(self.path, "histograms.jsonl"), "a", encoding="utf-8")
             self._hist.write(json.dumps(rec) + "\n")
@@ -202,7 +238,7 @@ class Tracker:
 
     def start_run(self, experiment: str = "default", name: Optional[str] = None, params: Optional[dict] = None,
                   tags: Optional[dict] = None, tensorboard: bool = False) -> Run:
-        if not experiment or os.sep in experiment or experiment.startswith("."):
+        if not experiment or os.sep in experiment or "/" in experiment or experiment.startswith("."):
             raise ValueError(f"invalid experiment name {experiment!r}")
         run_id = _dt.datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         path = os.path.join(self.root, experiment, run_id)
@@ -238,34 +274,31 @@ class Tracker:
     @staticmethod
     def read_metrics(run_path: str, key: Optional[str] = None) -> Union[dict, list]:
         out: dict[str, list] = {}
-        path = os.path.join(run_path, "metrics.jsonl")
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as f:
-                for line in f:
-                    if line.strip():
-                        rec = json.loads(line)
-                        out.setdefault(rec["key"], []).append((rec["step"], rec["value"]))
+        for rec in _read_jsonl(os.path.join(run_path, "metrics.jsonl")):
+            out.setdefault(rec["key"], []).append((rec["step"], rec["value"]))
         return out.get(key, []) if key is not None else out
 
     @staticmethod
     def read_histograms(run_path: str, key: Optional[str] = None) -> Union[dict, list]:
         """``{key: [{"step", "edges", "counts"}, ...]}`` (or the list for one ``key``)."""
         out: dict[str, list] = {}
-        path = os.path.join(run_path, "histograms.jsonl")
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as f:
-                for line in f:
-                    if line.strip():
-                        rec = json.loads(line)
-                        out.setdefault(rec.pop("key"), []).append(rec)
+        for rec in _read_jsonl(os.path.join(run_path, "histograms.jsonl")):
+            out.setdefault(rec.pop("key"), []).append(rec)
         return out.get(key, []) if key is not None else out
 
     def list_runs(self, experiment: Optional[str] = None) -> list[dict]:
-        """Run metadata plus the last value of every metric (``metrics``)."""
+        """Run metadata plus the last value of every metric (``metrics``).
+
+        A run whose ``meta.json`` cannot be read (a full disk, a power cut) is left out with a warning.
+        """
         runs = []
         for path in self._run_dirs(experiment):
-            with open(os.path.join(path, "meta.json"), encoding="utf-8") as f:
-                meta = json.load(f)
+            try:
+                with open(os.path.join(path, "meta.json"), encoding="utf-8") as f:
+                    meta = json.load(f)
+            except ValueError as e:
+                warnings.warn(f"run left out, its meta.json is damaged: {path} ({e})", stacklevel=2)
+                continue
             meta.pop("_t0", None)
             meta["metrics"] = {k: v[-1][1] for k, v in self.read_metrics(path).items()}
             meta["path"] = path
@@ -279,9 +312,14 @@ class Tracker:
         raise KeyError(f"run {run_id!r} not found")
 
     def best_run(self, experiment: str, metric: str, mode: str = "min") -> Optional[dict]:
+        """The finished run with the lowest (``"min"``) or highest (``"max"``) last value of ``metric``.
+
+        Runs where that value is NaN (training diverged) do not count; ``None`` if no run is left.
+        """
         if mode not in ("min", "max"):
             raise ValueError("mode must be 'min' or 'max'")
-        runs = [r for r in self.list_runs(experiment) if metric in r["metrics"] and r["status"] == "FINISHED"]
+        runs = [r for r in self.list_runs(experiment)
+                if r["status"] == "FINISHED" and not math.isnan(r["metrics"].get(metric, math.nan))]
         if not runs:
             return None
         return (min if mode == "min" else max)(runs, key=lambda r: r["metrics"][metric])

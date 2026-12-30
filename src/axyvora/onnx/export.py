@@ -946,7 +946,10 @@ def _getitem(b: _Builder, n: _N) -> str:
             else:
                 v = s[1]
                 starts.append(v)
-                ends.append(v + 1 if (isinstance(v, Sym) or v != -1) else INT64_MAX)
+                if isinstance(v, Sym):  # e.g. x[:, seq - 1]
+                    ends.append(Sym(v.terms + ((1, ()),)))
+                else:
+                    ends.append(v + 1 if v != -1 else INT64_MAX)
                 axes.append(ax_i)
                 steps.append(1)
                 squeeze.append(ax_i)
@@ -1026,6 +1029,9 @@ def _np_dtype(dt: Any, default: np.dtype) -> np.dtype:
 def _full(b: _Builder, n: _N) -> str:
     shape = n.attrs["shape"]
     shape = [shape] if isinstance(shape, (int, np.integer, Sym)) else list(shape)
+    if isinstance(n.attrs["fill_value"], Sym):
+        value = b.cast(b.int_scalar(n.attrs["fill_value"]), np.dtype(np.int64), n.out_dtype)
+        return b.node("Expand", [value, b.ints(shape)])
     value = np.asarray([n.attrs["fill_value"]], dtype=n.out_dtype)
     return b.node("ConstantOfShape", [b.ints(shape)], value=value)
 

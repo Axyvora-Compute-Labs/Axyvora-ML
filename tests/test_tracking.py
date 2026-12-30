@@ -207,6 +207,126 @@ def test_registry_serves_through_model_repository(tmp_path):
         np.testing.assert_allclose(out, model(ax.tensor(x[:3])).numpy(), rtol=1e-5, atol=1e-5)
 
 
+def test_best_run_and_best_version_skip_diverged_models(tmp_path):
+    """NaN compares false with everything, so min() and max() returned it whenever it came first."""
+    tracker = Tracker(str(tmp_path / "exp"))
+    for name, losses in (("diverged", [0.1, np.nan]), ("good", [0.5, 0.2]), ("ok", [0.9, 0.4]), ("inf", [np.inf])):
+        with tracker.start_run("toy", name=name) as run:
+            for step, v in enumerate(losses):
+                run.log_metric("loss", v, step)
+    assert tracker.best_run("toy", "loss")["name"] == "good"
+    assert tracker.best_run("toy", "loss", mode="max")["name"] == "inf"
+    with tracker.start_run("bad") as run:
+        run.log_metric("loss", np.nan)
+    assert tracker.best_run("bad", "loss") is None
+    reg = ModelRegistry(str(tmp_path / "reg"))
+    program = ax.export(nn.Linear(2, 1), ax.ones((1, 2)))
+    for acc in (np.nan, 0.9, 0.5):
+        reg.register("m", program, metrics={"acc": acc, "nan": np.nan})
+    assert reg.best_version("m", "acc")["version"] == 2
+    assert reg.best_version("m", "acc", mode="min")["version"] == 3
+    with pytest.raises(ValueError, match="mode"):  # any other text used to mean "min"
+        reg.best_version("m", "acc", mode="maximum")
+    with pytest.raises(KeyError, match="no version"):
+        reg.best_version("m", "nan")
+
+
+def test_a_damaged_file_does_not_hide_the_other_runs(tmp_path):
+    tracker = Tracker(str(tmp_path))
+    for name in ("a", "b", "c"):
+        with tracker.start_run("toy", name=name) as run:
+            run.log_metric("loss", 1.0, 0)
+            run.log_histogram("w", np.arange(4.0), 0)
+    a, b, c = (r["path"] for r in sorted(tracker.list_runs("toy"), key=lambda r: r["name"]))
+    for file in ("metrics.jsonl", "histograms.jsonl"):  # the process was killed while it wrote its last line
+        with open(os.path.join(a, file), "a", encoding="utf-8") as f:
+            f.write('{"key": "loss", "val')
+    assert [r["metrics"] for r in tracker.list_runs("toy")] == [{"loss": 1.0}] * 3  # no warning either
+    assert len(Tracker.read_histograms(a, "w")) == 1
+    with open(os.path.join(b, "metrics.jsonl"), "ab") as f:  # damage in the middle of the file is worth a warning
+        f.write(b'\xff\xfe{"key"\n17\n{"key": "loss", "value": 0.5, "step": 1, "time": 0.0}\n')
+    with pytest.warns(UserWarning, match=r"metrics\.jsonl: skipped 2 damaged line"):
+        assert Tracker.read_metrics(b, "loss") == [(0, 1.0), (1, 0.5)]
+    with open(os.path.join(c, "meta.json"), "w", encoding="utf-8"):
+        pass  # empty after a power cut
+    with pytest.warns(UserWarning) as caught:
+        assert sorted(r["name"] for r in tracker.list_runs("toy")) == ["a", "b"]
+    assert sorted("meta.json is damaged" in str(w.message) for w in caught) == [False, True]  # and b's metrics
+
+
+def test_logging_steps_from_numpy_and_after_the_end(tmp_path):
+    run = Tracker(str(tmp_path)).start_run("toy")
+    for step in np.arange(2):
+        run.log_metric("loss", np.float32(0.5), step)
+        run.log_histogram("w", np.arange(4.0), step)
+    run.end()
+    assert run.metric_history("loss") == [(0, 0.5), (1, 0.5)]
+    for log in (lambda: run.log_metric("loss", 1.0), lambda: run.log_histogram("w", np.ones(3))):
+        with pytest.raises(ValueError, match="has ended"):
+            log()
+
+
+def test_a_metric_above_the_float32_range_does_not_stop_training(tmp_path):
+    """TensorBoard files hold float32, so packing 1e39 raised OverflowError in the middle of a fit."""
+    from axyvora.onnx._proto import decode
+
+    with Tracker(str(tmp_path)).start_run("toy", tensorboard=True) as run:
+        for step, v in enumerate((1e39, -1e39, 3e38, float("nan"))):
+            run.log_metric("loss", v, step)
+    assert [v for _, v in run.metric_history("loss")][:3] == [1e39, -1e39, 3e38]
+    data, pos, values = open(run.writer.path, "rb").read(), 0, []
+    while pos < len(data):
+        n = struct.unpack("<Q", data[pos:pos + 8])[0]
+        summary = decode("tb.Event", data[pos + 12:pos + 12 + n]).get("summary")
+        values += [v["simple_value"] for v in summary["value"]] if summary else []
+        pos += 16 + n
+    np.testing.assert_array_equal(values, np.array([np.inf, -np.inf, 3e38, np.nan], dtype=np.float32))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no permission bits")
+def test_registered_versions_are_readable_by_other_accounts(tmp_path):
+    """A model server often runs under its own account; folders used to be 0700 whatever the umask."""
+    old = os.umask(0o022)
+    try:
+        reg = ModelRegistry(str(tmp_path / "reg"))
+        v = reg.register("m", ax.export(nn.Linear(2, 1), ax.ones((1, 2))))
+    finally:
+        os.umask(old)
+    folder = os.path.dirname(reg.model_path("m", v))
+    assert os.stat(folder).st_mode & 0o777 == 0o755
+    assert all(os.stat(os.path.join(folder, f)).st_mode & 0o777 == 0o644 for f in os.listdir(folder))
+
+
+def test_two_processes_register_at_once(tmp_path, monkeypatch):
+    """The other process takes the version number between this one's look at the folder and its rename."""
+    program = ax.export(nn.Linear(2, 1), ax.ones((1, 2)))
+    mine, other = ModelRegistry(str(tmp_path)), ModelRegistry(str(tmp_path))
+    rename = os.rename
+
+    def late(src, dst):
+        monkeypatch.setattr(os, "rename", rename)
+        assert other.register("m", program, metrics={"who": 1}) == 1
+        rename(src, dst)
+
+    monkeypatch.setattr(os, "rename", late)
+    assert mine.register("m", program, metrics={"who": 2}, params={"lr": np.float32(0.5)}) == 2
+    assert [(m["version"], m["metrics"]["who"]) for m in mine.list_versions("m")] == [(1, 1.0), (2, 2.0)]
+    assert mine.get("m", 2)["params"] == {"lr": 0.5}
+    assert not [f for f in os.listdir(str(tmp_path / "m")) if f.startswith(".")]  # nothing left behind
+
+
+def test_registry_with_foreign_folders_and_damaged_metadata(tmp_path):
+    reg = ModelRegistry(str(tmp_path / "reg"))
+    reg.register("m", ax.export(nn.Linear(2, 1), ax.ones((1, 2))), stage="production")
+    os.makedirs(str(tmp_path / "reg" / ".git"))
+    assert reg.list_models() == ["m"]
+    assert os.listdir(reg.export_serving_repository(str(tmp_path / "serve"))) == ["m"]
+    with open(str(tmp_path / "reg" / "m" / "1" / "meta.json"), "w", encoding="utf-8") as f:
+        f.write('{"name": "m", "ver')
+    with pytest.raises(RuntimeError, match=r"meta\.json is damaged"):  # never skipped: it may be the production one
+        reg.get("m", stage="production")
+
+
 # --------------------------------------------------------------------------- #
 # drift detection
 # --------------------------------------------------------------------------- #
@@ -301,6 +421,85 @@ def test_inference_monitor_on_live_server(tmp_path):
         assert 'axyvora_monitor_samples_total{model="clf"} 600' in metrics
         with pytest.raises(Exception):
             c._request("GET", "/v1/models/missing/monitoring")
+
+
+def test_features_that_go_missing_are_drift():
+    """An all-NaN live feature made the whole report fail, and half of the values missing went unnoticed."""
+    rng = np.random.default_rng(7)
+    det = DriftDetector({"a": rng.standard_normal(500), "b": rng.standard_normal(500)})
+    b = rng.standard_normal(200)
+    half = np.where(np.arange(200) % 2, np.nan, rng.standard_normal(200))
+    for a, missing in ((np.full(200, np.nan), 1.0), (half, 0.5)):
+        rep = det.detect({"a": a, "b": b})
+        assert rep.drifted == ["a"]
+        assert rep.features["a"]["current_missing"] == missing and rep.features["b"]["current_missing"] == 0
+        json.dumps(rep.to_dict(), allow_nan=False)  # GET .../monitoring sends it to JSON clients
+        rep.to_markdown()
+    # the same share of missing values on both sides is no drift, and neither is a column that never had values
+    gaps = np.where(rng.random(2000) < 0.3, np.nan, rng.standard_normal(2000))
+    det = DriftDetector({"gaps": gaps[:1000], "never": np.full(1000, np.nan)})
+    assert det.detect({"gaps": gaps[1000:], "never": np.full(300, np.nan)}).drifted == []
+    assert det.detect({"gaps": gaps[1000:], "never": np.zeros(300)}).drifted == ["never"]
+    with pytest.raises(ValueError, match="no rows for feature 'gaps'"):
+        det.detect({"gaps": [], "never": []})
+
+
+def test_psi_of_discrete_features_counts_every_level():
+    """The highest level shared a bin with the one below it, so a shift between the two gave a PSI of 0."""
+    ref = np.repeat([0.0, 1.0, 2.0], 300)
+    cur = np.concatenate([np.zeros(300), np.ones(500), np.full(100, 2.0)])
+    expected = sum((q - 1 / 3) * np.log(q * 3) for q in (3 / 9, 5 / 9, 1 / 9))
+    assert drift_mod.psi(ref, cur) == pytest.approx(expected)
+    assert drift_mod.psi(ref, cur, categorical=True) == pytest.approx(expected)
+
+
+def test_small_live_samples_are_not_drift():
+    """The PSI of 100 rows is above 0.2 by chance alone in one of five features (reference of 200 rows)."""
+    rng = np.random.default_rng(5)
+    flagged = [DriftDetector(rng.standard_normal((200, 5))).detect(rng.standard_normal((100, 5))).drifted
+               for _ in range(200)]
+    # nominal: at most 5% of the reports have a false alarm (KS), at most 10% with the PSI rule on top;
+    # 200 reports, so 3 standard deviations are 6.4 points. It was 64%.
+    assert np.mean([bool(f) for f in flagged]) < 0.10 + 0.064
+    moved = DriftDetector(rng.standard_normal((200, 5))).detect(rng.standard_normal((100, 5)) + [1, 0, 0, 0, 0])
+    assert moved.drifted == ["f0"]
+
+
+def test_columns_with_none(tmp_path):
+    """pandas gives object arrays for text and nullable columns with missing values."""
+    det = DriftDetector({"city": np.array(["x", "y", None, "x"] * 50, dtype=object),
+                         "age": np.array([31.0, None, 45, 28.5] * 50, dtype=object)})
+    assert det.categorical == {"city"}  # numbers with gaps are measurements, not 200 categories
+    same = det.detect({"city": np.array(["x", None, "y", "x"] * 20, dtype=object),
+                       "age": np.array([28.5, 31.0, None, 45] * 20, dtype=object)})
+    assert same.drifted == [] and same.features["age"]["reference_missing"] == 0.25
+    gone = det.detect({"city": np.array([None] * 80, dtype=object), "age": np.array([31.0] * 80)})
+    assert gone.drifted == ["city", "age"]
+    # float categories: NaN is one category and has its share
+    a, b = np.array([1.0, np.nan] * 50), np.array([1.0, 1.0, 1.0, np.nan] * 25)
+    assert drift_mod.psi(a, b, categorical=True) == pytest.approx(0.25 * np.log(1.5) - 0.25 * np.log(0.5))
+    assert drift_mod.js_distance(a, a) == 0 and 0 < drift_mod.js_distance(a, b) < 1
+
+
+def test_monitor_reports_and_metrics_survive_missing_features():
+    rng = np.random.default_rng(3)
+    mon = InferenceMonitor(rng.standard_normal((300, 2)), window=200, min_samples=20, report_interval=0)
+    live = rng.standard_normal((200, 2))
+    live[:, 1] = np.nan
+    mon.observe({"input": live})
+    assert mon.report().drifted == ["input[1]"]
+    lines = mon.prometheus('a"b')
+    assert 'axyvora_drift_p_value{model="a\\"b",feature="input[1]"} 0' in lines
+    assert not any("nan" in line.rsplit(" ", 1)[1] for line in lines)
+
+
+def test_a_monitor_that_can_never_report_says_so():
+    ref = np.random.default_rng(0).standard_normal((300, 2))
+    with pytest.raises(ValueError, match="larger than window"):
+        InferenceMonitor(ref, window=50)
+    mon = InferenceMonitor(ref)
+    with pytest.warns(UserWarning, match="Name the reference data like the model's inputs"):
+        mon.observe({"features": ref[:5]})
 
 
 # --------------------------------------------------------------------------- #

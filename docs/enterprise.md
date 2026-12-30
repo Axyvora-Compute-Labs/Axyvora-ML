@@ -14,7 +14,7 @@ tools are in [Supply chain](supplychain.md); this page is the procedure.
 | Air-gapped installs are pinned file by file | bundles carry `requirements.lock` with a SHA-256 per wheel, installed with `pip --no-index --require-hashes` |
 | A bill of materials | `axyvora sbom`: CycloneDX 1.5 with names, versions, purls, licences, authors, hashes and dependencies |
 | No root or administrator rights | everything installs into a virtual environment owned by the user |
-| No telemetry | Axyvora sends nothing anywhere on its own (see [Network connections](#network-connections)) |
+| No telemetry | Axyvora sends nothing anywhere on its own, and switches ONNX Runtime's telemetry off where it uses it (see [Network connections](#network-connections)) |
 | A model file can be rebuilt and compared | with `SOURCE_DATE_EPOCH` set, exported models and firmware bundles are byte-identical for the same weights ([reproducible model files](supplychain.md#reproducible-model-files)) |
 | A model's weights can be inspected before it ships | `axyvora audit MODEL --fail-on critical` as a release gate (NaN or infinite weights fail it); `--diff` against the version in production ([Model audit](audit.md)) |
 | Each use case documents itself | a model card per run: intended use, out-of-scope uses, data, every quality gate with its evidence, limitations, the SHA-256 of each file shipped, seeds and versions ([Use cases](usecases.md#model-cards-and-audit-trail)) |
@@ -104,13 +104,22 @@ Axyvora opens a connection only when you ask for one:
 Importing Axyvora, training, exporting, serving and the viewer open no outbound connection. The
 model server and the viewer listen on `127.0.0.1` unless you choose another address.
 
+**ONNX Runtime has telemetry of its own.** The default install includes ONNX Runtime, whose official builds
+send usage events to Microsoft unless `ORT_DISABLE_TELEMETRY=1` is set before it is imported (its
+`Privacy.md`, read in version 1.32.0). Axyvora sets that variable where it uses ONNX Runtime itself: the
+`onnxruntime` backend of `axyvora.accel` and the ONNX check of `axyvora.library.opcheck`. It cannot do so for
+your own `import onnxruntime`: set the variable for the machine, the container or the service. `--small` and
+`--runtime` installs do not include ONNX Runtime.
+
 ## Where things are written
 
 | What | Where |
 |---|---|
 | The installation | the virtual environment (`~/venvs/axyvora` by default; `--venv` chooses) |
 | Downloaded datasets | `$AXYVORA_DATA`, default `~/.cache/axyvora/datasets` |
+| Compiled kernels (Cython, Pythran, C++ operators) and autotuning results | `$AXYVORA_CACHE_DIR`, default `~/.cache/axyvora` |
 | The Jupyter kernel (with `--jupyter`) | the user's Jupyter data folder |
+| ONNX Runtime's device ID and telemetry database, once something imports it (seen with 1.32.0 on macOS) | `~/Library/Application Support/Microsoft/DeveloperTools/.onnxruntime`; `--small` and `--runtime` do not install ONNX Runtime |
 | Everything else | where your code or the command line says |
 
 ## Reporting a vulnerability

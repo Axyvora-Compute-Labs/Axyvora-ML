@@ -31,7 +31,7 @@ Or from Python: `ax.scaffold.create("rag", "my-search")`.
 ```mermaid
 flowchart LR
     init["axyvora init my-search<br/>--template rag"] --> files["my-search/<br/>pyproject.toml, src/, tests/,<br/>.github/workflows/ci.yml, README.md"]
-    files --> install["pip install -e .[dev]"]
+    files --> install["pip install (Axyvora's release)<br/>pip install -e .[dev]"]
     install --> tests["pytest -q<br/>ruff check ."]
     tests --> push["git push"]
     push --> ci["the project's own CI<br/>Python 3.10 and 3.13"]
@@ -50,11 +50,13 @@ my-search/
 
 The project name becomes the distribution name (`my-search`) and, with dashes turned into
 underscores, the import name (`my_search`). `--name` sets it explicitly; names that would shadow
-a standard-library module or Python keyword are refused. The target directory must be new or
+a standard-library module or Python keyword, or that belong to Axyvora or one of its dependencies
+(`numpy`, `pytest`), are refused. The target directory must be new or
 empty unless you pass `--force`.
 
-Generated projects depend on `axyvora-ml` from PyPI. Before the first PyPI release, install Axyvora
-from a clone first (`pip install -e /path/to/Axyvora-ML`), then the project.
+Generated projects depend on `axyvora-ml`, which is not on PyPI: their README and CI workflow install
+the matching GitHub release first, then the project (`pip install -e ".[dev]"`). An Axyvora that is
+already installed, from a release or from a clone, is used as it is.
 
 ## Tested like the library
 
@@ -78,7 +80,8 @@ A template is a directory `src/axyvora/_templates/<name>/` plus an entry in `TEM
 | `__PROJECT__` | the distribution name | `my-search` |
 | `__PACKAGE__` | the import name | `my_search` |
 | `__TITLE__` | a human-readable title | `My Search` |
-| `__AXYVORA_VERSION__` | the installed Axyvora version | `0.2.0` |
+| `__AXYVORA_VERSION__` | the installed Axyvora version | `0.4.0` |
+| `__AXYVORA_INSTALL__` | what `pip install` needs for that version | `axyvora-ml @ https://...whl` |
 
 Keep a template's tests fast (seconds, not minutes) and meaningful: they should fail if the project
 stops doing its job, not only if it stops importing.

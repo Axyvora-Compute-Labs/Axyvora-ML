@@ -66,6 +66,9 @@ sess = ort.InferenceSession("model.onnx", providers=["CPUExecutionProvider"])
 logits = sess.run(None, {"input": batch})[0]
 ```
 
+ONNX Runtime's official builds send usage events to Microsoft; set `ORT_DISABLE_TELEMETRY=1` in the environment
+before importing it to switch that off ([Network connections](enterprise.md#network-connections)).
+
 ### What the exporter produces
 
 * **Opset 17, IR version 8** (ONNX Runtime ≥ 1.13). Other opsets are rejected with a clear error.
@@ -157,7 +160,7 @@ axyvora serve classifier=model.onnx --port 8080
 
 ### Export (Axyvora op → ONNX)
 
-All 102 inference ops are supported — everything a model built from `axyvora.nn` produces in eval mode:
+Every inference op is supported (`ax.onnx.supported_ops()` lists them) — everything a model built from `axyvora.nn` produces in eval mode:
 
 element-wise math and activations (`Abs` … `Tanh`, `Gelu` exact and tanh, `Silu`, `Softplus`, `LogSigmoid`,
 `Elu`, `LeakyRelu`, `Expm1`, `Log1p`, `Round` with decimals, `Clip`, `NanToNum`, `IsNan`/`IsInf`/`IsFinite`),

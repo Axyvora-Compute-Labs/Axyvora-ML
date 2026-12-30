@@ -16,6 +16,9 @@ order of operations, so results can differ in the last bits).
   becomes the fused, blocked ``Attention`` primitive;
 * :func:`fuse_elementwise` — chains of element-wise ops become one
   :class:`FusedElementwise` node that reuses a single output buffer.
+
+The dtype and shape of every output stay the same too. Where that depends on the dtype or rank of a value,
+a pass uses the types of the graph's inputs (``Graph.input_types``) and skips the rewrite if it cannot tell.
 """
 
 from __future__ import annotations
@@ -97,6 +100,54 @@ def _topo_ok(g: Graph) -> bool:
     return all(o in seen for o in g.outputs)
 
 
+#: ops whose result has the dtype and rank of their first input, if that is floating
+_LIKE_INPUT = {"Relu", "LeakyRelu", "Elu", "Gelu", "Silu", "Sigmoid", "LogSigmoid", "Softplus", "Tanh", "Neg", "Abs",
+               "Exp", "Log", "Log1p", "Expm1", "Sqrt", "Reciprocal", "Sin", "Cos", "Erf", "PowScalar", "Clip",
+               "Softmax", "LogSoftmax", "Cumsum", "Flip", "Pad", "Tril", "Triu", "IndexUpdate", "Copy", "Identity",
+               "StopGradient", "MaxPool2d", "AvgPool2d", "FusedLayerNorm", "FusedRMSNorm"}
+#: ... the dtype of their first input, but another rank
+_RESHAPED = {"GetItem", "Reshape", "BroadcastTo", "Transpose", "Flatten", "Unflatten", "Squeeze", "ExpandDims", "Tile",
+             "Repeat", "TakeAlongAxis", "Mean", "Var", "Sum", "Max", "Min"}
+#: ... the common dtype of their inputs, and the largest rank
+_JOINED = {"Add", "Sub", "Mul", "Div", "Pow", "Maximum", "Minimum", "Where", "Concatenate", "Linear", "MatMul",
+           "Conv2d", "Attention"}
+
+
+def _value_types(g: Graph) -> dict[int, tuple[Optional[np.dtype], Optional[int]]]:
+    """``(dtype, rank)`` of every value, ``None`` where these few rules cannot tell. A pass whose rewrite is exact
+    only for some dtypes or ranks leaves the graph alone when it does not know them."""
+    types: dict[int, tuple] = {v: (np.asarray(c).dtype, np.ndim(c)) for v, c in g.constants.items()}
+    types.update((v, (None, None)) for v in g.inputs)
+    types.update(zip(g.inputs, g.input_types or ()))
+    for n in g.nodes:
+        dtype: Optional[np.dtype] = None
+        rank: Optional[int] = None
+        ins = [types[i] for i in n.inputs]
+        if n.op in _LIKE_INPUT:
+            dtype, rank = ins[0]
+        elif n.op in _RESHAPED:
+            dtype, rank = ins[0]
+            size = n.attrs.get("shape" if n.op in ("Reshape", "BroadcastTo") else "axes")
+            if size is not None:
+                rank = len(size)
+            elif n.op != "Transpose" and not n.attrs.get("keepdims"):
+                rank = None
+        elif n.op in _JOINED:
+            if n.op == "Where":  # its first input is the condition
+                ins = ins[1:]
+            dtypes, ranks = {d for d, _ in ins}, [r for _, r in ins]
+            if None not in dtypes and (len(dtypes) == 1 or 0 not in ranks):
+                dtype = np.result_type(*dtypes)  # NumPy 1 and 2 promote a 0-d array of another dtype differently
+            if n.op == "Linear":
+                del ranks[1]  # the weight's two axes are not the result's
+            if None not in ranks and (n.op != "MatMul" or min(ranks) > 1):
+                rank = max(ranks)
+        elif n.op in ("Cast", "CastNoGrad"):
+            dtype, rank = np.dtype(n.attrs["dtype"]), ins[0][1]
+        types[n.output] = (dtype if dtype is not None and dtype.kind == "f" else None, rank)
+    return types
+
+
 # --------------------------------------------------------------------------- #
 # common subexpression elimination
 # --------------------------------------------------------------------------- #
@@ -129,6 +180,8 @@ def eliminate_common_subexpressions(g: Graph) -> Graph:
 # --------------------------------------------------------------------------- #
 def _per_channel(c: np.ndarray, kind: str, channels: int) -> Optional[np.ndarray]:
     """Constant as a length-``channels`` vector if it broadcasts per output channel, else None."""
+    if kind == "conv" and c.ndim > 4:
+        return None
     if c.ndim == 0 or c.size == 1:
         return np.full(channels, c.reshape(()), dtype=c.dtype)
     if kind == "conv":
@@ -154,6 +207,7 @@ def fold_affine_into_linear(g: Graph) -> Graph:
         changed = False
         idx = _Index(g)
         nxt = _next_id(g)
+        types = _value_types(g)
         for n in g.nodes:
             if n.op not in ("Conv2d", "Linear") or has_sym(n.attrs):
                 continue
@@ -165,11 +219,15 @@ def fold_affine_into_linear(g: Graph) -> Graph:
                 continue
             channels = w.shape[0]
             bias = None
+            rank = 1
             if kind == "linear" and len(n.inputs) > 2:
                 b0 = _const(g, n.inputs[2])
                 if b0 is None:
                     continue
-                bias = b0.astype(np.float64).reshape(-1)
+                if b0.size not in (1, channels) or np.result_type(w.dtype, b0.dtype) != w.dtype:
+                    continue
+                rank = b0.ndim
+                bias = np.broadcast_to(b0.astype(np.float64).reshape(-1), (channels,))
             scale = np.ones(channels, dtype=np.float64)
             shift = np.zeros(channels, dtype=np.float64) if bias is None else bias.copy()
             chain: list[Node] = []
@@ -183,13 +241,15 @@ def fold_affine_into_linear(g: Graph) -> Graph:
                     break
                 const = _const(g, other)
                 vec = None if const is None else _per_channel(const, kind, channels)
-                if vec is None:
-                    break
+                if vec is None or np.result_type(w.dtype, const.dtype) != w.dtype:
+                    break  # a wider constant would widen the result, which the folded weights do not
                 vec = vec.astype(np.float64)
                 first = c.inputs[0] == cur
                 if c.op == "Mul":
                     scale, shift = scale * vec, shift * vec
                 elif c.op == "Div" and first:
+                    if not np.all(vec):
+                        break  # y / 0 is infinite, but infinite weights give NaN
                     scale, shift = scale / vec, shift / vec
                 elif c.op == "Add":
                     shift = shift + vec
@@ -200,22 +260,29 @@ def fold_affine_into_linear(g: Graph) -> Graph:
                 else:  # vec / y is not affine
                     break
                 chain.append(c)
+                rank = max(rank, const.ndim)
                 cur = c.output
             if not chain or (kind == "conv" and len(chain) == 1 and chain[0].op == "Add"):
                 continue  # Conv2d + one bias Add is already the folded (canonical) form
             dt = w.dtype
             shape = (channels,) + (1,) * (w.ndim - 1)
-            new_w = (w.astype(np.float64) * scale.reshape(shape)).astype(dt)
+            with np.errstate(over="ignore", invalid="ignore"):
+                new_w = (w.astype(np.float64) * scale.reshape(shape)).astype(dt)
+                new_b = shift.astype(dt)
+            if not (np.isfinite(new_w).all() and np.isfinite(new_b).all()):
+                continue  # out of the dtype's range: the ops one by one may still be finite
             wid = nxt()
             g.constants[wid] = new_w
             final = chain[-1].output
             if kind == "linear":
                 bid = nxt()
-                g.constants[bid] = shift.astype(dt)
+                # a constant with more axes than the layer's output adds them to the result: then the bias does it
+                extra = 0 if rank <= (types[n.output][1] or 1) else rank - 1
+                g.constants[bid] = new_b.reshape((1,) * extra + (channels,))
                 new_nodes = [_node("Linear", [n.inputs[0], wid, bid], dict(n.attrs), final)]
             else:
                 conv_out, bid = nxt(), nxt()
-                g.constants[bid] = shift.astype(dt).reshape(1, channels, 1, 1)
+                g.constants[bid] = new_b.reshape(1, channels, 1, 1)
                 new_nodes = [_node("Conv2d", [n.inputs[0], wid], dict(n.attrs), conv_out),
                              _node("Add", [conv_out, bid], {}, final)]
             _replace(g, {n.output} | {c.output for c in chain}, n.output, new_nodes)
@@ -233,9 +300,13 @@ def _other(node: Node, v: int) -> Optional[int]:
     return node.inputs[1] if node.inputs[0] == v else node.inputs[0]
 
 
-def _scalar_const(g: Graph, v: Optional[int]) -> Optional[float]:
+def _scalar_const(g: Graph, v: Optional[int], like: Optional[np.dtype]) -> Optional[float]:
+    """The value of a scalar constant that does not change the dtype (``like``, None if unknown) or rank of what
+    it is combined with."""
     c = None if v is None else _const(g, v)
-    return float(c.reshape(())) if c is not None and c.size == 1 else None
+    if c is None or c.size != 1 or c.ndim > 1 or like is None or np.result_type(c.dtype, like) != like:
+        return None
+    return float(c.reshape(()))
 
 
 def _affine_tail(g: Graph, idx: _Index, v: int, nodes: list[Node]) -> tuple[int, Optional[int], Optional[int]]:
@@ -252,7 +323,7 @@ def _affine_tail(g: Graph, idx: _Index, v: int, nodes: list[Node]) -> tuple[int,
     return v, gamma, beta
 
 
-def _match_layernorm(g: Graph, idx: _Index, mean: Node) -> Optional[tuple]:
+def _match_layernorm(g: Graph, idx: _Index, types: dict, mean: Node) -> Optional[tuple]:
     if mean.op != "Mean" or not mean.attrs.get("keepdims") or mean.attrs.get("axis") is None:
         return None
     x, axis = mean.inputs[0], mean.attrs["axis"]
@@ -265,7 +336,7 @@ def _match_layernorm(g: Graph, idx: _Index, mean: Node) -> Optional[tuple]:
     add = idx.single_use(var.output)
     if add is None or add.op != "Add":
         return None
-    eps = _scalar_const(g, _other(add, var.output))
+    eps = _scalar_const(g, _other(add, var.output), types[x][0])
     sq = idx.single_use(add.output)
     rc = idx.single_use(sq.output) if sq is not None and sq.op == "Sqrt" else None
     if eps is None or rc is None or rc.op != "Reciprocal":
@@ -279,7 +350,7 @@ def _match_layernorm(g: Graph, idx: _Index, mean: Node) -> Optional[tuple]:
     return x, axis, eps, gamma, beta, out, nodes
 
 
-def _match_rmsnorm(g: Graph, idx: _Index, sq: Node) -> Optional[tuple]:
+def _match_rmsnorm(g: Graph, idx: _Index, types: dict, sq: Node) -> Optional[tuple]:
     if sq.op != "Mul" or len(sq.inputs) != 2 or sq.inputs[0] != sq.inputs[1]:
         return None
     x = sq.inputs[0]
@@ -289,7 +360,7 @@ def _match_rmsnorm(g: Graph, idx: _Index, sq: Node) -> Optional[tuple]:
     add = idx.single_use(mean.output)
     if add is None or add.op != "Add":
         return None
-    eps = _scalar_const(g, _other(add, mean.output))
+    eps = _scalar_const(g, _other(add, mean.output), types[x][0])
     rt = idx.single_use(add.output)
     rc = idx.single_use(rt.output) if rt is not None and rt.op == "Sqrt" else None
     if eps is None or rc is None or rc.op != "Reciprocal":
@@ -308,12 +379,13 @@ def _match_rmsnorm(g: Graph, idx: _Index, sq: Node) -> Optional[tuple]:
 def fuse_normalization(g: Graph) -> Graph:
     changed = True
     rounds = _bounded(g, "fuse_normalization")
+    types = _value_types(g)
     while changed:
         next(rounds)
         changed = False
         idx = _Index(g)
         for n in g.nodes:
-            m = _match_layernorm(g, idx, n)
+            m = _match_layernorm(g, idx, types, n)
             if m is not None:
                 x, axis, eps, gamma, beta, out, nodes = m
                 ins = [x] + [v for v in (gamma, beta) if v is not None]
@@ -322,7 +394,7 @@ def fuse_normalization(g: Graph) -> Graph:
                 _replace(g, {k.output for k in nodes}, nodes[0].output, [new])
                 changed = True
                 break
-            m = _match_rmsnorm(g, idx, n)
+            m = _match_rmsnorm(g, idx, types, n)
             if m is not None:
                 x, axis, eps, gamma, out, nodes = m
                 new = _node("FusedRMSNorm", [x] + ([gamma] if gamma is not None else []),
@@ -339,6 +411,7 @@ def fuse_normalization(g: Graph) -> Graph:
 def fuse_attention(g: Graph) -> Graph:
     changed = True
     rounds = _bounded(g, "fuse_attention")
+    types = _value_types(g)
     while changed:
         next(rounds)
         changed = False
@@ -361,7 +434,7 @@ def fuse_attention(g: Graph) -> Graph:
             scale = 1.0
             if p is not None and p.op == "Mul" and idx.single_use(p.output) in nodes:
                 for cand in p.inputs:
-                    s = _scalar_const(g, _other(p, cand))
+                    s = _scalar_const(g, _other(p, cand), types[cand][0])
                     if s is not None and idx.prod.get(cand) is not None:
                         scale, v = s, cand
                         nodes.append(p)
@@ -373,11 +446,21 @@ def fuse_attention(g: Graph) -> Graph:
             tr = idx.prod.get(kt)
             if tr is None or tr.op != "Transpose" or idx.single_use(kt) is not p or not _swaps_last_two(tr):
                 continue
-            rank = len(tr.attrs["axes"])  # rank of k (== rank of the scores)
-            if sm.attrs.get("axis") not in (-1, rank - 1):
-                continue
             pv = idx.single_use(sm.output)
             if pv is None or pv.op != "MatMul" or pv.inputs[0] != sm.output:
+                continue
+            # The fused op's result has the dtype of q, k and v, and it always normalises over the last axis: a
+            # wider mask, integer operands or a softmax over another axis are not this pattern.
+            dtype, rank = types[p.output]
+            if dtype is None or rank is None or types[pv.inputs[1]][0] is None or min(
+                    types[v][1] or 0 for v in (q, kt, pv.inputs[1])) < 2:
+                continue
+            if mask is not None:
+                m = np.asarray(g.constants[mask])
+                if m.ndim > rank or m.dtype.kind != "f" or np.result_type(m.dtype, dtype) != dtype \
+                        or np.isneginf(m).all(axis=-1).any():  # nothing to attend to: NaN, but not in the fused op
+                    continue
+            if sm.attrs.get("axis") not in (-1, rank - 1):
                 continue
             nodes += [p, tr, pv]
             ins = [q, tr.inputs[0], pv.inputs[1]] + ([mask] if mask is not None else [])

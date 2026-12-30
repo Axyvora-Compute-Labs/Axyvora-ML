@@ -17,6 +17,7 @@ from __future__ import annotations
 import collections
 import threading
 import time
+import warnings
 from typing import Any, Optional
 
 import numpy as np
@@ -50,6 +51,11 @@ def features_of(arrays: dict[str, Any], kind: str = "input") -> dict[str, np.nda
     return out
 
 
+def _some(names: Any, limit: int = 5) -> str:
+    names = list(names)
+    return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
 class InferenceMonitor:
     """Track live inputs/outputs of a model and report drift (see module docstring).
 
@@ -69,11 +75,16 @@ class InferenceMonitor:
             reference_inputs = {input_name: reference_inputs}
         self.input_name = input_name
         ref = features_of(reference_inputs, "input")
+        self._input_features = set(ref)
         if reference_outputs is not None:
             ref.update(features_of(reference_outputs, "output"))
         self.monitor_outputs = reference_outputs is not None
         self.detector = DriftDetector(ref, **detector_kw)
         self.window, self.min_samples, self.report_interval = int(window), int(min_samples), report_interval
+        if self.min_samples > self.window:
+            raise ValueError(f"min_samples ({self.min_samples}) is larger than window ({self.window}): "
+                             "there would never be a report")
+        self._warned = False
         self._buffers = {k: collections.deque(maxlen=self.window) for k in ref}
         self._lock = threading.Lock()
         self.total = 0
@@ -85,6 +96,12 @@ class InferenceMonitor:
         feats = features_of(inputs, "input")
         if self.monitor_outputs and outputs is not None:
             feats.update(features_of(outputs, "output"))
+        unseen = [k for k in self._buffers if k not in feats and (outputs is not None or k in self._input_features)]
+        if unseen and not self._warned:
+            self._warned = True
+            warnings.warn(f"no drift report is possible: requests have the features {_some(feats)}, but the reference "
+                          f"has {_some(unseen)}. Name the reference data like the model's inputs and outputs "
+                          "({name: array}, or input_name= for one array).", stacklevel=2)
         with self._lock:
             n = 0
             for k, buf in self._buffers.items():
@@ -114,6 +131,9 @@ class InferenceMonitor:
 
     def prometheus(self, model: str) -> list[str]:
         """Prometheus exposition lines for this model's drift gauges."""
+        from ..serving.server import _label
+
+        model = _label(model)
         lines = [f'axyvora_monitor_samples_total{{model="{model}"}} {self.total}']
         rep = self.report()
         if rep is None:
@@ -121,7 +141,7 @@ class InferenceMonitor:
         lines.append(f'axyvora_drift_detected{{model="{model}"}} {int(rep.dataset_drift)}')
         lines.append(f'axyvora_drift_share{{model="{model}"}} {rep.share:.4f}')
         for feat, r in rep.features.items():
-            lab = f'model="{model}",feature="{feat}"'
+            lab = f'model="{model}",feature="{_label(feat)}"'
             lines.append(f"axyvora_drift_psi{{{lab}}} {r['psi']:.6f}")
             lines.append(f"axyvora_drift_p_value{{{lab}}} {r['p_value']:.6g}")
         return lines

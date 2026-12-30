@@ -36,6 +36,12 @@ def norm_dim(axis: int, ndim: int) -> int:
     return axis % ndim if ndim else 0
 
 
+def check_rows(ids: Any, rows: int) -> None:
+    """Refuse negative ids of a table lookup: NumPy counts them from the end and would return some other row."""
+    if ids.size and ids.dtype.kind == "i" and ids.min() < 0:
+        raise IndexError(f"id {int(ids.min())} is not a row of the table: ids must be in [0, {rows})")
+
+
 def keepdims_shape(shape: Sequence[int], axes: Optional[tuple[int, ...]]) -> tuple[int, ...]:
     if axes is None:
         return (1,) * len(shape)
@@ -145,6 +151,14 @@ def xp_of(arr: Any) -> Any:
 
 _F16 = np.dtype(np.float16)
 _F32 = np.dtype(np.float32)
+
+
+def wide(x: Any) -> Any:
+    """A float16 array or tensor in float32, anything else as it is.
+
+    For statistics whose intermediate values need more than float16 has although the result does not: the square
+    of 256 is already infinite there, and 1 + 1e-4 is 1. PyTorch computes these ops in float32 too."""
+    return x.astype(_F32) if x.dtype == _F16 else x
 
 
 def matmul(a: Any, b: Any) -> Any:

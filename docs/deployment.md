@@ -14,7 +14,7 @@ flowchart LR
     axm --> server["axyvora serve<br/>HTTP, gRPC, batching,<br/>versions, auth, metrics"]
     onnx --> ort["ONNX Runtime, TensorRT,<br/>OpenVINO, browsers"]
     onnx --> server
-    runtime["axyvora-runtime<br/>258 kB wheel"] -. "runs" .-> sess & server
+    runtime["axyvora-runtime<br/>450 kB wheel"] -. "runs" .-> sess & server
 ```
 
 ## Export
@@ -26,11 +26,13 @@ prog = ax.export(
     "model.axm",                 # optional: write the file
     input_names=["image"], output_names=["probs"],
     dynamic_batch=True,          # axis 0 of every input becomes the dynamic dimension "batch"
-    dynamic_axes={"tokens": {1: "seq"}},   # more dynamic dimensions
-    metadata={"labels": [...], "version": "2026-12-01"},
+    metadata={"labels": ["cat", "dog", "bird"], "version": "2026-12-01"},
 )
 print(prog.summary())
 ```
+
+`dynamic_axes` names further dynamic dimensions by input and axis: `dynamic_axes={"tokens": {1: "seq"}}`
+for an input called `tokens`.
 
 What happens:
 
@@ -250,16 +252,16 @@ header, which takes 0.7 s to generate. It compiles in 4.3 s with clang (6 s with
 To run or serve exported models on a machine that never trains, build the inference-only wheel:
 
 ```bash
-python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (258 kB)
+python tools/build_runtime.py --outdir dist     # -> dist/axyvora_runtime-<version>-py3-none-any.whl (450 kB)
 pip install dist/axyvora_runtime-*.whl           # depends on numpy only; extras: [grpc], [cuda]
 axyvora serve m=model.axm                         # same CLI
 ```
 
 It installs the same `axyvora` import package with: tensors and op kernels (including int8), `load_model` /
 `InferenceSession` / the graph compiler, the HTTP and gRPC servers and client, the CLI, and ONNX *export* of
-`.axm` files. It omits `nn`, `optim`, `data`, `train`, `ml`, `metrics`, `quantization`, `llm`, `finetune`,
-`tracking`, `distributions`, `ode`, `explain`, `privacy`, `distributed`, `recommender`, `amp` and the ONNX
-*importer*. Importing one of them raises `ModuleNotFoundError` naming the full package. To serve an `.onnx`
+`.axm` files. It omits everything for training and model development (`nn`, `optim`, `data`, `train`, `ml`,
+`quantization`, `llm`, `numeric`, `accel`, `firmware`, `audit` and the like) and the ONNX *importer*;
+`axyvora info --facets` lists what is there. Importing one of them raises `ModuleNotFoundError` naming the full package. To serve an `.onnx`
 file, convert it once with the full package: `axyvora convert model.onnx model.axm`.
 `axyvora.FLAVOR` is `"runtime"` or `"full"`. Install one of the two packages per environment, not both.
 
@@ -305,9 +307,11 @@ Request bodies (JSON):
 ```
 
 Responses: `{"outputs": {"probs": [...]}, "model": "digits", "model_version": "2", "latency_ms": 0.42}` (or
-`{"predictions": [...]}` for `instances`). Errors use proper status codes — 400 invalid input, 404 unknown
-model, 413 body too large, 500 internal — with `{"error": {"code", "message", "request_id"}}`; internal
-details are logged server-side, never returned. Every response carries an `X-Request-ID` header (echoed if
+`{"predictions": [...]}` for `instances`). NaN and infinities, which JSON cannot express, are `null`. Errors
+use proper status codes — 400 invalid input (also a token id outside the vocabulary), 404 unknown model or
+version, 408 body not received in time, 413 body too large, 500 internal, 503 overloaded, 504 no answer in
+time — with `{"error": {"code", "message", "request_id"}}`; internal details are logged server-side, never
+returned. Every response carries an `X-Request-ID` header (echoed if
 the client sent one).
 
 ### Dynamic micro-batching
@@ -315,7 +319,28 @@ the client sent one).
 Concurrent requests with compatible shapes are merged into one batch (up to `--max-batch-size` rows, waiting
 at most `--batch-timeout-ms`), executed once, and split back per request. This raises throughput under load
 at the cost of at most the timeout in added latency. Models exported without a dynamic batch dimension are
-executed request by request.
+executed request by request. So are models whose rows influence each other (in-batch similarities, statistics
+over the batch, recurrent or Transformer layers with the sequence first): when it loads a model, the server
+runs it on a few small random inputs and merges requests only if no row's result changed with the other rows.
+The log says when a model with a dynamic batch is not batched. If a merged batch fails, its requests run again
+one by one, so that one bad request does not fail the others.
+
+A Python callable served as a model must return one row per input row for its requests to be merged; if it
+returns anything else, batching is switched off for it.
+
+### Limits
+
+A client that is too fast, too slow or too large is refused instead of taking the server down:
+
+| Limit | Default | When it is reached |
+|---|---|---|
+| `--max-queue` (`max_queue`) | 1024 requests waiting per model version | 503 with `Retry-After` |
+| `--max-connections` (`max_connections`) | 2048, or what the file descriptor limit allows | idle connections are closed first, then clients that are slow to send; 503 if every connection is being answered |
+| `--max-body-mb` (`max_body_bytes`) | 16 MB per request | 413 |
+| all request bodies in memory | 256 MB, or four times the limit above | 503 |
+| time to send a request | 30 s for the headers; 30 s plus 1 s per 10 kB for the body | the connection is closed; 408 |
+| time to answer | 300 s | 504 |
+| `drain_timeout_s` (Python) | 25 s after `SIGTERM` or `SIGINT` | requests still running are dropped; a second signal stops at once |
 
 ### Python client
 
@@ -471,6 +496,9 @@ export AXYVORA_ADMIN_KEYS=key-for-operators                  # roles: predict + 
 axyvora serve --repository models/ --host 0.0.0.0
 ```
 
+`--api-keys-file` and `--admin-keys-file` read keys from files, one per line; a key file without any key is an
+error, not a server without authentication.
+
 Clients send `Authorization: Bearer <key>` or `X-API-Key: <key>` (gRPC: the same as metadata). Probes and
 `/metrics` stay public by default (`public_paths`). Keys are compared in constant time, only their SHA-256
 digests are held in memory, and access logs name the key (`key-1`), never the secret. Any callable can replace
@@ -529,16 +557,38 @@ The repository ships a `Dockerfile` for a slim serving image:
 
 ```bash
 docker build -t axyvora-serve .
-docker run -p 8080:8080 -v "$PWD/models:/models" axyvora-serve digits=/models/digits.axm
+docker run -p 8080:8080 -v "$PWD/models:/models:ro" axyvora-serve digits=/models/digits.axm
 ```
 
 The container runs as a non-root user, binds `0.0.0.0:8080` and handles `SIGTERM` gracefully (stops
-accepting requests, finishes in-flight batches).
+accepting requests, finishes in-flight batches). Docker kills a container 10 seconds after `docker stop`; use
+`docker stop -t 30` if requests can take longer than that.
+
+## Command line and environment variables
+
+`axyvora` commands exit with 0 on success and with 2 for a wrong argument or an error, which is one line on
+stderr (`error: ...`; with `AXYVORA_TRACEBACK=1`, the traceback). Commands that check something exit with 1 when
+the check fails: `audit --fail-on`, `bundle verify`, `suite doctor` and `firmware`.
+
+| Variable | Read by | Meaning |
+|---|---|---|
+| `AXYVORA_API_KEYS`, `AXYVORA_ADMIN_KEYS` | `axyvora serve` | comma-separated keys, see [Authentication](#authentication) |
+| `AXYVORA_OP_MODULES` | everything that loads model files | your own modules with operators, see [Security notes](#security-notes) |
+| `AXYVORA_CACHE_DIR` | compiled C++ and Cython kernels, `autotune` results | default `~/.cache/axyvora` |
+| `AXYVORA_DATA` | `axyvora.data.datasets` | where downloaded data sets are kept, default `~/.cache/axyvora/datasets` |
+| `AXYVORA_FIRMWARE_KEY` | `axyvora firmware` | key that signs and checks firmware bundles |
+| `AXYVORA_RANK`, `AXYVORA_WORLD_SIZE` | `axyvora.distributed` | set for each worker by `launch` |
+| `AXYVORA_TRACEBACK` | `axyvora` | show the traceback of an error |
+| `ORT_DISABLE_TELEMETRY` | ONNX Runtime | set to `1` by Axyvora ML unless you set it |
+| `SOURCE_DATE_EPOCH` | exports, bundles, wheels | fixed time stamp for byte-identical files |
 
 ## Security notes
 
-* Model and checkpoint files never execute code when loaded (no pickle). ONNX files are parsed by Axyvora's own
-  protobuf decoder; external-data paths that point outside the model's directory are rejected. Still, only serve models you trust:
+* Model and checkpoint files never execute code when loaded: there is no pickle, and an operator name in a file
+  never imports a module. If your model uses your own operators, ship them as an `axyvora.ops`
+  [plugin](extending.md), import their module before loading, or allow it by name for the command-line tools:
+  `AXYVORA_OP_MODULES=my_ops axyvora serve model.axm`. ONNX files are parsed by Axyvora's own protobuf decoder;
+  external-data paths that point outside the model's directory are rejected. Still, only serve models you trust:
   a malicious graph can request large allocations.
 * The server does not terminate TLS and has no rate limiting: run behind a reverse proxy / API gateway for
   those. Enable `APIKeyAuth` (or your own authenticator) whenever the server is reachable beyond localhost;

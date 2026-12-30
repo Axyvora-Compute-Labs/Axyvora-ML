@@ -231,13 +231,17 @@ The one-shot search covers MLPs only.
 
 **Federated and split learning (`ax.federated`).**
 - Aggregation: FedAvg and FedProx, plus robust median and trimmed mean.
-- Secure aggregation with pairwise masks that cancel exactly (no recovery for dropped clients).
-- DP-FedAvg with update clipping and noise; account for the privacy budget with `ax.privacy`.
+- Secure aggregation with pairwise masks that cancel in the sum, up to float64 rounding (no recovery
+  for dropped clients).
+- DP-FedAvg with update clipping and noise that covers the client with the largest weight (FedAvg and
+  FedProx only); account for the privacy budget with `ax.privacy`.
 - Communication is measured in bytes.
 - Split learning exchanges activations and gradients as messages, and gives exactly the same
   gradients as central training.
 
-All of this is a simulation in one process, with real message serialisation.
+All of this is a simulation in one process, with real message serialisation. In particular the masks of
+secure aggregation come from the client ids and the round number: a deployment needs a key agreement
+between the clients instead, so that the server cannot compute them.
 
 ```mermaid
 sequenceDiagram
@@ -252,7 +256,7 @@ sequenceDiagram
     B->>B: clip update, add mask -m_AB
     A->>S: masked update
     B->>S: masked update
-    S->>S: sum the updates (the masks cancel), aggregate by mean, median or trimmed mean, add DP noise
+    S->>S: sum the updates (the masks cancel) and add DP noise, or take the median or trimmed mean
     S->>S: new global weights, bytes sent recorded
 ```
 
@@ -285,7 +289,10 @@ Discrete actions only.
 - Indexes: `FlatIndex` (exact), `IVFIndex` (k-means partitions) and `HNSWIndex` (pure Python: good
   recall, but slow to build and slower than batched exact search at 20k vectors).
 - `VectorStore` adds ids, metadata filters (equality, any-of, or a callable), deletes, and
-  persistence as `.npz` + JSON without pickle.
+  persistence as `.npz` + JSON without pickle. Threads may search it while others change it.
+- Deleted vectors leave memory once there are more than 1,000 of them and they outnumber the live
+  ones. For an HNSW index that `delete` call rebuilds the graph, which takes as long as adding the
+  live vectors again.
 
 No FAISS, Chroma or Qdrant adapters.
 

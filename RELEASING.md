@@ -23,14 +23,14 @@ flowchart LR
 | Helpers | `tools/release.py` (`version`, `bump`, `check`, `notes`, `dev-version`); `tools/homebrew_formula.py` (the formula, from a release's checksum) |
 | Homebrew tap | the repository `OWNER/homebrew-tap`; its contents are prepared in `packaging/homebrew-tap/` |
 
-## Where things stand (checked 2026-12-14)
+## Where things stand (checked 2026-12-28)
 
 | Item | State | What to do |
 |---|---|---|
-| Version | `v0.2.0` tagged and released on 2026-12-09 | the next release: [Every later release](#every-later-release) |
+| Version | `v0.3.0` is the latest release (2026-12-15); 0.4.0 is prepared: version, changelog, docs, packages checked | merge, then tag `v0.4.0`: [Every later release](#every-later-release) |
 | GitHub repository | public (`Axyvora-Compute-Labs/Axyvora-ML`; moved from `vishwas1234567/Axyvora-ML`, whose links redirect) | nothing |
 | Local build | wheel and sdist build; `twine check --strict` and `tools/check_dist.py` pass; both install into clean environments | repeat the local dry run before tagging |
-| Homebrew tap repository | `vishwas1234567/homebrew-tap`, public, holds the 0.2.0 formula; it did not move with the repository | nothing |
+| Homebrew tap repository | `vishwas1234567/homebrew-tap`, public; it still holds the 0.2.0 formula, so `brew install` gives 0.2.0 | copy `axyvora-ml.rb` from the newest release into `Formula/` ([step 4](#every-later-release)) |
 | `HOMEBREW_TAP_REPO` variable | not set: the workflow then assumes `Axyvora-Compute-Labs/homebrew-tap`, which does not exist | `gh variable set HOMEBREW_TAP_REPO --body vishwas1234567/homebrew-tap --repo Axyvora-Compute-Labs/Axyvora-ML` |
 | `HOMEBREW_TAP_TOKEN` secret | not set | optional: lets the workflow update the tap (step 5) |
 | `PUBLISH_TO_PYPI` variable | not set: nothing goes to PyPI | leave it, or follow the appendix |
@@ -135,7 +135,9 @@ brew install axyvora-ml && brew test axyvora-ml
 
 1. Keep `CHANGELOG.md` current: every user-facing change goes under `## [Unreleased]` in its pull
    request (Added, Changed, Deprecated, Removed, Fixed, Security).
-2. `python tools/release.py bump X.Y.Z` on a branch, pull request, merge.
+2. `python tools/release.py bump X.Y.Z` on a branch, pull request, merge. For a final release it also moves the
+   install commands in `README.md`, `INSTALL.md` and the docs to the new version, and `release.py check` fails if one
+   of them names another release. Text such as "from 0.3.0" stays.
 3. `git tag -a vX.Y.Z -m "Axyvora ML X.Y.Z" && git push origin vX.Y.Z`.
 4. Without `HOMEBREW_TAP_TOKEN`: copy `axyvora-ml.rb` from the release into the tap's `Formula/`.
 5. Record the release, so later releases are tested against it: its reference models

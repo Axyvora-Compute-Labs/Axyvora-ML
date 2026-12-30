@@ -26,13 +26,13 @@ Both provide `import axyvora` in the same folder, so install one of them per env
 From a release tag (recommended: the version is fixed):
 
 ```bash
-pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0"
+pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.4.0"
 ```
 
 From the release files, without git (the wheel is pure Python and installs anywhere):
 
 ```bash
-pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
 ```
 
 The newest commit on `main` (not a release):
@@ -44,18 +44,18 @@ pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML
 Extras go before the `@`:
 
 ```bash
-pip install "axyvora-ml[cpu,ml] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0"
+pip install "axyvora-ml[cpu,ml] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.4.0"
 ```
 
 In a `requirements.txt`, the same lines work as written:
-`axyvora-ml[cpu] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0`.
+`axyvora-ml[cpu] @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.4.0`.
 
 ### Checking a download
 
 Each release has a `SHA256SUMS` file. To install from files you have checked:
 
 ```bash
-v=0.3.0
+v=0.4.0
 base=https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v$v
 curl -LO "$base/axyvora_ml-$v-py3-none-any.whl" -LO "$base/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS      # macOS: shasum -a 256 --check --ignore-missing
@@ -119,7 +119,7 @@ Install into the Python the notebook's kernel runs, with `%pip` in a cell (`!pip
 Python), then restart the kernel, which keeps the version it imported before:
 
 ```python
-%pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+%pip install "https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
 ```
 
 To use an environment of your own as a kernel, run `python -m pip install ipykernel` and
@@ -138,6 +138,12 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
+To use a checkout without changing it, `pip install .` (or `uv pip install .`) installs a copy. After
+`git pull`, or `git checkout` of another version, run the same command again: it installs exactly the
+files of the version checked out, and never writes into the folder. Up to 0.3.0, pip left a `build`
+folder in the checkout, and files of the version built there went into the next one: before installing
+from a checkout of 0.3.0 or older, delete `build`.
+
 ## Upgrading and uninstalling
 
 | | pip | Homebrew |
@@ -145,7 +151,8 @@ pytest -q
 | upgrade | run the `pip install` line again with the newer tag (`--upgrade` for an untagged URL) | `brew update && brew upgrade axyvora-ml` |
 | uninstall | `pip uninstall axyvora-ml` | `brew uninstall axyvora-ml`, then `brew untap vishwas1234567/tap` |
 
-Check what is installed with `axyvora --version` or `python -m axyvora info`.
+Check what is installed with `axyvora --version` or `python -m axyvora info`. [Upgrading](migration.md) lists what
+can behave differently in a new version.
 
 ## Troubleshooting
 

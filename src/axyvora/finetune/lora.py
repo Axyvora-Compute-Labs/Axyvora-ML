@@ -162,8 +162,8 @@ class LoRALinear(Module):
             raise ValueError(f"row_adapters has {names.shape[0]} rows, the input has {flat.shape[0]}")
         rows_all, parts = [], []
         for name in {n for n in names.tolist() if n is not None}:
-            if name not in self.adapters:
-                raise KeyError(f"unknown LoRA adapter {name!r}; available: {list(self.adapters._modules)}")
+            if name not in self.adapters:  # this adapter does not target this layer
+                continue
             rows = np.flatnonzero(names == name)
             parts.append(self.adapters[name].delta(flat[_ops.as_tensor(rows)], False))
             rows_all.append(rows)
@@ -221,6 +221,10 @@ def apply_lora(model: Module, targets: Union[str, Sequence[str]] = ("q_proj", "v
     """
     cfg = LoRAConfig(r, alpha, dropout, targets)
     found = 0
+    before = list(lora_modules(model))
+    if any(adapter_name in m.adapters for _, m in before):
+        raise ValueError(f"adapter {adapter_name!r} already exists")
+    in_use = any(m.active is not None for _, m in before)
     for name, module in list(model.named_modules()):
         for child_name, child in list(module._modules.items()):
             full = f"{name}.{child_name}" if name else child_name
@@ -232,6 +236,10 @@ def apply_lora(model: Module, targets: Union[str, Sequence[str]] = ("q_proj", "v
                 found += 1
     if not found:
         raise ValueError(f"no nn.Linear module matches {cfg.targets}")
+    if in_use:  # another adapter is active: layers it does not cover must not run the new one with it
+        for _, m in lora_modules(model):
+            if m.active == adapter_name:
+                m.active = None
     model.__dict__.setdefault("_lora_configs", {})[adapter_name] = cfg
     if freeze_base:
         mark_only_lora_trainable(model)
@@ -255,11 +263,12 @@ def lora_state_dict(model: Module, adapter_name: str = "default") -> dict[str, n
 
 
 def set_adapter(model: Module, adapter_name: Optional[str]) -> None:
-    """Activate ``adapter_name`` in every LoRA layer (``None`` = base model only)."""
-    for _, m in lora_modules(model):
-        if adapter_name is not None and adapter_name not in m.adapters:
-            raise KeyError(f"adapter {adapter_name!r} not found in every LoRA layer")
-        m.active = adapter_name
+    """Activate ``adapter_name`` (``None`` = base model only). Layers it does not target run the base weights."""
+    layers = [m for _, m in lora_modules(model)]
+    if adapter_name is not None and not any(adapter_name in m.adapters for m in layers):
+        raise KeyError(f"the model has no adapter {adapter_name!r}")
+    for m in layers:
+        m.active = adapter_name if adapter_name in m.adapters else None
 
 
 def add_adapter(model: Module, adapter_name: str, **kwargs: Any) -> Module:
@@ -369,6 +378,10 @@ class multi_adapter_batch:  # noqa: N801 - context manager
         self.model, self.rows = model, np.asarray(list(rows), dtype=object)
 
     def __enter__(self) -> Module:
+        known = {n for _, m in lora_modules(self.model) for n in m.adapters._modules}
+        unknown = {n for n in self.rows.tolist() if n is not None} - known
+        if unknown:
+            raise KeyError(f"unknown LoRA adapter {sorted(unknown)[0]!r}; available: {sorted(known)}")
         for _, m in lora_modules(self.model):
             m.row_adapters = self.rows
         return self.model

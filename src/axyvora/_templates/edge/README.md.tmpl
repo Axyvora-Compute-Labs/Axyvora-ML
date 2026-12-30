@@ -24,10 +24,11 @@ python -m pip install --upgrade pip   # pip install -e needs pip 21.3 or newer
 pip install "__AXYVORA_INSTALL__"   # Axyvora ML, from its GitHub release (it is not on PyPI)
 pip install -e ".[dev]"
 
+export AXYVORA_FIRMWARE_KEY=change-me              # signs the update bundle (leave it out: an unsigned bundle)
 python -m __PACKAGE__.build --target cortex-m4f    # artifacts/report.json, artifacts/firmware/, artifacts/gesture.axfw
 make -C artifacts/firmware test                    # compile and run the host test with your C compiler
 axyvora firmware targets                           # the device budgets
-AXYVORA_FIRMWARE_KEY=... axyvora firmware check artifacts/gesture.axfw
+axyvora firmware check artifacts/gesture.axfw      # hashes and signature
 pytest -q
 ```
 

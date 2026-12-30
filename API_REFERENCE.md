@@ -36,6 +36,9 @@ Generated from the code by `python tools/gen_api_reference.py` — every public 
 * [`axyvora.rl`](#axyvorarl) — Reinforcement learning: environments, replay buffer, DQN, PPO
 * [`axyvora.federated`](#axyvorafederated) — Federated (FedAvg/FedProx, secure aggregation, DP) and split learning
 * [`axyvora.multimodal`](#axyvoramultimodal) — Vision Transformer, text encoder, CLIP
+* [`axyvora.quantum`](#axyvoraquantum) — Quantum machine learning: circuits, hybrid layers, VQE, QAOA, kernels, noise
+* [`axyvora.quantum.library`](#axyvoraquantumlibrary) — Ready-made circuits and Hamiltonians
+* [`axyvora.quantum.qasm`](#axyvoraquantumqasm) — OpenQASM export and import
 * [`axyvora.synthetic`](#axyvorasynthetic) — Synthetic tabular data, SMOTE, fidelity / utility / privacy metrics
 * [`axyvora.deploy`](#axyvoradeploy) — Export to .axm and the inference runtime
 * [`axyvora.onnx`](#axyvoraonnx) — ONNX export and import
@@ -229,7 +232,7 @@ Top level: tensors, creation and math ops, transforms, I/O.
 | `negative` | `negative(x: Any) -> Tensor` |  |
 | `no_grad` | `no_grad() -> None` | Disable gradient recording (context manager or decorator). |
 | `nonzero` | `nonzero(x: Any) -> tuple[Tensor, ...]` | Eager-only: indices of non-zero entries (data-dependent shape). |
-| `norm` | `norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` | Vector p-norms / Frobenius norm (differentiable). |
+| `norm` | `norm(x: Any, ord: Any = None, axis: Any = None, keepdims: bool = False, **kw: Any) -> Tensor` | Vector p-norms / Frobenius norm (differentiable; the gradient of the norm of a zero vector is 0). |
 | `norm_axis` | `norm_axis(axis: Any, ndim: int) -> Optional[tuple[int, ...]]` | Normalise ``axis`` (None, int or sequence) to ``None`` or a sorted tuple. |
 | `norm_dim` | `norm_dim(axis: int, ndim: int) -> int` |  |
 | `not_equal` | `not_equal(a: Any, b: Any) -> Tensor` |  |
@@ -442,7 +445,7 @@ Functional versions of layers and losses.
 | `dropout` | `dropout(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None) -> Tensor` | Inverted dropout: zero entries with probability ``p`` and rescale by ``1/(1-p)``. |
 | `dropout2d` | `dropout2d(x: Tensor, p: float = 0.5, training: bool = True, key: Any = None) -> Tensor` | Drop whole channels of an ``(N, C, H, W)`` tensor. |
 | `elu` | `elu(x: Tensor, alpha: float = 1.0) -> Tensor` |  |
-| `embedding` | `embedding(ids: Any, weight: Tensor, padding_idx: Optional[int] = None) -> Tensor` |  |
+| `embedding` | `embedding(ids: Any, weight: Tensor, padding_idx: Optional[int] = None) -> Tensor` | Rows of ``weight`` by id. Ids outside of ``[0, len(weight))`` raise ``IndexError``; the row ``padding_idx`` (counted from the end if negative) is looked up like any other but gets no gradient. |
 | `gaussian_nll_loss` | `gaussian_nll_loss(input: Tensor, target: Any, var: Tensor, eps: float = 1e-06, reduction: str = mean, full: bool = False) ->...)` |  |
 | `gelu` | `gelu(x: Tensor, approximate: str = none) -> Tensor` |  |
 | `global_avg_pool2d` | `global_avg_pool2d(x: Tensor) -> Tensor` | ``(N, C, H, W) -> (N, C)``. |
@@ -883,14 +886,14 @@ Graph neural networks: GCN, GraphSAGE, GAT, pooling.
 
 | Name | Signature | Summary |
 |---|---|---|
-| `add_self_loops` | `add_self_loops(edge_index: np.ndarray, num_nodes: int, edge_weight: Optional[np.ndarray] = None, fill: float = 1.0) -> tu...)` |  |
+| `add_self_loops` | `add_self_loops(edge_index: np.ndarray, num_nodes: int, edge_weight: Optional[np.ndarray] = None, fill: float = 1.0) -> tu...)` | One self-loop per node, with weight ``fill``; a weighted loop that is already there keeps its weight. |
 | `batch_graphs` | `batch_graphs(graphs: Sequence[Graph]) -> Graph` | Disjoint union of several graphs; ``batch[i]`` is the graph of node ``i``. |
 | `GATConv` | `GATConv(in_features: int, out_features: int, heads: int = 1, concat: bool = True, negative_slope: float = 0.2, sel...)` | Base class for all neural-network modules. |
 | `gcn_norm` | `gcn_norm(g: Graph, self_loops: bool = True, dtype: Any = <class numpy.float32>) -> _sp.SparseTensor` | ``D^-1/2 (A [+ I]) D^-1/2`` as a sparse matrix (target rows, source columns); cached on the graph. |
 | `GCNConv` | `GCNConv(in_features: int, out_features: int, bias: bool = True, self_loops: bool = True) -> None` | Base class for all neural-network modules. |
-| `global_add_pool` | `global_add_pool(x: Tensor, batch: np.ndarray, num_graphs: Optional[int] = None) -> Tensor` |  |
-| `global_max_pool` | `global_max_pool(x: Tensor, batch: np.ndarray, num_graphs: Optional[int] = None) -> Tensor` |  |
-| `global_mean_pool` | `global_mean_pool(x: Tensor, batch: np.ndarray, num_graphs: Optional[int] = None) -> Tensor` |  |
+| `global_add_pool` | `global_add_pool(x: Tensor, batch: Optional[np.ndarray] = None, num_graphs: Optional[int] = None) -> Tensor` |  |
+| `global_max_pool` | `global_max_pool(x: Tensor, batch: Optional[np.ndarray] = None, num_graphs: Optional[int] = None) -> Tensor` |  |
+| `global_mean_pool` | `global_mean_pool(x: Tensor, batch: Optional[np.ndarray] = None, num_graphs: Optional[int] = None) -> Tensor` |  |
 | `Graph` | `Graph(edge_index: np.ndarray, num_nodes: int, x: Any = None, y: Any = None, edge_weight: Optional[np.ndarray] = ...)` | Graph(edge_index: 'np.ndarray', num_nodes: 'int', x: 'Any' = None, y: 'Any' = None, edge_weight: 'Optional[np.ndarray]' = None, batch: 'Optional[np.ndarray]' = None, num_graphs: 'int' = 1) |
 | `SAGEConv` | `SAGEConv(in_features: int, out_features: int, aggr: str = mean, root_weight: bool = True) -> None` | Base class for all neural-network modules. |
 | `segment_softmax` | `segment_softmax(scores: Tensor, index: np.ndarray, n: int) -> Tensor` | Softmax of ``scores`` (``(E, ...)``) over entries that share the same ``index`` (``(E,)``). |
@@ -955,7 +958,7 @@ Federated (FedAvg/FedProx, secure aggregation, DP) and split learning.
 | `Client` | `Client(client_id: int, data: tuple, byzantine: bool = False) -> None` | A data holder. ``data`` is an ``(x, y)`` tuple of arrays; ``byzantine`` clients send garbage (for tests). |
 | `FederatedServer` | `FederatedServer(model_fn: Callable[[], Any], aggregator: str = fedavg, mu: float = 0.01, trim_fraction: float = 0.2, loss_...)` |  |
 | `pack` | `pack(arrays: dict[str, np.ndarray]) -> bytes` | Serialise named arrays (the wire format: ``.npz`` without pickle). |
-| `pairwise_masks` | `pairwise_masks(client_ids: Sequence[int], shapes: dict[str, tuple], round_seed: int, scale: float = 1.0) -> dict[int, dic...)` | Masks that cancel in the sum: client ``i`` adds ``m_ij`` for ``j > i`` and subtracts ``m_ji`` for ``j < i``. |
+| `pairwise_masks` | `pairwise_masks(client_ids: Sequence[int], shapes: dict[str, tuple], round_seed: int, scale: Optional[float] = 1.0) -> dic...)` | Masks that cancel in the sum: client ``i`` adds ``m_ij`` for ``j > i`` and subtracts ``m_ji`` for ``j < i``. |
 | `SplitClient` | `SplitClient(model: Any, optimizer: Any) -> None` | The data owner's half of a split model: computes and sends cut-layer activations. |
 | `SplitServer` | `SplitServer(model: Any, optimizer: Any, loss_fn: Callable) -> None` | The server's half: finishes the forward pass, computes the loss, returns the activation gradient. |
 | `unpack` | `unpack(data: bytes) -> dict[str, np.ndarray]` |  |
@@ -972,6 +975,74 @@ Vision Transformer, text encoder, CLIP.
 | `PatchEmbed` | `PatchEmbed(img_size: int, patch_size: int, in_channels: int, dim: int) -> None` | Base class for all neural-network modules. |
 | `TextEncoder` | `TextEncoder(vocab_size: int, dim: int = 128, depth: int = 2, heads: int = 4, max_len: int = 64, mlp_ratio: float = 2.0...)` | Base class for all neural-network modules. |
 | `VisionTransformer` | `VisionTransformer(img_size: int = 32, patch_size: int = 4, in_channels: int = 3, dim: int = 128, depth: int = 4, heads: int ...)` | Base class for all neural-network modules. |
+
+## axyvora.quantum
+
+Quantum machine learning: circuits, hybrid layers, VQE, QAOA, kernels, noise.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `Angle` | `Angle(terms: dict) -> None` | A gate angle: a polynomial in the entries of :class:`Param` s, such as ``2 * w[0] + 1`` or ``x[0] * x[1]``. |
+| `angle_encoding` | `angle_encoding(qc: Circuit, x: Any, rotation: str = y) -> Circuit` | One rotation per qubit, with the features as angles. |
+| `Circuit` | `Circuit(n_qubits: int) -> None` | A quantum circuit on ``n_qubits`` qubits, all starting in ``\|0>``. |
+| `CircuitError` | `CircuitError(/, *args, **kwargs)` | A circuit, observable or program is invalid. |
+| `CircuitFunction` | `CircuitFunction(circuit: Circuit, measure: str, squeeze: bool, shots: Optional[int], seed: Optional[int], initial_state: b...)` | A circuit with a measurement: call it with one tensor per parameter (by name, or in order). |
+| `classical_shadow` | `classical_shadow(circuit: Circuit, snapshots: int = 1000, seed: Optional[int] = None, **params: Any) -> ClassicalShadow` | Measure every qubit of ``circuit`` in a random basis, ``snapshots`` times (Huang, Kueng and Preskill 2020). |
+| `ClassicalShadow` | `ClassicalShadow(bases: np.ndarray, bits: np.ndarray) -> None` | Measurements of one circuit in random bases, from which any observable can be estimated afterwards. |
+| `entanglement_entropy` | `entanglement_entropy(state: Any, wires: Sequence[int]) -> float` | The von Neumann entropy, in bits, of the qubits ``wires``. |
+| `fidelity` | `fidelity(a: Any, b: Any) -> float` | How alike two states are, from 0 to 1: ``\|<a\|b>\|**2``, and Uhlmann's fidelity for density matrices. |
+| `fold` | `fold(circuit: Circuit, scale: int) -> Circuit` | The same computation with ``scale`` (odd) times as many gates: ``C (C^-1 C) (C^-1 C) ...``. |
+| `gradient_variance` | `gradient_variance(function: CircuitFunction, samples: int = 200, seed: Optional[int] = None, **fixed: Any) -> dict` | The variance of every angle's gradient over random parameters: a test for barren plateaus. |
+| `I` | `I(qubit: int = 0) -> Observable` | The identity (``qubit`` is accepted for symmetry and has no effect). |
+| `kernel_matrix` | `kernel_matrix(feature_map: Circuit, a: Any, b: Any = None) -> np.ndarray` | The fidelity kernel ``\|<phi(a_i) \| phi(b_j)>\|**2`` of a circuit with one parameter, the data point. |
+| `metric_tensor` | `metric_tensor(function: CircuitFunction, **params: Any) -> np.ndarray` | The Fubini-Study metric of a noiseless circuit's state with respect to all its parameters. |
+| `minimize` | `minimize(function: CircuitFunction, params: Optional[dict] = None, steps: int = 200, lr: float = 0.1, optimizer: An...)` | Minimise a circuit's (single) expectation value over all its parameters, in float64. |
+| `NoiseModel` | `NoiseModel(one_qubit: float = 0.0, two_qubit: float = 0.0, amplitude_damping: float = 0.0, phase_damping: float = 0.0...)` | Errors after every gate and before measurement. |
+| `Observable` | `Observable(terms: Any = ()) -> None` | A linear combination of Pauli words; build it from :func:`X`, :func:`Y`, :func:`Z` and :func:`I`. |
+| `Param` | `Param(name: str, shape: Union[int, Sequence[int]] = ()) -> None` | A named array of circuit parameters: ``w = Param("w", (2, 3))``, then ``w[0, 1]`` in a gate. |
+| `pauli` | `pauli(word: str, wires: Optional[Sequence[int]] = None) -> Observable` | A Pauli word from letters: ``pauli("XZ", [0, 2])``, or ``pauli("XIZ")`` for qubits 0, 1, 2. |
+| `purity` | `purity(state: Any) -> float` | ``Tr(rho**2)``: 1 for a pure state, ``1 / 2**n`` for the completely mixed one. |
+| `qaoa` | `qaoa(edges: Sequence[tuple], n_nodes: Optional[int] = None, layers: int = 2, shots: int = 1024, seed: Optional[...)` | MaxCut with the quantum approximate optimisation algorithm. ``edges`` are ``(a, b)`` or ``(a, b, weight)``. |
+| `QuantumKernelClassifier` | `QuantumKernelClassifier(feature_map: Any = None, alpha: float = 0.01, kernel: Optional[Callable] = None) -> None` | Classification by kernel ridge regression on a quantum kernel, one output per class. |
+| `QuantumLayer` | `QuantumLayer(function: CircuitFunction, input: Optional[str] = x, weights: Optional[dict] = None) -> None` | A :class:`~axyvora.quantum.CircuitFunction` as a layer. |
+| `reduced_density_matrix` | `reduced_density_matrix(state: Any, wires: Sequence[int]) -> np.ndarray` | The state of the qubits ``wires`` alone, in that order: the partial trace over all others. |
+| `strongly_entangling` | `strongly_entangling(qc: Circuit, w: Any) -> Circuit` | Layers of any rotation on every qubit and a ring of ``cx`` gates with growing reach (Schuld et al., Phys. Rev. A 101, 2020). ``w`` has shape ``(layers, n_qubits, 3)``. |
+| `VariationalLayer` | `VariationalLayer(n_qubits: int, layers: int = 2, encoding: str = y, ansatz: str = strong, reupload: bool = False, shots: Op...)` | ``n_qubits`` features in, one ``<Z>`` per qubit out, through a trainable circuit. |
+| `vqe` | `vqe(hamiltonian: Observable, ansatz: Circuit, **options: Any) -> VQEResult` | Variational quantum eigensolver: the lowest energy the ``ansatz`` reaches, an upper bound of the ground-state energy (:meth:`.Observable.ground_state` gives the exact one for small systems). Options are those of :func:`minimize`. |
+| `X` | `X(qubit: int) -> Observable` | Pauli X on ``qubit``. |
+| `Y` | `Y(qubit: int) -> Observable` | Pauli Y on ``qubit``. |
+| `Z` | `Z(qubit: int) -> Observable` | Pauli Z on ``qubit``: +1 for ``\|0>``, -1 for ``\|1>``. |
+| `zero_noise_extrapolation` | `zero_noise_extrapolation(circuit: Circuit, observables: Any, model: NoiseModel, scales: Sequence[int] = (1, 3, 5), degree: int = 2)...)` | Expectation values extrapolated to zero gate noise: a differentiable function of the parameters. |
+| `zz_feature_map` | `zz_feature_map(qc: Circuit, x: Any, reps: int = 2) -> Circuit` | The feature map of Havlicek et al. (Nature 567, 2019): ``H``, phases ``2 x_i`` and ``2 (pi - x_i)(pi - x_j)`` for every pair, repeated. |
+
+## axyvora.quantum.library
+
+Ready-made circuits and Hamiltonians.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `angle_encoding` | `angle_encoding(qc: Circuit, x: Any, rotation: str = y) -> Circuit` | One rotation per qubit, with the features as angles. |
+| `entangle` | `entangle(qc: Circuit, pattern: str = ring, gate: str = cx, reach: int = 1) -> Circuit` | Two-qubit gates between qubits ``reach`` apart: ``linear``, ``ring`` (closed) or ``full`` (all pairs). |
+| `grover` | `grover(n_qubits: int, marked: Iterable[str], iterations: Optional[int] = None) -> Circuit` | Grover search for the ``marked`` bit strings; the default number of iterations is the best one. |
+| `heisenberg` | `heisenberg(n_qubits: int, j: float = 1.0, periodic: bool = False) -> Observable` | Heisenberg chain: ``j sum (X X + Y Y + Z Z)`` over neighbours. |
+| `hydrogen` | `hydrogen() -> Observable` | Molecular hydrogen at 0.735 angstrom in the STO-3G basis on 2 qubits (parity mapping), in hartree. |
+| `ising` | `ising(n_qubits: int, j: float = 1.0, field: float = 1.0, periodic: bool = False) -> Observable` | Transverse-field Ising chain: ``-j sum Z_i Z_(i+1) - field sum X_i``. |
+| `maxcut` | `maxcut(edges: Sequence[tuple]) -> Observable` | The size of a cut, ``sum w (1 - Z_a Z_b) / 2`` over edges ``(a, b)`` or ``(a, b, weight)``. |
+| `qft` | `qft(n_qubits: int) -> Circuit` | The quantum Fourier transform: ``\|j> -> sum_k exp(2 pi i j k / 2**n) \|k> / 2**(n/2)``. |
+| `real_amplitudes` | `real_amplitudes(qc: Circuit, w: Any, pattern: str = ring) -> Circuit` | ``ry`` on every qubit and entangling ``cx`` gates, once per row of ``w`` ``(layers, n_qubits)``. |
+| `strongly_entangling` | `strongly_entangling(qc: Circuit, w: Any) -> Circuit` | Layers of any rotation on every qubit and a ring of ``cx`` gates with growing reach (Schuld et al., Phys. Rev. A 101, 2020). ``w`` has shape ``(layers, n_qubits, 3)``. |
+| `strongly_entangling_shape` | `strongly_entangling_shape(n_qubits: int, layers: int) -> tuple` | The shape of the weights of :func:`strongly_entangling`. |
+| `trotter` | `trotter(qc: Circuit, hamiltonian: Observable, time: Any, steps: int = 1, order: int = 2) -> Circuit` | Time evolution ``exp(-i H time)``, split into ``steps`` products of one rotation per term of ``H``. |
+| `zz_feature_map` | `zz_feature_map(qc: Circuit, x: Any, reps: int = 2) -> Circuit` | The feature map of Havlicek et al. (Nature 567, 2019): ``H``, phases ``2 x_i`` and ``2 (pi - x_i)(pi - x_j)`` for every pair, repeated. |
+
+## axyvora.quantum.qasm
+
+OpenQASM export and import.
+
+| Name | Signature | Summary |
+|---|---|---|
+| `dumps` | `dumps(circuit: Circuit, version: int = 2, measure: bool = True, **params: Any) -> str` | OpenQASM ``version`` 2 or 3. Version 2 needs a value for every parameter; version 3 declares those without one as ``input float``. ``measure`` adds a final measurement of every qubit. |
+| `loads` | `loads(text: str) -> Circuit` | Read OpenQASM 2.0: registers, the ``qelib1.inc`` gates, ``barrier`` and final measurements. |
 
 ## axyvora.synthetic
 
@@ -1077,7 +1148,7 @@ LoRA adapters, freezing, pretrained loading.
 | `merge_lora` | `merge_lora(model: Module) -> None` |  |
 | `multi_adapter_batch` | `multi_adapter_batch(model: Module, rows: Sequence[Optional[str]]) -> None` | Serve several LoRA adapters in one batch: ``rows`` names the adapter of each input row. |
 | `save_adapter` | `save_adapter(model: Module, path: Union[str, os.PathLike], adapter_name: str = default) -> None` | Write ``adapter_config.json`` + ``adapter_model.safetensors`` to directory ``path``. |
-| `set_adapter` | `set_adapter(model: Module, adapter_name: Optional[str]) -> None` | Activate ``adapter_name`` in every LoRA layer (``None`` = base model only). |
+| `set_adapter` | `set_adapter(model: Module, adapter_name: Optional[str]) -> None` | Activate ``adapter_name`` (``None`` = base model only). Layers it does not target run the base weights. |
 | `trainable_parameters` | `trainable_parameters(model: Module) -> list` |  |
 | `unfreeze` | `unfreeze(model: Module, patterns: Patterns = None) -> int` |  |
 | `unmerge_lora` | `unmerge_lora(model: Module) -> None` |  |
@@ -1216,7 +1287,7 @@ Multi-process data-parallel training.
 |---|---|---|
 | `all_gather` | `all_gather(x: Any) -> list[np.ndarray]` | ``[x from rank 0, x from rank 1, ...]`` on every rank (shapes may differ). |
 | `all_reduce` | `all_reduce(x: Any, op: str = sum) -> Any` | Element-wise reduction of ``x`` over all ranks (ring algorithm); returns the result on every rank. |
-| `barrier` | `barrier() -> None` |  |
+| `barrier` | `barrier() -> None` | Return once every rank has called it. |
 | `broadcast` | `broadcast(x: Any, src: int = 0) -> Any` | Copy ``x`` from rank ``src`` to every rank (passed around the ring). |
 | `destroy_process_group` | `destroy_process_group() -> None` |  |
 | `DistributedDataParallel` | `DistributedDataParallel(model: Any, broadcast_parameters: bool = True) -> None` | Data parallelism: same model on every rank, gradients averaged across ranks. |
@@ -1224,7 +1295,7 @@ Multi-process data-parallel training.
 | `DistributedSampler` | `DistributedSampler(num_samples: int, rank: Optional[int] = None, world_size: Optional[int] = None, shuffle: bool = True, seed...)` | Indices of this rank's shard: every rank gets the same number of samples (padded by repetition unless ``drop_last``), reshuffled per epoch with a seed shared by all ranks (:meth:`set_epoch`). |
 | `get_rank` | `get_rank() -> int` |  |
 | `get_world_size` | `get_world_size() -> int` |  |
-| `init_process_group` | `init_process_group(rank: Optional[int] = None, world_size: Optional[int] = None, master_addr: Optional[str] = None, master_po...)` | Join the process group (arguments default to ``AXYVORA_RANK``, ``AXYVORA_WORLD_SIZE``, ``MASTER_ADDR`` and ``MASTER_PORT``). |
+| `init_process_group` | `init_process_group(rank: Optional[int] = None, world_size: Optional[int] = None, master_addr: Optional[str] = None, master_po...)` | Join the process group (arguments default to ``AXYVORA_RANK``, ``AXYVORA_WORLD_SIZE``, ``MASTER_ADDR`` and ``MASTER_PORT``). ``timeout``: seconds to wait for the other ranks, here and in every collective. |
 | `is_initialized` | `is_initialized() -> bool` |  |
 | `latest_checkpoint` | `latest_checkpoint(directory: str) -> Optional[str]` | The most recent complete checkpoint under ``directory`` (by the number in its name), or ``None``. |
 | `launch` | `launch(fn: Callable, nprocs: int, args: Sequence[Any] = (), timeout: float = 120.0, max_restarts: int = 0, start_...)` | Run ``fn(*args)`` in ``nprocs`` processes forming a process group; return every rank's result. |
@@ -1457,7 +1528,7 @@ Vector database: flat, IVF and HNSW indexes.
 | `HNSWIndex` | `HNSWIndex(dim: int, metric: str = cosine, M: int = 16, ef_construction: int = 100, ef_search: int = 64, seed: int = ...)` |  |
 | `IVFIndex` | `IVFIndex(dim: int, metric: str = cosine, nlist: int = 100, nprobe: int = 8, train_size: int = 50000, seed: int = 0)...)` |  |
 | `kmeans` | `kmeans(x: np.ndarray, k: int, iters: int = 20, seed: int = 0) -> np.ndarray` | Lloyd's k-means with k-means++ seeding; returns the centroids. |
-| `recall_at_k` | `recall_at_k(found: np.ndarray, truth: np.ndarray, k: int) -> float` | Mean fraction of the true ``k`` nearest neighbours that were returned. |
+| `recall_at_k` | `recall_at_k(found: np.ndarray, truth: np.ndarray, k: int) -> float` | Mean fraction of the true ``k`` nearest neighbours (all of them, if there are fewer) that were returned. |
 | `VectorStore` | `VectorStore(dim: int, metric: str = cosine, index: str = flat, **index_kwargs: Any) -> None` | Vectors + ids + metadata over one index (see module docstring). |
 
 ## axyvora.rag
@@ -1477,10 +1548,10 @@ Retrieval-augmented generation.
 | `evaluate_retrieval` | `evaluate_retrieval(retriever: Any, queries: Sequence[str], relevant: Sequence[set], k: int = 5, key: Callable[[int], Any] = <...)` | recall@k, MRR@k and nDCG@k; ``relevant[q]`` is the set of relevant ``key(chunk_index)`` values. |
 | `HashingEmbedder` | `HashingEmbedder(dim: int = 1024, ngrams: tuple[int, int] = (1, 2)) -> None` | Signed feature hashing of word n-grams with sub-linear TF, L2-normalised (lexical, not semantic). |
 | `HybridRetriever` | `HybridRetriever(chunks: Sequence[Chunk], embedder: Optional[Callable] = None, rrf_k: int = 60, weights: tuple[float, float...)` | BM25 + dense retrieval fused with reciprocal rank fusion: ``sum 1 / (rrf_k + rank)``. |
-| `llm_generator` | `llm_generator(model: Any, tokenizer: Any, **generate_kwargs: Any) -> Callable[[str], str]` | ``fn(prompt) -> completion`` using :func:`axyvora.llm.generate` (only the new tokens are returned). |
+| `llm_generator` | `llm_generator(model: Any, tokenizer: Any, **generate_kwargs: Any) -> Callable[[str], str]` | ``fn(prompt) -> completion`` using :func:`axyvora.llm.generate` (only the new tokens are returned, without the token that ended the text). |
 | `load_documents` | `load_documents(paths: Sequence[str], encoding: str = utf-8) -> list[Document]` | Read text / markdown files (one document each; metadata records the path). |
 | `RAGPipeline` | `RAGPipeline(retriever: Any, generator: Callable[[str], str], template: str = Answer the question using only the source...)` |  |
-| `tokenize` | `tokenize(text: str, stopwords: bool = True) -> list[str]` |  |
+| `tokenize` | `tokenize(text: str, stopwords: bool = True) -> list[str]` | The words of ``text`` in lower case; ``stopwords=True`` leaves the common English ones out. |
 
 ## axyvora.watermark
 
@@ -1515,12 +1586,14 @@ Evaluation metrics.
 |---|---|---|
 | `Accuracy` | `Accuracy() -> None` |  |
 | `accuracy` | `accuracy(y_true: Any, y_pred: Any) -> float` | Fraction of correct predictions; ``y_pred`` may be labels, probabilities or logits. |
-| `average_precision_score` | `average_precision_score(y_true: Any, scores: Any) -> float` |  |
-| `classification_report` | `classification_report(y_true: Any, y_pred: Any, target_names: Optional[Sequence[str]] = None, digits: int = 3) -> str` |  |
-| `confusion_matrix` | `confusion_matrix(y_true: Any, y_pred: Any, num_classes: Optional[int] = None) -> np.ndarray` |  |
-| `explained_variance_score` | `explained_variance_score(y_true: Any, y_pred: Any) -> float` |  |
+| `average_precision_score` | `average_precision_score(y_true: Any, scores: Any) -> float` | Area under the precision-recall curve, ``sum((R_k - R_(k-1)) * P_k)`` over the distinct scores ``k``. |
+| `brier_score` | `brier_score(y_true: Any, probs: Any) -> float` | Mean squared error of probabilities, 0 is best; ``probs`` as in :func:`log_loss`. |
+| `calibration_error` | `calibration_error(y_true: Any, probs: Any, n_bins: int = 10) -> float` | Expected calibration error: how far the confidence of the predicted class is from its accuracy. |
+| `classification_report` | `classification_report(y_true: Any, y_pred: Any, target_names: Optional[Sequence[str]] = None, digits: int = 3) -> str` | A text table of precision, recall, F1 and support per class (without ``target_names``: per class that occurs). |
+| `confusion_matrix` | `confusion_matrix(y_true: Any, y_pred: Any, num_classes: Optional[int] = None) -> np.ndarray` | Counts per (true class, predicted class); ``y_pred`` as in :func:`accuracy`. |
+| `explained_variance_score` | `explained_variance_score(y_true: Any, y_pred: Any) -> float` | Like :func:`r2_score`, but a constant offset of the predictions is not counted as an error. |
 | `f1_score` | `f1_score(y_true: Any, y_pred: Any, average: str = macro, **kw: Any) -> float` |  |
-| `log_loss` | `log_loss(y_true: Any, probs: Any, eps: float = 1e-15) -> float` |  |
+| `log_loss` | `log_loss(y_true: Any, probs: Any, eps: float = 1e-15) -> float` | Mean ``-log p(true class)``; ``probs`` is ``(n, classes)``, or ``(n,)`` / ``(n, 1)`` for P(class 1). |
 | `Mean` | `Mean(name: str = mean) -> None` |  |
 | `mean_absolute_error` | `mean_absolute_error(y_true: Any, y_pred: Any) -> float` |  |
 | `mean_absolute_percentage_error` | `mean_absolute_percentage_error(y_true: Any, y_pred: Any, eps: float = 1e-08) -> float` |  |
@@ -1529,11 +1602,11 @@ Evaluation metrics.
 | `perplexity` | `perplexity(mean_nll: float) -> float` |  |
 | `precision_recall_fscore` | `precision_recall_fscore(y_true: Any, y_pred: Any, average: Optional[str] = macro, pos_label: int = 1, num_classes: Optional[int] =...)` | Precision, recall and F-beta. ``average`` in {"macro", "micro", "weighted", "binary", None}. |
 | `precision_score` | `precision_score(y_true: Any, y_pred: Any, average: str = macro, **kw: Any) -> float` |  |
-| `r2_score` | `r2_score(y_true: Any, y_pred: Any) -> float` |  |
+| `r2_score` | `r2_score(y_true: Any, y_pred: Any) -> float` | Coefficient of determination; for several outputs ``(n, d)`` the mean of theirs, as in scikit-learn. |
 | `recall_score` | `recall_score(y_true: Any, y_pred: Any, average: str = macro, **kw: Any) -> float` |  |
 | `roc_auc_score` | `roc_auc_score(y_true: Any, scores: Any) -> float` | Binary ROC AUC via the Mann-Whitney U statistic (ties get half credit). |
 | `root_mean_squared_error` | `root_mean_squared_error(y_true: Any, y_pred: Any) -> float` |  |
-| `silhouette_score` | `silhouette_score(x: Any, labels: Any) -> float` | Mean silhouette coefficient (O(n^2) memory; intended for <= ~10k points). |
+| `silhouette_score` | `silhouette_score(x: Any, labels: Any) -> float` | Mean silhouette coefficient (O(n^2) memory; intended for <= ~10k points). A cluster of one point scores 0. |
 | `top_k_accuracy` | `top_k_accuracy(y_true: Any, scores: Any, k: int = 5) -> float` |  |
 
 ## axyvora.ml
@@ -1543,16 +1616,26 @@ Classical machine learning.
 | Name | Signature | Summary |
 |---|---|---|
 | `BaseEstimator` | `BaseEstimator(/, *args, **kwargs)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `CalibratedClassifier` | `CalibratedClassifier(estimator: Any, method: str = sigmoid, cv: int = 5, random_state: Optional[int] = None) -> None` | Make the probabilities of a classifier match how often it is right. |
 | `clone` | `clone(est: BaseEstimator) -> BaseEstimator` | Unfitted copy with the same hyper-parameters. |
+| `ColumnTransformer` | `ColumnTransformer(transformers: Sequence[tuple[str, Any, Any]], remainder: str = drop) -> None` | Different preprocessing for different columns, side by side:: |
+| `ConformalClassifier` | `ConformalClassifier(estimator: Any, alpha: float = 0.1, method: str = lac, calibration_size: float = 0.25, random_state: Optio...)` | Sets of classes that contain the true one with probability at least ``1 - alpha``, around any classifier. |
+| `ConformalRegressor` | `ConformalRegressor(estimator: Any, alpha: float = 0.1, calibration_size: float = 0.25, random_state: Optional[int] = None) ->...)` | Prediction intervals that contain the truth with probability at least ``1 - alpha``, around any regressor. |
 | `cross_val_score` | `cross_val_score(estimator: Any, x: Any, y: Any, cv: Any = 5, scoring: Optional[Callable[[Any, Any], float]] = None) -> np....)` |  |
 | `DBSCAN` | `DBSCAN(eps: float = 0.5, min_samples: int = 5) -> None` | Density-based clustering; noise points get label ``-1``. |
 | `DecisionTreeClassifier` | `DecisionTreeClassifier(criterion: str = gini, max_depth: Optional[int] = None, min_samples_split: int = 2, min_samples_leaf: int ...)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
 | `DecisionTreeRegressor` | `DecisionTreeRegressor(max_depth: Optional[int] = None, min_samples_split: int = 2, min_samples_leaf: int = 1, max_features: MaxF...)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
 | `ElasticNet` | `ElasticNet(alpha: float = 1.0, l1_ratio: float = 0.5, fit_intercept: bool = True, max_iter: int = 1000, tol: float = ...)` | ``1/(2n) \|\|y - Xw\|\|^2 + alpha * (l1_ratio \|\|w\|\|_1 + (1 - l1_ratio)/2 \|\|w\|\|^2)`` via coordinate descent. |
+| `GaussianMixture` | `GaussianMixture(n_components: int = 1, covariance_type: str = full, tol: float = 0.001, max_iter: int = 100, reg_covar: fl...)` | A mixture of ``n_components`` Gaussians fitted by expectation maximisation, started from k-means. |
 | `GaussianNB` | `GaussianNB(var_smoothing: float = 1e-09) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
+| `GaussianProcessRegressor` | `GaussianProcessRegressor(kernel: str = rbf, length_scale: Union[float, Any] = 1.0, amplitude: float = 1.0, noise: float = 0.01, opt...)` | Exact Gaussian process regression: a prediction with a standard deviation for every point. |
 | `GradientBoostingClassifier` | `GradientBoostingClassifier(n_estimators: int = 100, learning_rate: float = 0.1, max_depth: int = 3, min_samples_leaf: int = 1, subsam...)` | Gradient boosting with log-loss (binary or multinomial) and Newton leaf updates. |
 | `GradientBoostingRegressor` | `GradientBoostingRegressor(n_estimators: int = 100, learning_rate: float = 0.1, max_depth: int = 3, min_samples_leaf: int = 1, subsam...)` | Least-squares gradient boosting with shallow regression trees. |
 | `GridSearchCV` | `GridSearchCV(estimator: Any, param_grid: dict[str, Sequence[Any]], cv: int = 5) -> None` | Exhaustive hyper-parameter search with cross validation. |
+| `HistGradientBoostingClassifier` | `HistGradientBoostingClassifier(learning_rate: float = 0.1, max_iter: int = 100, max_leaf_nodes: int = 31, max_depth: Optional[int] = None...)` | Fast gradient boosting for two or more classes with the log loss; NaN means missing. |
+| `HistGradientBoostingRegressor` | `HistGradientBoostingRegressor(loss: str = squared_error, quantile: float = 0.5, learning_rate: float = 0.1, max_iter: int = 100, max_lea...)` | Fast gradient boosting for regression; NaN means missing. |
+| `IsolationForest` | `IsolationForest(n_estimators: int = 100, max_samples: int = 256, contamination: Union[str, float] = auto, random_state: Op...)` | Anomaly detection without labels: random splits separate unusual rows after fewer steps (Liu et al. 2008). |
+| `IsotonicRegression` | `IsotonicRegression(increasing: bool = True) -> None` | The non-decreasing (or non-increasing) function closest to the data, by least squares. |
 | `KFold` | `KFold(n_splits: int = 5, shuffle: bool = False, random_state: Optional[int] = None) -> None` |  |
 | `KMeans` | `KMeans(n_clusters: int = 8, n_init: int = 10, max_iter: int = 300, tol: float = 0.0001, random_state: Optional[in...)` | Lloyd's k-means with k-means++ seeding and ``n_init`` restarts. |
 | `KNeighborsClassifier` | `KNeighborsClassifier(n_neighbors: int = 5, weights: str = uniform) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
@@ -1570,6 +1653,8 @@ Classical machine learning.
 | `RandomForestClassifier` | `RandomForestClassifier(n_estimators: int = 100, max_depth: Optional[int] = None, min_samples_split: int = 2, min_samples_leaf: in...)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
 | `RandomForestRegressor` | `RandomForestRegressor(n_estimators: int = 100, max_depth: Optional[int] = None, min_samples_split: int = 2, min_samples_leaf: in...)` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
 | `Ridge` | `Ridge(alpha: float = 1.0, fit_intercept: bool = True) -> None` | L2-regularised least squares: ``\|\|y - Xw\|\|^2 + alpha \|\|w\|\|^2``. |
+| `RobustScaler` | `RobustScaler(quantile_range: tuple[float, float] = (25.0, 75.0)) -> None` | Subtract the median and divide by the range between two percentiles, so outliers do not set the scale. |
+| `SimpleImputer` | `SimpleImputer(strategy: str = mean, fill_value: Any = 0, add_indicator: bool = False) -> None` | Fill missing values (NaN, or None in object arrays) column by column. |
 | `StandardScaler` | `StandardScaler(with_mean: bool = True, with_std: bool = True) -> None` | Provides ``get_params`` / ``set_params`` / ``__repr__`` from ``__init__`` arguments. |
 | `StratifiedKFold` | `StratifiedKFold(n_splits: int = 5, shuffle: bool = False, random_state: Optional[int] = None) -> None` |  |
 | `train_test_split` | `train_test_split(*arrays: Any, test_size: float = 0.25, random_state: Optional[int] = None, shuffle: bool = True, stratify:...)` | Split arrays into train/test parts: ``X_tr, X_te, y_tr, y_te = train_test_split(X, y)``. |

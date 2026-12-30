@@ -266,10 +266,10 @@ def zoo(tmp_path_factory):
                             fns=", ".join(f"case_{i}" for i in range(len(names)))))
     warnings = _build(d, len(names), FLAGS)
     jobs = [(i, cases[name][2]) for i, name in enumerate(names)]
-    bad_ids = [(names.index("text-classifier"), np.array([[25] * 6], np.float32))]
+    bad_ids = [(names.index("text-classifier"), np.array([[i] * 6], np.float32)) for i in (25, -1)]
     results, _ = _run(d, jobs + bad_ids)
     return {"dir": d, "cases": cases, "names": names, "results": dict(zip(names, results)),
-            "bad_ids": results[-1], "warnings": warnings}
+            "bad_ids": results[-2:], "warnings": warnings}
 
 
 # --------------------------------------------------------------------------- #
@@ -294,8 +294,8 @@ def test_the_headers_compile_without_warnings(zoo):
 
 @needs_cxx
 def test_an_embedding_index_outside_the_table_throws(zoo):
-    status, _, _ = zoo["bad_ids"]
-    assert status == "error: index 25 is not a row of a 20-row table", status
+    assert [status for status, _, _ in zoo["bad_ids"]] == [
+        f"error: index {i} is not a row of a 20-row table" for i in (25, -1)]
 
 
 @needs_cxx

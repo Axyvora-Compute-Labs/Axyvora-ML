@@ -15,14 +15,15 @@ import axyvora.nn as nn  # noqa: E402
 import axyvora.nn.functional as F  # noqa: E402
 
 torch.manual_seed(0)
-torch.set_default_dtype(torch.float64)
 
 
 @pytest.fixture(autouse=True)
 def _float64():
     ax.set_default_dtype(ax.float64)
+    torch.set_default_dtype(torch.float64)
     yield
     ax.set_default_dtype(ax.float32)
+    torch.set_default_dtype(torch.float32)
 
 
 def copy_weights(tm, am):

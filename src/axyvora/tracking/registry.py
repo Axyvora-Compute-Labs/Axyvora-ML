@@ -23,11 +23,14 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import math
 import os
 import shutil
-import tempfile
 import threading
+import uuid
 from typing import Any, Optional
+
+from .experiment import _jsonable, _read_jsonl
 
 __all__ = ["ModelRegistry", "STAGES"]
 
@@ -66,11 +69,14 @@ class ModelRegistry:
         if not os.path.exists(path):
             raise KeyError(f"model {name!r} has no version {version}")
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
+            try:
+                return json.load(f)
+            except ValueError as e:
+                raise RuntimeError(f"{path} is damaged ({e}): restore it, or remove that version's folder") from e
 
     def _write_meta(self, name: str, version: int, meta: dict) -> None:
         path = self._meta_path(name, version)
-        tmp = path + ".part"
+        tmp = f"{path}.{uuid.uuid4().hex}.part"  # its own name: another process may write the same file
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2)
         os.replace(tmp, path)
@@ -81,7 +87,8 @@ class ModelRegistry:
 
     # -- queries ---------------------------------------------------------- #
     def list_models(self) -> list[str]:
-        return sorted(d for d in os.listdir(self.root) if os.path.isdir(os.path.join(self.root, d)))
+        return sorted(d for d in os.listdir(self.root)
+                      if not d.startswith(".") and os.path.isdir(os.path.join(self.root, d)))
 
     def list_versions(self, name: str) -> list[dict]:
         mdir = self._mdir(name)
@@ -124,11 +131,7 @@ class ModelRegistry:
         return load_model(path, **load_kw)
 
     def history(self, name: str) -> list[dict]:
-        path = os.path.join(self._mdir(name), "history.jsonl")
-        if not os.path.exists(path):
-            return []
-        with open(path, encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
+        return _read_jsonl(os.path.join(self._mdir(name), "history.jsonl"))
 
     # -- mutations -------------------------------------------------------- #
     def register(self, name: str, model: Any, example_inputs: Any = None, metrics: Optional[dict] = None,
@@ -146,7 +149,10 @@ class ModelRegistry:
             raise ValueError(f"stage must be one of {STAGES}")
         mdir = self._mdir(name)
         os.makedirs(mdir, exist_ok=True)
-        staging = tempfile.mkdtemp(dir=mdir, prefix=".incoming-")
+        # A plain mkdir, not tempfile.mkdtemp: this folder becomes the version, and mkdtemp's owner-only mode would
+        # keep every other account (a model server) from reading it.
+        staging = os.path.join(mdir, ".incoming-" + uuid.uuid4().hex)
+        os.mkdir(staging)
         try:
             if isinstance(model, (str, os.PathLike)):
                 src = os.fspath(model)
@@ -166,16 +172,24 @@ class ModelRegistry:
                 export(model, example_inputs, os.path.join(staging, artifact), **export_kw)
             path = os.path.join(staging, artifact)
             with self._lock:
-                existing = [int(d) for d in os.listdir(mdir) if d.isdigit()]
-                version = max(existing, default=0) + 1
-                meta = {"name": name, "version": version, "artifact": artifact, "stage": stage,
+                meta = {"name": name, "version": 0, "artifact": artifact, "stage": stage,
                         "created": _now(), "sha256": _sha256(path), "size_bytes": os.path.getsize(path),
                         "metrics": {k: float(v) for k, v in (metrics or {}).items()},
-                        "params": dict(params or {}), "run_id": run_id, "description": description,
-                        "tags": dict(tags or {})}
-                with open(os.path.join(staging, "meta.json"), "w", encoding="utf-8") as f:
-                    json.dump(meta, f, indent=2)
-                os.rename(staging, os.path.join(mdir, str(version)))  # atomic publish of the whole version
+                        "params": {k: _jsonable(v) for k, v in (params or {}).items()}, "run_id": run_id,
+                        "description": description, "tags": {k: _jsonable(v) for k, v in (tags or {}).items()}}
+                while True:
+                    existing = [int(d) for d in os.listdir(mdir) if d.isdigit()]
+                    meta["version"] = version = max(existing, default=0) + 1
+                    with open(os.path.join(staging, "meta.json"), "w", encoding="utf-8") as f:
+                        json.dump(meta, f, indent=2)
+                    final = os.path.join(mdir, str(version))
+                    try:
+                        os.rename(staging, final)  # atomic publish of the whole version
+                        break
+                    except OSError:
+                        if not os.path.isdir(final):
+                            raise
+                        # another process published this number since the listing: take the next one
                 self._log(name, {"event": "registered", "version": version, "run_id": run_id,
                                  "metrics": meta["metrics"]})
             if stage != "none":
@@ -227,9 +241,12 @@ class ModelRegistry:
             self._log(name, {"event": "deleted", "version": int(version)})
 
     def best_version(self, name: str, metric: str, mode: str = "max") -> dict:
-        versions = [v for v in self.list_versions(name) if metric in v["metrics"]]
+        """The version with the highest (``"max"``) or lowest (``"min"``) ``metric``; NaN values do not count."""
+        if mode not in ("min", "max"):
+            raise ValueError("mode must be 'min' or 'max'")
+        versions = [v for v in self.list_versions(name) if not math.isnan(v["metrics"].get(metric, math.nan))]
         if not versions:
-            raise KeyError(f"no version of {name!r} has metric {metric!r}")
+            raise KeyError(f"no version of {name!r} has a value for metric {metric!r}")
         return (max if mode == "max" else min)(versions, key=lambda v: v["metrics"][metric])
 
     def export_serving_repository(self, target: str, stages: tuple = ("production",)) -> str:

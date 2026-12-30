@@ -27,6 +27,7 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
+from .. import _onnxruntime
 from .._state import no_grad
 from .._tensor import Tensor, _make
 from ..tree import tree_leaves, tree_map, tree_unflatten
@@ -237,16 +238,13 @@ class OnnxRuntimeBackend(Backend):
         reason = super().availability(device)
         if reason or device == "cpu":
             return reason
-        import onnxruntime as ort
-
+        ort = _onnxruntime.load()
         if device == "cuda" and "CUDAExecutionProvider" not in ort.get_available_providers():
             return "onnxruntime has no CUDAExecutionProvider here (install onnxruntime-gpu)"
         return None if device == "cuda" else f"unknown device {device!r}"
 
     def build(self, model: Any, example: Optional[tuple], *, mode: str, dynamic: bool, precision: str,
               device: str) -> Runner:
-        import onnxruntime as ort
-
         from ..deploy import export
         from ..onnx import export as onnx_export
 
@@ -254,6 +252,7 @@ class OnnxRuntimeBackend(Backend):
         arrays = [_array(a, dtype) for a in example or ()]
         prog = export(_cast_model(model, precision), tuple(_make(a) for a in arrays),
                       dynamic_batch=dynamic and all(a.ndim for a in arrays))
+        ort = _onnxruntime.load()
         so = ort.SessionOptions()
         so.log_severity_level = 3
         so.graph_optimization_level = (ort.GraphOptimizationLevel.ORT_ENABLE_ALL if mode == "default"

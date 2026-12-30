@@ -39,7 +39,7 @@ from axyvora.data import ShardedDataset, write_shards
 
 write_shards((images, labels), "data/train", samples_per_shard=10_000)       # .npz shards
 ds = ShardedDataset("data/train/*.npz", shuffle_shards=True, shuffle_buffer=10_000, seed=0)
-loader = DataLoader(ds, batch_size=128, num_workers=4, worker_type="process", persistent_workers=True)
+loader = DataLoader(ds, batch_size=128, num_workers=4, worker_type="process")    # needs 4 shards or more
 for epoch in range(epochs):
     ds.set_epoch(epoch)                 # new shard order and shuffle buffer per epoch
     for x, y in loader: ...
@@ -49,7 +49,10 @@ for epoch in range(epochs):
   `reader=path -> iterator`.
 * Shards are split across **distributed ranks** (`rank`, `world_size`, defaulting to `AXYVORA_RANK` /
   `AXYVORA_WORLD_SIZE`) and across **loader workers**, so each sample is read exactly once per epoch.
+  Write at least ranks × workers shards: with fewer, iterating raises an error that says so.
   `drop_uneven=True` gives every rank the same number of shards (keeps distributed steps in lockstep).
+* The worker processes of a streaming dataset start anew every epoch, which is how `set_epoch` reaches them.
+  `persistent_workers=True` keeps only the workers of datasets with `__getitem__` alive.
 * Memory use is one shard plus the shuffle buffer per worker.
 * `StreamingDataset(source)` applies the same splitting, shuffle buffer and transform to any re-iterable source
   (a function that opens a file, a database cursor, an HTTP stream).
@@ -75,7 +78,8 @@ from axyvora.tracking import Tracker, TrackingCallback
 
 tracker = Tracker("experiments")
 with tracker.start_run("cifar10", params={"lr": 3e-3}, tensorboard=True) as run:
-    trainer.fit(loader, epochs=10, callbacks=[TrackingCallback(run)])
+    trainer = ax.Trainer(model, opt, metrics=["accuracy"], callbacks=[TrackingCallback(run)])
+    trainer.fit(loader, epochs=10)
     run.log_metric("test_accuracy", acc)
     run.log_model(model, x[:1], dynamic_batch=True)          # artifacts/model.axm
 tracker.best_run("cifar10", "test_accuracy", mode="max")
@@ -117,8 +121,9 @@ Python writes `NaN` to `metrics.jsonl`, and the server sends it as a string, bec
 it as JSON.
 
 **Security.** The server only opens run directories found under `--root`, and it binds to
-`127.0.0.1` by default. It has no authentication: bind to another address only on a trusted
-network.
+`127.0.0.1` by default. There it answers requests for `localhost` or an IP address only, so another web page
+in your browser cannot read the runs under a name of its own (DNS rebinding). It has no authentication: bind
+to another address only on a trusted network.
 
 ## TensorBoard
 
@@ -177,7 +182,9 @@ server = ModelServer({"clf": "model.axm"}, monitors={"clf": monitor})
 
 Numerical features use the two-sample Kolmogorov–Smirnov test and the population stability index (quantile
 bins); categorical features use a chi-square test, PSI and the Jensen–Shannon distance. A feature drifts when
-its p-value is below `p_threshold` (Bonferroni-corrected) or its PSI exceeds `psi_threshold` (0.2). The
+its p-value is below `p_threshold` (Bonferroni-corrected), or when its PSI exceeds `psi_threshold` (0.2) and
+a chi-square test of the same bins agrees: the PSI of a small sample is high without any drift. Missing
+values (NaN, None) count as a bin of their own, so a feature that goes missing in live data is reported. The
 statistics are implemented without SciPy and tested against it (KS statistic exact; KS p-values use the
 asymptotic distribution with Stephens' correction — within 0.01 of SciPy's exact values for samples of a few
 hundred). Live monitoring summarises images and sequences by per-sample mean and standard deviation, and model

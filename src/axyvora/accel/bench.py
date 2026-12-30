@@ -37,6 +37,7 @@ from typing import Any, Callable, Optional, Sequence
 
 import numpy as np
 
+from .. import _onnxruntime
 from .base import (
     TOLERANCES,
     BackendUnavailable,
@@ -135,7 +136,7 @@ def environment(config: Optional[BenchConfig] = None) -> dict:
     for mod in ("torch", "onnxruntime", "tensorflow", "torch_tensorrt", "scipy"):
         if importlib.util.find_spec(mod) is not None:
             try:
-                env[mod] = __import__(mod).__version__
+                env[mod] = (_onnxruntime.load() if mod == "onnxruntime" else __import__(mod)).__version__
             except Exception:  # noqa: BLE001
                 env[mod] = "installed"
     if hasattr(os, "getloadavg"):

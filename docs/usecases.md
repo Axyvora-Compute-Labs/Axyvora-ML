@@ -141,11 +141,11 @@ stages together score about 3.0 million flows a second (p50 1.35 ms for 4,096 fl
 **Federated agencies** (12 agencies, 24,499 patients, the smallest with 120). Trained alone, the
 agencies' models reach a mean test AUC of 0.726; the federated model reaches 0.760, as good as
 pooling every record would be (0.759), which the agencies may not do. The smallest agency goes from
-0.763 to 0.830. Secure aggregation gives exactly the weights of plain averaging (largest difference
-0.0) while the server sees only masked updates (3.0 MB exchanged over 30 rounds). With one agency
+0.763 to 0.830. Secure aggregation gives the weights of plain averaging (largest difference 3.0e-7)
+while the server sees only masked updates (3.0 MB exchanged over 30 rounds). With one agency
 sending corrupted updates, plain averaging collapses to AUC 0.500 and a trimmed mean keeps 0.759.
 A loss-threshold membership-inference attack reaches AUC 0.506 (0.5 is chance). Client-level
-DP-FedAvg with noise multiplier 1.0 gives epsilon 39.8 at delta 1e-5 and an AUC of 0.488: with 12
+DP-FedAvg with noise multiplier 1.0 gives epsilon 39.8 at delta 1e-5 and an AUC of 0.500: with 12
 agencies, a useful privacy guarantee costs more accuracy than the model has, so the shipped model is
 trained without it, and its model card says so.
 

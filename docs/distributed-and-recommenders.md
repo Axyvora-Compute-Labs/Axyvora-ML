@@ -54,7 +54,8 @@ extra = load_sharded(path, model, optimizer)  # on any number of ranks
 **What is saved.** Each rank writes its own `rank-XXXXX-of-XXXXX.safetensors`. A tensor-parallel
 weight is saved as its shards; tensors that every rank holds are spread over the ranks, so no rank
 writes the whole model. Rank 0 then writes `manifest.json` atomically after a barrier. A checkpoint
-without its manifest is incomplete: it is never loaded, and `latest_checkpoint` skips it.
+without its manifest is incomplete: it is never loaded, and `latest_checkpoint` skips it. Saving to the
+same path again keeps the old checkpoint complete until the new one is (this needs room for both).
 `sharding_spec(model)` detects the sharded axes of `ColumnParallelLinear` / `RowParallelLinear`; pass
 `shard_axes=` for other layouts.
 
@@ -83,7 +84,8 @@ def train():                                           # runs in every rank
         loss = pipe.train_step(x, y, optimizer=opt)    # the batch loss, on every rank
     out = pipe.predict(x_test)                         # the outputs on the last rank, None elsewhere
 
-dist.launch(train, nprocs=4)
+if __name__ == "__main__":
+    dist.launch(train, nprocs=4)
 ```
 
 * **Schedules:** `schedule="1f1b"` (the default) alternates forward and backward passes after a

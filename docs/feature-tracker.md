@@ -5,12 +5,12 @@ such as TensorFlow. Each row points at the module that implements the feature an
 check it. **Done** means implemented and tested on this repository's CI. **Partial** means
 implemented, with the gap named. **Pending** means not implemented yet.
 
-Last updated: 2026-12-18. Measured results for the features added in this round are at the end,
+Last updated: 2026-12-28. Measured results for the features added in this round are at the end,
 from `benchmarks/features.py`.
 
 | Status | Count |
 |---|---|
-| Done | 91 |
+| Done | 100 |
 | Partial | 10 |
 | Pending | 1 |
 
@@ -160,6 +160,27 @@ from `benchmarks/features.py`.
 | Profiling utilities | Done | `utils.Profiler`, `utils.Timer`, `accel` | |
 | Symbolic mathematics | Done | `numeric.symbolic` (SymPy), `tests/test_numeric_symbolic.py` | expressions for `numeric.evaluate`, functions for NumPy, NumExpr, JAX, CuPy and Dask, and symbolic gradients that cross-check autodiff |
 
+## 10. Quantum machine learning
+
+Not part of TensorFlow itself (TensorFlow Quantum is a separate package).
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Differentiable circuits | Done | `ax.quantum` (`Circuit`, `Param`), `tests/test_quantum.py` | exact CPU simulation, adjoint gradients, any-order derivatives, shots; checked against brute-force matrices, Qiskit and PennyLane |
+| Hybrid layers | Done | `quantum.layers` | `VariationalLayer`, `QuantumLayer`; `.axm`, ONNX (12 qubits), serving |
+| Quantum algorithms | Done | `quantum.algorithms`, `quantum.library` | VQE, QAOA, quantum natural gradient, kernel classifier, QFT, Grover |
+| Time evolution and analysis | Done | `quantum.library.trotter`, `quantum.analysis`, `gradient_variance`, `tests/test_quantum_analysis.py` | first and second order, differentiable in time; entropy, fidelity, purity, classical shadows, barren plateaus; checked against dense matrices |
+| Noise and OpenQASM | Done | `quantum.noise`, `quantum.qasm` | density-matrix channels, zero-noise extrapolation, OpenQASM 2/3 export and 2 import; no hardware tested |
+
+## 11. Classical machine learning
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Histogram gradient boosting | Done | `ml.boosting`, `tests/test_ml_advanced.py` | missing values, weights, quantiles, early stopping; the trees of scikit-learn on equal bins; 100 trees on 40,000 x 20 in 4.0 s (scikit-learn: 1.3 s); no categorical splits |
+| Conformal prediction and calibration | Done | `ml.uncertainty`, `metrics.calibration_error` | coverage tested over repeated draws |
+| Gaussian processes, mixtures, isolation forests | Done | `ml.uncertainty`, `ml.density` | checked against scikit-learn |
+| Imputation and mixed tables | Done | `ml.preprocessing` (`SimpleImputer`, `ColumnTransformer`) | positions, or names of a data frame |
+
 ## Pending
 
 | Feature | Why it is not done |
@@ -256,3 +277,8 @@ has the final numbers):
   read chunk by chunk.
 * Thread workers in a local Dask cluster paused on a memory limit meant for one worker; the limit is
   now off for thread workers unless given.
+
+Quantum circuits (2026-12-28, `benchmarks/features.py --only quantum`, against PennyLane 0.45.1 in alternation):
+value and gradient of a two-layer strongly entangling circuit take 0.36 ms at 4 qubits, 1.5 ms at 12 and 227 ms at 20
+(`lightning.qubit`: 3.4, 10.3 and 1,178 ms), and 2.9 ms at 8 qubits with a batch of 32 (52 ms on `default.qubit`, the
+faster of the two there).

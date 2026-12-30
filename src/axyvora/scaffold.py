@@ -129,6 +129,28 @@ def template_files(template: str) -> list:
     return [_target_path(rel, names) for rel, _ in _walk(_root(template))]
 
 
+def _is_stdlib(module: str) -> bool:
+    known = getattr(sys, "stdlib_module_names", None)
+    if known is not None:
+        return module in known
+    # Python 3.9 has no such list: look where the standard library lives
+    folder = os.path.dirname(os.__file__)
+    return (module in sys.builtin_module_names or os.path.isfile(os.path.join(folder, module + ".py"))
+            or os.path.isfile(os.path.join(folder, module, "__init__.py")))
+
+
+def _required_projects() -> set:
+    """Axyvora ML, its dependencies and the dev tools of the templates, as normalised distribution names."""
+    from importlib import metadata
+
+    try:
+        required = metadata.requires("axyvora-ml") or []
+    except metadata.PackageNotFoundError:
+        required = []
+    names = [re.split(r"[^A-Za-z0-9._-]", r, maxsplit=1)[0] for r in required]
+    return {re.sub(r"[-_.]+", "-", n).lower() for n in [*names, "axyvora-ml", "numpy", "pytest", "ruff"]}
+
+
 def project_names(name: str) -> dict:
     """``{"project", "package", "title"}`` derived from a project name such as ``My-Search``.
 
@@ -138,9 +160,11 @@ def project_names(name: str) -> dict:
                             "letter and ending with a letter or digit")
     project = re.sub(r"[-_.]+", "-", name).lower()
     package = project.replace("-", "_")
-    stdlib = set(getattr(sys, "stdlib_module_names", ()))
-    if keyword.iskeyword(package) or package in stdlib or package in ("axyvora", "test", "tests"):
+    if keyword.iskeyword(package) or _is_stdlib(package) or package in ("axyvora", "test", "tests"):
         raise ScaffoldError(f"project name {name!r} would shadow the module {package!r}; choose another name")
+    if project in _required_projects():  # pip would take the new project for the dependency of the same name
+        raise ScaffoldError(f"project name {name!r} is taken by a package that new projects depend on; "
+                            "choose another name")
     title = " ".join(w.capitalize() for w in re.split(r"[-_.]+", name))
     return {"project": project, "package": package, "title": title}
 
@@ -153,7 +177,12 @@ def create(template: str, path: str, name: Optional[str] = None, force: bool = F
     """
     root = _root(template)
     path = os.path.abspath(path)
-    names = project_names(name or os.path.basename(path.rstrip(os.sep)))
+    try:
+        names = project_names(name or os.path.basename(path.rstrip(os.sep)))
+    except ScaffoldError as e:
+        if name:
+            raise
+        raise ScaffoldError(f"{e} (the name comes from the folder; name=... or --name sets another)") from None
     names["axyvora_version"] = __version__
     names["axyvora_install"] = _install_requirement()
     if os.path.exists(path) and not os.path.isdir(path):

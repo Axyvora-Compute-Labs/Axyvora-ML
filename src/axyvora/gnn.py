@@ -36,6 +36,7 @@ from .nn import functional as F
 from .nn import init
 from .nn.modules.layers import Linear
 from .nn.modules.module import Module
+from .nn.modules.moe import _tracing
 
 __all__ = ["Graph", "batch_graphs", "to_undirected", "add_self_loops", "gcn_norm", "GCNConv", "SAGEConv", "GATConv",
            "global_mean_pool", "global_add_pool", "global_max_pool", "segment_softmax", "stochastic_block_model"]
@@ -52,12 +53,29 @@ class Graph:
     num_graphs: int = 1
 
     def __post_init__(self) -> None:
-        self.edge_index = np.asarray(self.edge_index, dtype=np.int64).reshape(2, -1)
+        e = np.asarray(self.edge_index, dtype=np.int64)
+        if e.size == 0:
+            e = e.reshape(2, 0)
+        if e.ndim != 2 or e.shape[0] != 2:
+            raise ValueError(f"edge_index must have shape (2, num_edges): sources, then targets; got {e.shape}"
+                             + (" (transpose the list of pairs)" if e.ndim == 2 and e.shape[1] == 2 else ""))
+        self.edge_index = e
         if self.edge_index.size and (self.edge_index.min() < 0 or self.edge_index.max() >= self.num_nodes):
             raise ValueError("edge_index refers to nodes outside [0, num_nodes)")
         if self.x is not None and not isinstance(self.x, Tensor):
             self.x = _make(np.asarray(self.x, dtype=np.float32))
+        if self.x is not None and self.x.shape[0] != self.num_nodes:
+            raise ValueError(f"x has {self.x.shape[0]} rows for {self.num_nodes} nodes")
+        if self.edge_weight is not None:
+            self.edge_weight = np.asarray(self.edge_weight)
+            if self.edge_weight.shape != (self.num_edges,):
+                raise ValueError(f"edge_weight has shape {self.edge_weight.shape} for {self.num_edges} edges")
         self._cache: dict = {}
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        object.__setattr__(self, name, value)
+        if name in ("edge_index", "edge_weight", "num_nodes"):
+            object.__setattr__(self, "_cache", {})  # what gcn_norm computed belongs to the old edges
 
     @property
     def num_edges(self) -> int:
@@ -76,12 +94,15 @@ def to_undirected(edge_index: np.ndarray) -> np.ndarray:
 
 def add_self_loops(edge_index: np.ndarray, num_nodes: int, edge_weight: Optional[np.ndarray] = None,
                    fill: float = 1.0) -> tuple[np.ndarray, Optional[np.ndarray]]:
+    """One self-loop per node, with weight ``fill``; a weighted loop that is already there keeps its weight."""
     keep = edge_index[0] != edge_index[1]
     loops = np.arange(num_nodes)
     e = np.concatenate([edge_index[:, keep], np.stack([loops, loops])], axis=1)
     if edge_weight is None:
         return e, None
-    return e, np.concatenate([edge_weight[keep], np.full(num_nodes, fill, edge_weight.dtype)])
+    loop_weight = np.full(num_nodes, fill, edge_weight.dtype)
+    loop_weight[edge_index[0][~keep]] = edge_weight[~keep]
+    return e, np.concatenate([edge_weight[keep], loop_weight])
 
 
 def gcn_norm(g: Graph, self_loops: bool = True, dtype: Any = np.float32) -> _sp.SparseTensor:
@@ -94,7 +115,7 @@ def gcn_norm(g: Graph, self_loops: bool = True, dtype: Any = np.float32) -> _sp.
         e, w = add_self_loops(e, g.num_nodes, w)
     w = np.ones(e.shape[1], dtype=np.float64) if w is None else w.astype(np.float64)
     deg = np.bincount(e[1], weights=w, minlength=g.num_nodes)
-    dinv = np.where(deg > 0, deg ** -0.5, 0.0)
+    dinv = np.where(deg > 0, np.where(deg > 0, deg, 1.0) ** -0.5, 0.0)
     vals = (dinv[e[1]] * w * dinv[e[0]]).astype(dtype)
     adj = _sp.coo_tensor(np.stack([e[1], e[0]]), vals, (g.num_nodes, g.num_nodes))
     g._cache[key] = adj
@@ -103,6 +124,9 @@ def gcn_norm(g: Graph, self_loops: bool = True, dtype: Any = np.float32) -> _sp.
 
 def batch_graphs(graphs: Sequence[Graph]) -> Graph:
     """Disjoint union of several graphs; ``batch[i]`` is the graph of node ``i``."""
+    for what in ("x", "y", "edge_weight"):
+        if len({getattr(g, what) is None for g in graphs}) > 1:
+            raise ValueError(f"some graphs have {what} and some do not: give it to all of them or to none")
     offset, edges, xs, ys, batch, weights = 0, [], [], [], [], []
     for gi, g in enumerate(graphs):
         edges.append(g.edge_index + offset)
@@ -125,12 +149,19 @@ def _scatter_sum(src: Tensor, index: np.ndarray, n: int) -> Tensor:
     return _ops.scatter_add(_ops.zeros((n,) + tuple(src.shape[1:]), dtype=src.dtype), 0, idx, src)
 
 
+def _segment_max(src: Tensor, index: np.ndarray, n: int) -> Tensor:
+    """Largest entry per column of the rows of ``src`` with the same ``index``; 0 where there are none."""
+    from .ragged import RaggedRowReduce
+
+    counts = np.bincount(index, minlength=n)
+    rows = src[_make(np.argsort(index, kind="stable"))]
+    top = RaggedRowReduce.apply(rows, _make(np.concatenate([[0], np.cumsum(counts)])), kind="max")
+    return _ops.where(_make((counts > 0).reshape((n,) + (1,) * (src.ndim - 1))), top, 0.0)
+
+
 def segment_softmax(scores: Tensor, index: np.ndarray, n: int) -> Tensor:
     """Softmax of ``scores`` (``(E, ...)``) over entries that share the same ``index`` (``(E,)``)."""
-    s = scores.numpy()
-    mx = np.full((n,) + s.shape[1:], -np.inf, dtype=s.dtype)
-    np.maximum.at(mx, index, s)
-    shifted = (scores - _make(np.where(np.isfinite(mx), mx, 0)[index])).exp()
+    shifted = (scores - _segment_max(scores.detach(), index, n)[_make(index)]).exp()
     denom = _scatter_sum(shifted, index, n)
     return shifted / (denom[_make(index)] + 1e-16)
 
@@ -159,20 +190,11 @@ class SAGEConv(Module):
         self.lin_root = Linear(in_features, out_features, bias=False) if root_weight else None
 
     def forward(self, x: Tensor, graph: Graph) -> Tensor:
+        x = _ops.as_tensor(x)
         src, dst = graph.edge_index
         n = graph.num_nodes
         if self.aggr == "max":
-            msgs = x[_make(src)].numpy()
-            out = np.full((n, x.shape[1]), -np.inf, dtype=msgs.dtype)
-            np.maximum.at(out, dst, msgs)
-            # gradient flows to the arg-max neighbour: gather it differentiably
-            arg = np.zeros((n, x.shape[1]), dtype=np.int64)
-            for j in range(x.shape[1]):  # per feature: which edge supplied the max
-                order = np.lexsort((msgs[:, j], dst))
-                last = np.r_[dst[order][1:] != dst[order][:-1], True]
-                arg[dst[order][last], j] = src[order][last]
-            has = np.bincount(dst, minlength=n) > 0
-            agg = _ops.take_along_axis(x, _make(arg), axis=0) * _make(has[:, None].astype(x.dtype))
+            agg = _segment_max(x[_make(src)], dst, n)
         else:
             agg = _scatter_sum(x[_make(src)], dst, n)
             if self.aggr == "mean":
@@ -194,7 +216,12 @@ class GATConv(Module):
         init.xavier_uniform_(self.att_src)
         init.xavier_uniform_(self.att_dst)
         self.bias = Parameter(np.zeros(heads * out_features if concat else out_features, np.float32))
-        self.last_attention: Optional[np.ndarray] = None
+        self.__dict__["_alpha"] = None
+
+    @property
+    def last_attention(self) -> Optional[np.ndarray]:
+        """Attention weights of the latest call, ``(edges, heads)``."""
+        return None if self._alpha is None else self._alpha.numpy()
 
     def forward(self, x: Tensor, graph: Graph) -> Tensor:
         e = graph.edge_index
@@ -207,7 +234,7 @@ class GATConv(Module):
         a_dst = (h * self.att_dst).sum(axis=-1)
         scores = F.leaky_relu(a_src[_make(src)] + a_dst[_make(dst)], self.negative_slope)  # (E, H)
         alpha = segment_softmax(scores, dst, n)
-        self.last_attention = alpha.numpy()
+        self.__dict__["_alpha"] = None if _tracing() else alpha.detach()
         if self.dropout > 0 and self.training:
             alpha = F.dropout(alpha, self.dropout, True)
         out = _scatter_sum(h[_make(src)] * alpha.reshape((-1, H, 1)), dst, n)  # (n, H, C)
@@ -215,27 +242,25 @@ class GATConv(Module):
         return out + self.bias
 
 
-def global_add_pool(x: Tensor, batch: np.ndarray, num_graphs: Optional[int] = None) -> Tensor:
-    return _scatter_sum(x, np.asarray(batch), int(num_graphs or (int(np.max(batch)) + 1)))
+def _pool_index(x: Any, batch: Optional[np.ndarray], num_graphs: Optional[int]) -> tuple[Tensor, np.ndarray, int]:
+    """``batch=None`` (as on a graph that was not batched): all nodes belong to one graph."""
+    x = _ops.as_tensor(x)
+    b = np.zeros(x.shape[0], np.int64) if batch is None else np.asarray(batch)
+    return x, b, int(num_graphs or (int(b.max()) + 1 if b.size else 1))
 
 
-def global_mean_pool(x: Tensor, batch: np.ndarray, num_graphs: Optional[int] = None) -> Tensor:
-    b = np.asarray(batch)
-    n = int(num_graphs or (int(np.max(b)) + 1))
+def global_add_pool(x: Tensor, batch: Optional[np.ndarray] = None, num_graphs: Optional[int] = None) -> Tensor:
+    return _scatter_sum(*_pool_index(x, batch, num_graphs))
+
+
+def global_mean_pool(x: Tensor, batch: Optional[np.ndarray] = None, num_graphs: Optional[int] = None) -> Tensor:
+    x, b, n = _pool_index(x, batch, num_graphs)
     counts = np.maximum(np.bincount(b, minlength=n), 1).astype(x.dtype)
     return global_add_pool(x, b, n) / _make(counts[:, None])
 
 
-def global_max_pool(x: Tensor, batch: np.ndarray, num_graphs: Optional[int] = None) -> Tensor:
-    b = np.asarray(batch)
-    n = int(num_graphs or (int(np.max(b)) + 1))
-    xs = x.numpy()
-    rows = np.zeros((n, xs.shape[1]), dtype=np.int64)
-    for j in range(xs.shape[1]):
-        order = np.lexsort((xs[:, j], b))
-        last = np.r_[b[order][1:] != b[order][:-1], True]
-        rows[b[order][last], j] = order[last]
-    return _ops.take_along_axis(x, _make(rows), axis=0)
+def global_max_pool(x: Tensor, batch: Optional[np.ndarray] = None, num_graphs: Optional[int] = None) -> Tensor:
+    return _segment_max(*_pool_index(x, batch, num_graphs))
 
 
 def stochastic_block_model(sizes: Sequence[int], p_in: float, p_out: float, n_features: int = 16,

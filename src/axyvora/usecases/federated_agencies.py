@@ -104,9 +104,10 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
                      "part without validating it there first.",
         data="Synthetic patients from axyvora.usecases.federated_agencies.agency: agencies differ in size and "
              "case mix but share the same risk relationships; each keeps a held-out test set.",
-        limitations="The data are synthetic. Secure aggregation hides individual updates from the server but not "
-                    "the final model; client-level differential privacy with this few agencies costs accuracy "
-                    "(see the DP-FedAvg metrics) and is not enabled in the shipped model.",
+        limitations="The data are synthetic. Secure aggregation is simulated in one process, without the key "
+                    "agreement between agencies that a deployment needs; it hides individual updates from the "
+                    "server but not the final model. Client-level differential privacy with this few agencies "
+                    "costs accuracy (see the DP-FedAvg metrics) and is not enabled in the shipped model.",
         ethics="Small agencies have the most to gain from a shared model; a gate checks that the smallest one "
                "benefits, and the membership-inference test measures what the model reveals about patients.")
     work = workdir_for("federated", workdir)
@@ -140,7 +141,7 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
         pooled = aucs(_train_alone(build, x_all, y_all, epochs // 2, rep.seed("pooled", 11)))
     clients = [ax.federated.Client(k, tr) for k, (tr, _) in enumerate(parts)]
 
-    def federate(secure: bool, aggregator: str = "fedavg", byzantine: int = -1, **dp):
+    def federate(secure: bool, aggregator: str = "fedavg", byzantine: int = -1, rounds: int = rounds, **dp):
         ax.manual_seed(rep.seed("federated", 21))
         cl = [ax.federated.Client(c.client_id, c.data, byzantine=(c.client_id == byzantine)) for c in clients]
         server = ax.federated.FederatedServer(build, aggregator=aggregator, seed=rep.seeds["federated"])
@@ -169,9 +170,12 @@ def run(quick: bool = False, workdir: Optional[str] = None) -> Report:
              f"{sizes[small]} patients: {alone[small]:.3f} alone, {fed_auc[small]:.3f} federated")
     diff = max(float(np.abs(fed.global_state[k] - plain.global_state[k]).max()) for k in fed.global_state)
     rep.metric("secure_aggregation_max_weight_change", diff)
-    rep.gate("secure aggregation leaves the model unchanged (the masks cancel)", diff < 1e-5,
-             f"max |w(secure) - w(plain)| = {diff:.1e}; the server only ever saw masked updates "
-             f"({mb:.1f} MB exchanged over {rounds} rounds)")
+    one, same = (federate(secure=s, rounds=1)[0].global_state for s in (True, False))
+    step = max(float(np.abs(one[k] - same[k]).max()) for k in one)
+    # judged after one round: later ones train on, which magnifies a last-digit difference of any origin
+    rep.gate("secure aggregation leaves the average unchanged (the masks cancel)", step < 1e-6,
+             f"max |w(secure) - w(plain)| = {step:.1e} after one round, {diff:.1e} after all; the server "
+             f"only ever saw masked updates ({mb:.1f} MB exchanged over {rounds} rounds)")
 
     # -- robustness: one agency sends corrupted updates
     with rep.timed("robustness"), np.errstate(over="ignore", invalid="ignore"):  # plain averaging diverges here

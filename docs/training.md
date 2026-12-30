@@ -106,6 +106,7 @@ loader = DataLoader(train_ds, batch_size=64, shuffle=True, num_workers=2, drop_l
 ```python
 from axyvora.data import BPETokenizer, CharTokenizer, WordTokenizer, pad_sequences, load_tokenizer
 
+corpus = open("corpus.txt", encoding="utf-8").read()     # one string, or a list of strings
 bpe = BPETokenizer.train(corpus, vocab_size=8000, special_tokens=["<pad>", "<|endoftext|>"])
 ids = bpe.encode("hello world")       # byte-level: any UTF-8 text, no unknown tokens
 text = bpe.decode(ids)

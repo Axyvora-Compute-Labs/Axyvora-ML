@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 
 from .._tensor import Function, _make
-from ._helpers import first_order_backward, matmul, xp_of
+from ._helpers import first_order_backward, matmul, wide, xp_of
 
 
 # --------------------------------------------------------------------------- #
@@ -26,9 +26,11 @@ from ._helpers import first_order_backward, matmul, xp_of
 class Softmax(Function):
     @staticmethod
     def forward(ctx, x, axis):
-        xp = xp_of(x)
-        e = xp.exp(x - x.max(axis=axis, keepdims=True))
-        return e / e.sum(axis=axis, keepdims=True)
+        if x.size == 0:  # an empty axis has no maximum
+            return x.copy()
+        xp, h = xp_of(x), wide(x)
+        e = xp.exp(h - h.max(axis=axis, keepdims=True))
+        return (e / e.sum(axis=axis, keepdims=True)).astype(x.dtype, copy=False)
 
     @staticmethod
     def backward(ctx, g):
@@ -40,9 +42,11 @@ class Softmax(Function):
 class LogSoftmax(Function):
     @staticmethod
     def forward(ctx, x, axis):
-        xp = xp_of(x)
-        shifted = x - x.max(axis=axis, keepdims=True)
-        return shifted - xp.log(xp.exp(shifted).sum(axis=axis, keepdims=True))
+        if x.size == 0:
+            return x.copy()
+        xp, h = xp_of(x), wide(x)
+        shifted = h - h.max(axis=axis, keepdims=True)
+        return (shifted - xp.log(xp.exp(shifted).sum(axis=axis, keepdims=True))).astype(x.dtype, copy=False)
 
     @staticmethod
     def backward(ctx, g):

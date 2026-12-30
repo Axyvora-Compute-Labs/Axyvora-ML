@@ -45,10 +45,10 @@ small install.
 
 ```bash
 # the latest release (pin a version with @vX.Y.Z; see the releases page)
-pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.3.0"
+pip install "axyvora-ml @ git+https://github.com/Axyvora-Compute-Labs/Axyvora-ML.git@v0.4.0"
 
 # from the release's wheel (no git needed); [gpu] adds CuPy on Linux or Windows with an NVIDIA GPU
-pip install "axyvora-ml[gpu] @ https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.3.0/axyvora_ml-0.3.0-py3-none-any.whl"
+pip install "axyvora-ml[gpu] @ https://github.com/Axyvora-Compute-Labs/Axyvora-ML/releases/download/v0.4.0/axyvora_ml-0.4.0-py3-none-any.whl"
 
 # macOS and Linux with Homebrew: the CLI in its own virtualenv
 brew tap vishwas1234567/tap
@@ -80,7 +80,7 @@ both, in one environment.
 [docs/installation.md](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/docs/installation.md)
 covers every method, CPU-only and GPU setups, and troubleshooting. For inference-only machines,
 [`axyvora-runtime`](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/docs/deployment.md#runtime-only-package)
-is a 258 kB wheel that loads, serves and views exported models without the training code.
+is a 450 kB wheel that loads, serves and views exported models without the training code.
 
 ## Quick start
 
@@ -121,7 +121,7 @@ A suite is a map and a checklist, not a separate install.
 
 ```mermaid
 flowchart TB
-    pkg[("axyvora-ml<br/>one package, 58 facets")]
+    pkg[("axyvora-ml<br/>one package, 65 facets")]
     pkg --> research["research<br/>train, transforms, tune, NAS,<br/>explain, privacy"]
     pkg --> production["production<br/>export, ONNX, compiler,<br/>HTTP/gRPC serving"]
     pkg --> enterprise["enterprise<br/>tracking, registry, drift,<br/>lineage, federated, plugins"]
@@ -346,7 +346,7 @@ for your installation, including which optional dependencies are present.
 | **Core engine** | `autograd` `func` `jit` `ops` `tree` `random` `linalg` `dtypes` `backend` `serialization` `sparse` `ragged` `library` | autodiff to any order; `grad` `vmap` `jvp` `hessian`; `GradientTape`; `jit` with guarded specialisation; COO/CSR sparse and ragged tensors; custom-operator SDK with `opcheck` and C++ kernels |
 | **Models and training** | `nn` `optim` `data` `train` `metrics` `utils` `amp` `finetune` `distributions` `ode` `ml` | PyTorch parameter names; Keras-style functional models and preprocessing layers; 10 optimizers and Optax-style transforms; process workers, streaming shards and `tf.data`-style pipelines; exact resume; op-level autocast; LoRA; classical ML |
 | **Research and model optimisation** | `tune` `nas` `distill` `prune` `explain` `privacy` | TPE, evolution and ASHA; one-shot supernets; distillation; structured pruning (1.85x faster CNN at equal accuracy); integrated gradients, PGD; DP-SGD |
-| **Learning paradigms** | `federated` `gnn` `timeseries` `online` `rl` `recommender` `multimodal` `synthetic` | FedAvg with secure aggregation; GCN, GraphSAGE, GAT; N-BEATS and backtests; drift-aware online learning; DQN and PPO; CLIP; synthetic tabular data |
+| **Learning paradigms** | `federated` `gnn` `timeseries` `online` `rl` `recommender` `multimodal` `synthetic` `quantum` | FedAvg with secure aggregation; GCN, GraphSAGE, GAT; N-BEATS and backtests; drift-aware online learning; DQN and PPO; CLIP; synthetic tabular data; differentiable quantum circuits, VQE, QAOA (CPU simulator) |
 | **LLMs and retrieval** | `llm` `rag` `vectordb` | LLaMA, Mistral, Qwen2 and GPT-2 checkpoints; `LLMEngine` with paged KV cache, prefix caching, continuous batching and multi-LoRA; hybrid retrieval with citations; IVF and HNSW indexes |
 | **Domain toolkits** | `hft` | level-2 order book; OFI, microprice and imbalance features; purged walk-forward splits; backtests that pay spread, fees and latency; allocation-free inference with p99 latency; pre-trade risk gate |
 | **Deployment** | `deploy` `onnx` `quantization` `compiler` `serving` `viewer` `firmware` `supplychain` | `.axm` with dynamic shapes; 100+ ONNX operators both ways; int8; fusion and autotuning; versioned serving with canary splits, auth and CORS; JavaScript export (MLPs, CNNs, Transformer encoders, LSTMs) for browsers and Node, the same models as a self-contained C++17 header, and a JavaScript client for the server; C99 firmware for microcontrollers with memory budgets and signed OTA bundles; verified installers, air-gapped install bundles pinned by SHA-256, and CycloneDX SBOMs |
@@ -381,9 +381,10 @@ them all with `python examples/run_all.py`.
 | 30 | [model_compression](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/30_model_compression.py) | distillation, pruning, one-shot NAS | student 0.79 to 0.86; CNN 1.9x faster |
 | 32 | [rag_vector_search](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/32_rag_vector_search.py) | hybrid RAG over the docs, IVF / HNSW, watermark | recall@5 0.96 |
 | 33 | [federated_online_synthetic](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/33_federated_online_synthetic.py) | FedAvg, split learning, drift, synthetic data | FedAvg 0.88 vs central 0.91 |
+| 34 | [quantum_ml](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/34_quantum_ml.py) | hybrid model, quantum kernel, VQE, QAOA, noise mitigation | hybrid 0.986 vs MLP 0.980; H2 energy matches exact to 1e-6 |
 
 <details>
-<summary>All 33 examples</summary>
+<summary>All 34 examples</summary>
 
 | # | Example | What it shows | Result (measured) |
 |---|---|---|---|
@@ -403,7 +404,7 @@ them all with `python examples/run_all.py`.
 | 24 | [scientific_ml](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/24_scientific_ml.py) | ODE identification, neural ODE (adjoint) | parameters recovered to 0.01 |
 | 25 | [explain_and_robustness](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/25_explain_and_robustness.py) | saliency, integrated gradients, PGD | PGD accuracy 0.01 to 0.25 after adv. training |
 | 28 | [recommender_and_tabular](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/28_recommender_and_tabular.py) | two-tower retrieval, FM click prediction | hit rate@10 0.63 (random 0.04) |
-| 31 | [graphs_forecasting_rl](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/31_graphs_forecasting_rl.py) | GCN, DLinear / N-BEATS, PPO | GCN 0.99 vs MLP 0.45; cart-pole 435 |
+| 31 | [graphs_forecasting_rl](https://github.com/Axyvora-Compute-Labs/Axyvora-ML/blob/main/examples/31_graphs_forecasting_rl.py) | GCN, DLinear / N-BEATS, PPO | GCN 0.99 vs MLP 0.45; cart-pole 425 |
 
 </details>
 

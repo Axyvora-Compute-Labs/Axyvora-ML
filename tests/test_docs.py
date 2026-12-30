@@ -51,6 +51,18 @@ def test_root_documents_exist():
         assert os.path.getsize(os.path.join(ROOT, name)) > 200, name
 
 
+def test_environment_variables_are_documented():
+    table = open(os.path.join(ROOT, "docs", "deployment.md"), encoding="utf-8").read()
+    read = set()
+    for folder, _, files in os.walk(os.path.join(ROOT, "src", "axyvora")):
+        for f in files:
+            if f.endswith(".py") and "_templates" not in folder:
+                with open(os.path.join(folder, f), encoding="utf-8") as src:
+                    read |= set(re.findall(r"""environ[^"'\n]*["'](AXYVORA_[A-Z_]+)""", src.read()))
+    assert read, "found no environment variable: has the way they are read changed?"
+    assert not {v for v in read if f"`{v}`" not in table}
+
+
 def test_no_placeholder_stubs_in_library_code():
     """Guard against leftover placeholder helpers (`def _unused...`, bare `pass` stubs)."""
     import re

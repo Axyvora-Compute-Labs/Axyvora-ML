@@ -49,6 +49,7 @@ print(f"wrote {fp32_path}: {os.path.getsize(fp32_path) / 1e3:.1f} kB")
 print(f"wrote {int8_path}: {os.path.getsize(int8_path) / 1e3:.1f} kB (int8 weights + DequantizeLinear)")
 
 try:
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # else its official builds send usage data to Microsoft
     import onnxruntime as ort
 except ImportError:
     print("onnxruntime not installed: skipping the cross-runtime check (pip install onnxruntime)")

@@ -176,11 +176,11 @@ def _getitem(fn: Any, ins: list, bs: list, attrs: dict, n: int) -> Tensor:
         # x unbatched, one batched integer index tensor in first position: x[ids] is already batch-first
         if bs[0] or len(idx) != 1 or spec[0][0] != "t" or idx[0].dtype == np.bool_:
             raise _Unbatchable
-        return fn.apply(x, *idx, spec=tuple(spec))
+        return fn.apply(x, *idx, **attrs)
     tensor_pos = [i for i, s in enumerate(spec) if s[0] in ("t", "i")]
     if sum(1 for s in spec if s[0] == "t") and tensor_pos != list(range(tensor_pos[0], tensor_pos[-1] + 1)):
         raise _Unbatchable  # non-adjacent advanced indices move dims to the front
-    return fn.apply(x, *idx, spec=(("s", None, None, None),) + tuple(spec))
+    return fn.apply(x, *idx, **{**attrs, "spec": (("s", None, None, None),) + tuple(spec)})
 
 
 def _getitem_backward(fn: Any, ins: list, bs: list, attrs: dict, n: int) -> Tensor:

@@ -36,15 +36,20 @@ powershell -ExecutionPolicy Bypass -File install.ps1       # the full library, i
 
 What the installer does, in order:
 
-1. Finds Python 3.9 or newer (`--python` / `-Python` chooses one) and creates the environment
-   (`--venv` / `-Venv`; `--no-venv` installs into that Python itself).
+1. Finds Python 3.9 or newer (`--python` / `-Python` chooses one).
 2. Downloads the wheel and `SHA256SUMS`, and stops unless the wheel's SHA-256 is listed and matches.
    With `--verify-attestation` it also checks GitHub's build provenance attestation (needs `gh`).
-3. Removes `axyvora-runtime` before installing `axyvora-ml`, and the other way round: both install
+3. Creates the environment (`--venv` / `-Venv`; `--no-venv` installs into that Python itself), or uses
+   the one that is there.
+4. Removes `axyvora-runtime` before installing `axyvora-ml`, and the other way round: both install
    the `axyvora` folder, so keeping both breaks either one when the other is removed.
-4. Installs with `--only-binary=:all:`: no dependency is compiled. Where one has no wheel, pip stops
+5. Installs with `--only-binary=:all:`: no dependency is compiled. Where one has no wheel, pip stops
    with an error instead of running a compiler (`--allow-build` allows it).
-5. Runs `pip check` and imports Axyvora; `--check` also runs the use cases (about 30 seconds).
+6. Runs `pip check` and imports Axyvora; `--check` also runs the use cases (about 30 seconds).
+
+Both installers can be run again at any time: to upgrade, to switch between the full library and the
+runtime, or after they were interrupted. They repair an Axyvora ML that lost files and an environment
+without pip, remove a half-made environment, and never delete a folder that holds other files.
 
 | Option (`install.sh` / `install.ps1`) | Effect |
 |---|---|
@@ -93,7 +98,8 @@ against its `SHA256SUMS` (`--base-url` for a mirror). Targets: `linux-x86_64` an
 (macOS 14 or newer), `windows-amd64` and `windows-arm64`. A bundle for this machine uses pip; one for
 another Python or platform uses [uv](https://docs.astral.sh/uv/) to resolve the dependencies for that
 machine, then pip to download exactly those wheels. `--extra gpu` adds an extra, `--jupyter` adds
-ipykernel, `--small` leaves the optional dependencies out.
+ipykernel, `--small` leaves the optional dependencies out. If making a bundle fails, nothing is left
+behind; `--force` replaces the bundle in a folder that has one.
 
 `axyvora bundle verify` (and the installer) reports a changed, missing or unlisted file, and a wheel
 that `requirements.lock` pins with another hash.

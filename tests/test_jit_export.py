@@ -1,5 +1,11 @@
 """JIT tracing, graph export, inference runtime and quantization."""
 
+import json
+import os
+import subprocess
+import sys
+import zipfile
+
 import numpy as np
 import pytest
 
@@ -276,6 +282,29 @@ def test_session_named_inputs_and_multiple_outputs():
     assert set(d) == set(sess.output_names)
 
 
+def test_export_keeps_every_output_and_names_wrong_names():
+    """Fewer ``output_names`` than outputs used to drop the unnamed ones from ``outputs``, ``run_dict`` and ONNX
+    files; a ``dynamic_axes`` axis the input does not have was wrapped onto another axis."""
+    def f(x):
+        return x * 2, x + 1
+
+    x = np.arange(6, dtype=np.float32).reshape(2, 3)
+    prog = ax.export(f, x, output_names=["double"])
+    assert [s.name for s in prog.outputs] == ["double", "output_1"]
+    out = prog.session().run_dict({"input": x})
+    np.testing.assert_array_equal(out["double"], x * 2)
+    np.testing.assert_array_equal(out["output_1"], x + 1)
+    with pytest.raises(ValueError, match=r"3 names, but the model has 2 output"):
+        ax.export(f, x, output_names=["a", "b", "c"])
+    with pytest.raises(ValueError, match=r"no input 'tokens'; the inputs are \['image'\]"):
+        ax.export(f, x, input_names=["image"], dynamic_axes={"tokens": {1: "seq"}})
+    with pytest.raises(ValueError, match="no input 1"):
+        ax.export(f, x, dynamic_axes={1: {0: "batch"}})
+    with pytest.raises(ValueError, match=r"shape \(2, 3\), no axis 2"):
+        ax.export(f, x, dynamic_axes={"input": {2: "seq"}})
+    assert ax.export(f, x, dynamic_axes={"input": {-1: "seq"}}).inputs[0].shape == (2, "seq")
+
+
 def test_jit_cache_is_lru_bounded():
     f = ax.jit(lambda x: x * 2, max_cache_size=3)
     for n in range(1, 7):
@@ -345,3 +374,112 @@ def test_export_with_source_date_epoch_is_byte_identical(tmp_path, monkeypatch):
         monkeypatch.setenv("SOURCE_DATE_EPOCH", bad)
         with pytest.raises(ValueError, match="SOURCE_DATE_EPOCH"):
             ax.export(model, x, path)
+
+
+def _models_with_ops_of_lazy_facets():
+    """``name -> (function, example input, op the saved graph must contain)``."""
+    rng = np.random.default_rng(0)
+    adj = ax.sparse.coo_tensor(np.array([[0, 1, 2, 2], [1, 2, 0, 1]]), rng.normal(size=4).astype(np.float32), (3, 3))
+    lin = nn.Linear(4, 4)
+    ragged = lambda x: ax.ragged.RaggedTensor.from_row_lengths(x, [2, 0, 1])  # noqa: E731
+    return {
+        "sparse": (lambda x: adj @ lin(x), rng.normal(size=(3, 4)).astype(np.float32), "SpMM"),
+        "ragged_max": (lambda x: ragged(x).max(axis=1), rng.normal(size=(3, 4)).astype(np.float32),
+                       "RaggedRowReduce"),
+        "ragged_dense": (lambda x: ragged(x).to_tensor(), rng.normal(size=(3, 4)).astype(np.float32),
+                         "RaggedToDense"),
+        "layer_norm": (nn.Sequential(nn.Linear(4, 4), nn.LayerNorm(4)), rng.normal(size=(3, 4)).astype(np.float32),
+                       "FusedLayerNorm"),
+        "rms_norm": (nn.Sequential(nn.Linear(4, 4), nn.RMSNorm(4)), rng.normal(size=(3, 4)).astype(np.float32),
+                     "FusedRMSNorm"),
+        "elementwise": (lambda x: ax.exp(ax.sin(x) * 2.0 + 1.0) - x, rng.normal(size=(3, 4)).astype(np.float32),
+                        "FusedElementwise"),
+    }
+
+
+def test_saved_models_load_where_their_facet_was_never_imported(tmp_path):
+    """A model with a sparse product (any GNN) saved fine and then failed in the process that serves it:
+    ``import axyvora`` loads facets on first use, so ``SpMM`` was not registered there."""
+    from axyvora.compiler import optimize_program
+
+    files = []
+    for name, (fn, x, op) in _models_with_ops_of_lazy_facets().items():
+        prog = ax.export(fn, x)
+        if op.startswith("Fused"):
+            optimize_program(prog)
+        assert op in [n.op for n in prog.graph.nodes], name
+        path = str(tmp_path / name)
+        prog.save(path + ".axm")
+        np.savez(path + ".npz", x=x, y=ax.InferenceSession(prog).run(x))
+        files.append(path)
+    code = ("import sys, numpy as np, axyvora as ax\n"
+            "for p in sys.argv[1:]:\n"
+            "    d = np.load(p + '.npz')\n"
+            "    np.testing.assert_array_equal(ax.load_model(p + '.axm').run(d['x']), d['y'], err_msg=p)\n"
+            "print('all loaded')")
+    run = subprocess.run([sys.executable, "-c", code, *files], capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0 and "all loaded" in run.stdout, run.stderr
+
+
+def test_every_op_of_a_lazy_facet_can_be_found_by_name():
+    """A new op in a facet needs a dotted name (its module is then imported) or an entry in FACET_OPS."""
+    import importlib
+
+    from axyvora import _facets
+    from axyvora._tensor import OP_REGISTRY
+    from axyvora.jit.graph import FACET_OPS
+
+    for name in _facets.lazy_names() + ("distributed.tensor_parallel", "compiler.fused_ops"):
+        importlib.import_module(f"axyvora.{name}")
+    never_saved = {  # their attributes are live Python objects (a process group, a module, a function)
+        "TPCopy", "TPReduce", "TPGather", "_SparseLookup", "_OdeAdjoint"}
+    lazy = {n.split(".")[0] for n in _facets.lazy_names()}
+    missing = [op for op, fn in OP_REGISTRY.items()
+               if fn.__module__.startswith("axyvora.") and fn.__module__.split(".")[1] in lazy
+               and "." not in op and "::" not in op and op not in FACET_OPS and op not in never_saved]
+    assert not missing, f"add them to FACET_OPS in src/axyvora/jit/graph.py: {missing}"
+    for op, module in FACET_OPS.items():
+        assert OP_REGISTRY[op].__module__ == f"axyvora.{module}", op
+
+
+def _rename_op(source, dest, op):
+    """A copy of the ``.axm`` file ``source`` whose first node is called ``op``."""
+    with zipfile.ZipFile(source) as z:
+        parts = {n: z.read(n) for n in z.namelist()}
+    graph = json.loads(parts["graph.json"])
+    graph["graph"]["nodes"][0]["op"] = op
+    parts["graph.json"] = json.dumps(graph).encode()
+    with zipfile.ZipFile(dest, "w") as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+
+
+def test_a_model_file_cannot_import_modules(tmp_path):
+    """An op name such as ``planted.X`` imported ``planted``, so opening a file could run any module's code."""
+    (tmp_path / "planted.py").write_text("import sys\nprint('PLANTED CODE RAN')\nsys.exit(3)\n")
+    (tmp_path / "my_ops.py").write_text(
+        "import axyvora as ax\n\n\nclass Double(ax.autograd.Function):\n    @staticmethod\n"
+        "    def forward(ctx, x):\n        return 2 * x\n")
+    good = str(tmp_path / "good.axm")
+    ax.export(lambda x: x.exp(), np.ones(2, np.float32), path=good)
+    for name, op in (("planted", "planted.X"), ("main", "axyvora.__main__.X"), ("mine", "my_ops.Double")):
+        _rename_op(good, str(tmp_path / f"{name}.axm"), op)
+    code = ("import sys, axyvora as ax\n"
+            "if len(sys.argv) > 2: __import__(sys.argv[2])\n"
+            "try: print(ax.load_model(sys.argv[1] + '.axm').run([1.0, 2.0]).tolist())\n"
+            "except KeyError as e: print('refused', e, 'axyvora.__main__' in sys.modules)\n")
+
+    def load(name, *args, **env):
+        path = os.pathsep.join(filter(None, [str(tmp_path), os.environ.get("PYTHONPATH")]))
+        run = subprocess.run([sys.executable, "-c", code, name, *args], cwd=tmp_path, capture_output=True, text=True,
+                             env={**os.environ, "PYTHONPATH": path, **env}, timeout=120)
+        assert run.returncode == 0, run.stderr
+        return run.stdout
+
+    for name in ("planted", "main"):
+        out = load(name)
+        assert out.startswith("refused") and "PLANTED" not in out and "False" in out
+    assert "import my_ops before loading the model" in load("mine")
+    # what the user asks for still works: importing the module, or allowing it for command-line tools
+    assert load("mine", "my_ops") == load("mine", AXYVORA_OP_MODULES="other, my_ops") == "[2.0, 4.0]\n"
+    assert load("planted", AXYVORA_OP_MODULES="plant, my_ops").startswith("refused")
