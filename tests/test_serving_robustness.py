@@ -374,12 +374,19 @@ def test_slow_senders_are_cut_off(monkeypatch):
                 assert time.monotonic() - t0 < 3 and got.startswith(reply)
 
 
-def test_idle_connections_make_room_for_new_ones():
+@pytest.mark.parametrize("windows", [False, True])
+def test_idle_connections_make_room_for_new_ones(windows, monkeypatch):
+    if windows:  # as there: shutting a socket down does not wake the thread that reads from it
+        monkeypatch.setattr(http_limits, "_WAKE_S", 0.25)
+        monkeypatch.setattr(http_limits.socket, "SHUT_RDWR", 99)  # an error, which is ignored
     with ModelServer({"f": lambda f: f}, port=0, max_connections=8, access_log=False) as srv:
         idle = [socket.create_connection(srv.address, timeout=5) for _ in range(30)]
         try:
             for _ in range(20):
                 assert _request(srv, "GET", "/healthz")[0] == 200
+            deadline = time.monotonic() + 3  # their threads close them
+            while len(srv.httpd.connections) > 12 and time.monotonic() < deadline:
+                time.sleep(0.02)
             assert len(srv.httpd.connections) <= 12
         finally:
             [s.close() for s in idle]
